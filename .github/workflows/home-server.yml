@@ -91,7 +91,7 @@ jobs:
         if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: java "$TV" subtitles shown.txt "$SPEECH"
       - name: Show what the servers said
-        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.start.conclusion != 'skipped' }}
         run: |
           docker compose logs --no-color >> said.txt
           tail -n 400 said.txt

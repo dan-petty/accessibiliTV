@@ -12,7 +12,7 @@ RUN case "$TARGETARCH-$BACKEND" in \
         amd64-cuda) build=linux-x86_64-cuda sum=09197f337c7b9c93fc1c107f558e2cf49a0828ddd233aac4d26389fd1e0bd399 ;; \
         *) echo "This image cannot be built for '$TARGETARCH' with '$BACKEND'." >&2; exit 1 ;; \
     esac \
-    && curl --fail --silent --show-error --location --output release.tar.gz \
+    && curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output release.tar.gz \
         "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.4.0/nemo-speech-0.4.0-$build.tar.gz" \
     && echo "$sum  release.tar.gz" | sha256sum --check \
     && mkdir nemo-speech \
@@ -22,7 +22,7 @@ RUN case "$TARGETARCH-$BACKEND" in \
 # publishes, because its other source needs all of PyTorch. speech.wav is a short recording for the speed test.
 RUN nemo=https://raw.githubusercontent.com/NVIDIA/NeMo-Speech.cpp/0ebf18b708e45a699177cb90814f81217eb0e598 \
     && whisper=https://raw.githubusercontent.com/ggml-org/whisper.cpp/96ec4d9823e9d0211944172da35f9f29134af990 \
-    && curl --fail --silent --show-error \
+    && curl --fail --fail-early --silent --show-error --retry 5 --retry-all-errors \
         --output vad.py "$nemo/conversion/vad.py" \
         --output speech.wav "$nemo/test_files/asr/wav/test/jfk.wav" \
         --output silero.bin "$whisper/models/for-tests-silero-v6.2.0-ggml.bin" \

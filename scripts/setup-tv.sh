@@ -84,7 +84,7 @@ install_app() {
         trap 'rm -rf "$folder"' EXIT
         apk=$folder/accessibilitv.apk
         say "Downloading the newest release ..."
-        curl -fsSL -o "$apk" "$RELEASE" || fail "There is no release to download. Give the file to install instead: setup-tv.sh ${address:-ADDRESS} accessibilitv.apk"
+        curl -fsSL --retry 3 -o "$apk" "$RELEASE" || fail "There is no release to download. Give the file to install instead: setup-tv.sh ${address:-ADDRESS} accessibilitv.apk"
     fi
     say "Installing ..."
     local result

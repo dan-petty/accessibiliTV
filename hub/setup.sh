@@ -3,9 +3,10 @@
 set -eu
 cd "$(dirname "$0")"
 
-# Leaves out letters and digits that look alike, because one of the passwords is typed on a TV.
+# Leaves out letters and digits that look alike, because one of the passwords is typed on a TV. Of 1,000 random bytes, more than
+# 100 are left, and only 16 are needed.
 random_password() {
-    LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' </dev/urandom | head -c 16
+    head -c 1000 /dev/urandom | LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' | head -c 16
 }
 
 # Adds a line unless the setting is there. It begins with a line break, because an edited file may not end with one.
