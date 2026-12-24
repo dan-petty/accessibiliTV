@@ -1,0 +1,95 @@
+package com.danielpetty.accessibilitv.core.assistant
+
+import com.danielpetty.accessibilitv.core.settings.Settings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import java.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class SupervisorTest {
+    private val apps = listOf(KnownApp("YouTube", "com.google.android.youtube.tv"))
+
+    /** Plays back prepared turns and records what it was sent. */
+    private class Script(vararg turns: AssistantTurn, val fail: Exception? = null) : AssistantModel, AssistantModel.Conversation {
+        private val turns = ArrayDeque(turns.toList())
+        val said = mutableListOf<String>()
+        val results = mutableListOf<ToolResult>()
+
+        override fun startConversation(instructions: String, tools: List<ToolSpec>) = this
+        override suspend fun answerAsJson(instructions: String, question: String, schema: JsonObject): JsonObject? = null
+        override suspend fun say(text: String): AssistantTurn { said += text; return next() }
+        override suspend fun returnResults(results: List<ToolResult>): AssistantTurn { this.results += results; return next() }
+        private fun next() = turns.removeFirstOrNull() ?: throw fail ?: error("the script has ended")
+    }
+
+    private fun wants(name: String, input: String, id: String = "c1") =
+        AssistantTurn("", listOf(ToolCall(id, name, Json.parseToJsonElement(input).jsonObject)), TurnEnd.WANTS_TOOLS)
+
+    private fun says(text: String, end: TurnEnd = TurnEnd.DONE) = AssistantTurn(text, emptyList(), end)
+
+    @Test
+    fun `a wish becomes a change and a short reply`() = runTest {
+        val model = Script(wants("set_ad_handling", """{"app":"YouTube","action":"soften","soften_db":14}"""), says("YouTube adverts are quieter now."))
+        val outcome = Supervisor(model, apps).fulfil("ads on youtube are way too loud", Settings())
+        assertEquals("YouTube adverts are quieter now.", outcome.reply)
+        assertEquals(listOf("Advertisements in YouTube: turned down by 14 dB"), outcome.changes.map { it.summary })
+        assertTrue(outcome.needAgreement.isEmpty())
+        assertTrue(model.results.single().content.startsWith("Done."))
+        assertTrue("ads on youtube are way too loud" in model.said.single())
+    }
+
+    @Test
+    fun `a louder change waits for the person and the model is told so`() = runTest {
+        val model = Script(wants("set_protection", """{"strength":"gentle","extra_care_db":null,"lift_quiet_speech_db":null}"""), says("Please confirm on the TV."))
+        val outcome = Supervisor(model, apps).fulfil("I want more drama", Settings())
+        assertTrue(outcome.changes.isEmpty())
+        assertEquals(listOf("Protection: gentle"), outcome.needAgreement.map { it.summary })
+        assertTrue(model.results.single().content.startsWith("Not done yet."))
+    }
+
+    @Test
+    fun `calls in an unfinished or declined answer are not carried out`() = runTest {
+        for ((end, problem) in listOf(TurnEnd.CUT_SHORT to WishProblem.INCOMPLETE_ANSWER, TurnEnd.DECLINED to WishProblem.DECLINED)) {
+            val turn = wants("set_ad_handling", """{"app":null,"action":"mute","soften_db":null}""").copy(end = end)
+            val outcome = Supervisor(Script(turn), apps).fulfil("mute adverts", Settings())
+            assertTrue(outcome.changes.isEmpty())
+            assertEquals(problem, outcome.problem)
+        }
+    }
+
+    @Test
+    fun `what was decided before the connection failed is kept`() = runTest {
+        val model = Script(wants("set_ad_handling", """{"app":null,"action":"mute","soften_db":null}"""), fail = IOException("gone"))
+        val outcome = Supervisor(model, apps).fulfil("mute adverts", Settings())
+        assertEquals(1, outcome.changes.size)
+        assertEquals(WishProblem.NOT_REACHABLE, outcome.problem)
+    }
+
+    @Test
+    fun `cancelling is not mistaken for a lost connection`() = runTest {
+        assertFailsWith<CancellationException> { Supervisor(Script(fail = CancellationException("stop")), apps).fulfil("x", Settings()) }
+    }
+
+    @Test
+    fun `a model that never stops calling is cut off`() = runTest {
+        val turns = Array(20) { wants("set_protection", """{"strength":"nonsense"}""", "c$it") }
+        assertEquals(WishProblem.TOO_MANY_STEPS, Supervisor(Script(*turns), apps).fulfil("x", Settings()).problem)
+    }
+
+    @Test
+    fun `a change that became a weakening in the meantime is held back`() = runTest {
+        val model = Script(wants("set_ad_handling", """{"app":null,"action":"soften","soften_db":12}"""), says("Done."))
+        val outcome = Supervisor(model, apps).fulfil("quieter adverts", Settings())
+        val editedMeanwhile = Settings().let { it.copy(ads = it.ads.copy(softenDb = 20.0)) }
+        val edit = editedMeanwhile.makeSafely(outcome.changes)
+        assertEquals(editedMeanwhile, edit.settings)
+        assertEquals(1, edit.needAgreement.size)
+        assertEquals(12.0, Settings().makeSafely(outcome.changes).settings.ads.softenDb)
+    }
+}
