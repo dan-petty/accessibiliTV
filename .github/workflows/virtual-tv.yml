@@ -5,7 +5,7 @@ on:
     inputs:
       android:
         description: Versions of Android, as API levels
-        default: "[34]"
+        default: "[29, 30, 31, 33, 34, 36]"
 
 permissions:
   contents: read

@@ -9,6 +9,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -63,9 +65,26 @@ class PlayerActivity : Activity() {
 
     private fun play(intent: Intent) {
         stop()
+        intent.getStringExtra("dump")?.let { service -> thread { repeat(3) { dump(service) } } }
         val parts = intent.getStringExtra("play")?.split(',')?.map(::Part) ?: return
         val capture = if (intent.getBooleanExtra("private", false)) AudioAttributes.ALLOW_CAPTURE_BY_NONE else AudioAttributes.ALLOW_CAPTURE_BY_ALL
         player = thread(name = "player") { play(parts, capture) }
+    }
+
+    /** Finds out whether an app may read what a service of Android tells about itself, and how long that takes. */
+    private fun dump(service: String) {
+        fun report(way: String, read: () -> String) {
+            val began = System.nanoTime()
+            val outcome = runCatching(read).fold({ "${it.length} characters, with levels: ${"Signal power history" in it}" }, { it.toString() })
+            Log.i(TAG, "dump $way: $outcome, after ${(System.nanoTime() - began) / 1_000_000} ms")
+        }
+        report("as a program") { ProcessBuilder("dumpsys", service).start().inputStream.bufferedReader().readText() }
+        report("through Binder") {
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, service) as IBinder
+            val (read, write) = ParcelFileDescriptor.createPipe()
+            thread { write.use { binder.dump(it.fileDescriptor, emptyArray()) } }
+            ParcelFileDescriptor.AutoCloseInputStream(read).bufferedReader().readText()
+        }
     }
 
     private fun play(parts: List<Part>, capture: Int) {
