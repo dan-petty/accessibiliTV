@@ -53,6 +53,9 @@ class KeeperService : Service() {
     private fun receive(message: Message) {
         val guard = message.replyTo ?: return
         if (guard != Guard.line) guardArrived(guard)
+        // A guard that is stuck is no better than none, and nobody may believe that it works.
+        handler.removeCallbacks(guardSilent)
+        handler.postDelayed(guardSilent, SILENT_MS)
         when (val said = message.text?.let(FromGuard::decode)) {
             is FromGuard.Status -> Guard.heard(said.status)
             is FromGuard.Goodbye -> {
@@ -76,7 +79,10 @@ class KeeperService : Service() {
         keep(KeeperNote(guardWanted = true))
     }
 
+    private val guardSilent = Runnable { Guard.heard(null) }
+
     private fun disconnect() {
+        handler.removeCallbacks(guardSilent)
         Guard.line = null
         Guard.heard(null)
     }
@@ -128,6 +134,9 @@ class KeeperService : Service() {
 
     private companion object {
         val REVIVAL = Any()
+
+        /** The guard says something several times a second, or once a second while the TV sleeps. */
+        const val SILENT_MS = 3_000L
 
         /** Android itself takes a second or so. It stops this service about a minute after the guard is gone. */
         val REVIVE_AFTER_MS = longArrayOf(4_000, 12_000, 30_000)

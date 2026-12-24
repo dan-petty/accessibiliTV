@@ -35,6 +35,7 @@
     </queries>
 
     <application
+        android:name=".home.TvApp"
         android:allowBackup="true"
         android:banner="@drawable/banner"
         android:dataExtractionRules="@xml/data_extraction_rules"

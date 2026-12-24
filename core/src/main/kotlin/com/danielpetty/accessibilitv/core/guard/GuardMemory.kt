@@ -18,6 +18,13 @@ data class GuardMemory(
     /** Outputs on which the guard holds the volume of the TV down right now, so that a restart can bring it back. */
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
 ) {
+    fun without(app: String) = copy(
+        gains = gains - app,
+        soundChecks = soundChecks.filterKeys { !it.startsWith("$app@") },
+        adPatterns = adPatterns - app,
+        leaveVolumeAlone = leaveVolumeAlone - app,
+    )
+
     companion object {
         fun checkKey(app: String?, output: String) = "$app@$output"
     }

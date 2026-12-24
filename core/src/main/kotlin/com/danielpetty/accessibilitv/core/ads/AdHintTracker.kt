@@ -81,6 +81,11 @@ class AdHintTracker(patterns: Map<String, AdPattern> = emptyMap(), private val o
     /** Records the person's own answer, which switches the learned rule on or off for this app. */
     fun confirm(app: String, hasAdBreaks: Boolean?) = store(app, patternOf(app).copy(confirmed = hasAdBreaks))
 
+    fun forget(app: String) {
+        patterns -= app
+        states -= app
+    }
+
     fun onSession(snapshot: SessionSnapshot, nowMs: Long): AdHint {
         val state = states.getOrPut(snapshot.app) { AppState() }
         if (snapshot.state == PlayState.PLAYING || current == null) current = snapshot.app

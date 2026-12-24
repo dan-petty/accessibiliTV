@@ -1,0 +1,141 @@
+package com.danielpetty.accessibilitv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.Headline
+import com.danielpetty.accessibilitv.core.guard.headline
+import com.danielpetty.accessibilitv.core.guard.loudnessInWords
+import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
+import com.danielpetty.accessibilitv.core.settings.Protection
+import com.danielpetty.accessibilitv.core.settings.QuietHours
+import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlin.math.roundToInt
+
+@Composable
+fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, settings: Settings, change: ((Settings) -> Settings) -> Unit) {
+    val protection = settings.protection
+    fun protect(edit: (Protection) -> Protection) = change { it.copy(protection = edit(it.protection)) }
+    fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
+
+    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app), status?.loudnessInWords()) }) {
+        item {
+            SwitchRow("Hold loud sounds down", "In every app, as long as its sound goes through Android.", protection.enabled) { on -> protect { it.copy(enabled = on) } }
+        }
+        item {
+            ChoiceRow("How firmly", protection.strength.inWords, Strength.entries.map { Choice(it, it.label) }, protection.strength) { choice -> protect { it.copy(strength = choice) } }
+        }
+        item {
+            StepRow("Extra care", "Holds loud sounds down further still.", protection.extraCareDb.roundToInt(), 0..Protection.MAX_EXTRA_CARE_DB.toInt(), 1, ::decibels) { db ->
+                protect { it.copy(extraCareDb = db.toDouble()) }
+            }
+        }
+        item {
+            StepRow("Lift quiet speech", "By up to this much, so that nobody has to turn the TV up. It only works while subtitles are on.", protection.liftQuietSpeechDb.roundToInt(), 0..Protection.MAX_LIFT_DB.toInt(), 1, ::decibels) { db ->
+                protect { it.copy(liftQuietSpeechDb = db.toDouble()) }
+            }
+        }
+
+        item { Heading("Advertisements") }
+        item {
+            ChoiceRow("When an advertisement plays", "Some apps show it to other apps. In the others, advertisements are treated like everything else.", AdAction.entries.map { Choice(it, it.label) }, settings.ads.action) { choice ->
+                change { it.copy(ads = it.ads.copy(action = choice)) }
+            }
+        }
+        if (settings.ads.action == AdAction.SOFTEN) item {
+            StepRow("Turn advertisements down by", TEN_IS_HALF, settings.ads.softenDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
+                change { it.copy(ads = it.ads.copy(softenDb = db.toDouble())) }
+            }
+        }
+
+        item { Heading("Quiet hours") }
+        item {
+            SwitchRow("Quieter at certain hours", "Turns everything down a little more, for example at night.", settings.quietHours.enabled) { on -> quiet { it.copy(enabled = on) } }
+        }
+        if (settings.quietHours.enabled) {
+            item { StepRow("From", null, settings.quietHours.startMinute, CLOCK, HALF_AN_HOUR, ::clock) { time -> quiet { it.copy(startMinute = time) } } }
+            item { StepRow("Until", null, settings.quietHours.endMinute, CLOCK, HALF_AN_HOUR, ::clock) { time -> quiet { it.copy(endMinute = time) } } }
+            item { StepRow("Turn everything down by", TEN_IS_HALF, settings.quietHours.softenDb.roundToInt(), REDUCTION, 2, ::decibels) { db -> quiet { it.copy(softenDb = db.toDouble()) } } }
+        }
+
+        item { Heading("When an app gets past the protection") }
+        item {
+            StepRow("Turn the TV itself down by", "For as long as that app plays. It never turns the TV up beyond your own choice.", protection.lowerUnprotectedDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
+                protect { it.copy(lowerUnprotectedDb = db.toDouble()) }
+            }
+        }
+    }
+}
+
+/** What the guard says about itself. */
+@Composable
+fun StatusCard(headline: Headline, loudness: String?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+            .height(118.dp)
+            .padding(horizontal = 20.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Box(Modifier.size(20.dp).background(headline.mood.color, CircleShape))
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(headline.title, style = MaterialTheme.typography.titleLarge, color = headline.mood.color)
+            Text(headline.detail, style = MaterialTheme.typography.bodyMedium)
+            if (loudness != null) Text(loudness, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+val Strength.label: String
+    get() = when (this) {
+        Strength.GENTLE -> "Gentle"
+        Strength.STANDARD -> "Standard"
+        Strength.STRONG -> "Strong"
+    }
+
+private val Strength.inWords: String
+    get() = when (this) {
+        Strength.GENTLE -> "Keeps most of the drama. Sudden sounds can still stand out."
+        Strength.STANDARD -> "Sudden sounds come out a little louder than speech."
+        Strength.STRONG -> "Keeps everything close to the level of speech."
+    }
+
+val AdAction.label: String
+    get() = when (this) {
+        AdAction.LEAVE -> "Do nothing special"
+        AdAction.SOFTEN -> "Turn down"
+        AdAction.MUTE -> "Mute"
+    }
+
+internal val REDUCTION = 0..MAX_REDUCTION_DB.toInt()
+internal const val TEN_IS_HALF = "10 dB sounds about half as loud."
+private const val HALF_AN_HOUR = 30
+private val CLOCK = 0 until 24 * 60
+
+internal fun decibels(value: Int) = "$value dB"
+
+private fun clock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)

@@ -118,6 +118,14 @@ class GuardEngine(
         soundCheck = null
     }
 
+    /** Forgets everything about [app], for example after it was updated and behaves differently. */
+    fun forgetApp(app: String) {
+        gains -= app
+        ads.forget(app)
+        if (app == this.app) settledFor = null
+        keep { it.without(app) }
+    }
+
     /** The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. */
     fun takeOver(lowered: Map<String, LoweredVolume>) {
         keep { it.copy(loweredVolumes = lowered + it.loweredVolumes) }

@@ -27,6 +27,7 @@ data class Settings(
         apps = apps.filterKeys { it.isNotBlank() }.mapValues { it.value.sane() },
         learning = learning.sane(),
         subtitles = subtitles.sane(),
+        hub = hub.sane(),
     )
 }
 
@@ -165,16 +166,38 @@ data class Assistant(
     val model: String = "",
     /** Model that repairs subtitles, where speed matters most. Blank picks the default. */
     val captionModel: String = "",
-)
+) {
+    /** The names of models belong to one provider and mean nothing to another. */
+    fun from(provider: AssistantProvider) = if (provider == this.provider) this else Assistant(provider)
+}
 
-/** The optional computer in the home that does heavier listening. Its access token is stored apart from the settings. */
+/** The program on the home computer that turns speech into words. */
+@Serializable
+enum class SpeechServer { NEMO_SPEECH, WHISPER_LIVE_KIT }
+
+/** The optional computer in the home that does heavier listening. Its access tokens are stored apart from the settings. */
 @Serializable
 data class Hub(
     val host: String = "",
+    val speechServer: SpeechServer = SpeechServer.NEMO_SPEECH,
     val speechPort: Int = 8080,
+    /** For LocalAI, which says what a loud sound was. */
     val analysisPort: Int = 8081,
+    /** For the language model behind [AssistantProvider.HOME_SERVER]. LocalAI can do that as well. */
+    val modelPort: Int = 8081,
 ) {
     val configured: Boolean get() = host.isNotBlank()
+
+    fun sane() = copy(
+        host = host.trim(),
+        speechPort = speechPort.coerceIn(PORTS),
+        analysisPort = analysisPort.coerceIn(PORTS),
+        modelPort = modelPort.coerceIn(PORTS),
+    )
+
+    companion object {
+        val PORTS = 1..65_535
+    }
 }
 
 /** The most any single rule may turn sound down, in dB. Enough to be barely audible, and still a finite number. */

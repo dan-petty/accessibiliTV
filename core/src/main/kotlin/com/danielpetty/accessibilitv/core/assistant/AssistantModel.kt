@@ -23,6 +23,7 @@ enum class TurnEnd {
     DECLINED,
 }
 
+/** [calls] can be empty although the model wants tools, namely when none of its calls could be read. It then tries again. */
 data class AssistantTurn(val text: String, val calls: List<ToolCall>, val end: TurnEnd)
 
 /** Why a model could not be asked. The TV shows a different hint for each. */

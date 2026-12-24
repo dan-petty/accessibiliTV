@@ -139,6 +139,12 @@ class GuardEngineTest {
         val later = playing(tv.saved) { bypasses = true }
         later.run(10.0)
         assertEquals(later.chosen, later.step)
+
+        // Until the person asks for a fresh start.
+        later.engine.forgetApp("film")
+        later.run(10.0)
+        assertTrue(later.step < later.chosen)
+        assertTrue(later.saved.leaveVolumeAlone.isEmpty())
     }
 
     @Test

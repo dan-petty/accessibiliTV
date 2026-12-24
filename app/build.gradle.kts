@@ -1,0 +1,62 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+android {
+    namespace = "com.danielpetty.accessibilitv"
+    compileSdk = 37
+    compileSdkMinor = 1
+
+    defaultConfig {
+        applicationId = "com.danielpetty.accessibilitv"
+        minSdk = 29
+        // Apps that aim at Android 17 may no longer change the volume while another app is on the screen.
+        targetSdk = 34
+        versionCode = providers.environmentVariable("VERSION_CODE").getOrElse("1").toInt()
+        versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.0.0-dev")
+    }
+
+    buildTypes {
+        // Can be installed next to a release.
+        debug { applicationIdSuffix = ".debug" }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures { compose = true }
+
+    packaging { resources.excludes += "META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,INDEX.LIST,LICENSE*,NOTICE*}" }
+
+    lint {
+        // See targetSdk.
+        disable += listOf("OldTargetApi", "ExpiredTargetSdkVersion")
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.maxHeapSize = "3g" }
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(project(":connect"))
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.activity.compose)
+    implementation(libs.compose.foundation)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.tv.material)
+    debugImplementation(platform(libs.compose.bom))
+    debugImplementation(libs.compose.ui.test.manifest)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+}

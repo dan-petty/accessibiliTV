@@ -127,6 +127,7 @@ class GuardLoop(
             when (message) {
                 is ToGuard.CheckSound -> engine.startSoundCheck(message.app, now())
                 is ToGuard.HasAdBreaks -> engine.ads.confirm(message.app, message.answer)
+                is ToGuard.ForgetApp -> engine.forgetApp(message.app)
                 is ToGuard.TakeOver -> engine.takeOver(message.lowered)
                 is ToGuard.ShowSubtitles -> if (message.frame.lines.any { !it.isSound }) speechMs = now()
             }

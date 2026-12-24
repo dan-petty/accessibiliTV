@@ -18,6 +18,7 @@ class MessagesTest {
             ToGuard.CheckSound("com.example"),
             ToGuard.ShowSubtitles(CaptionFrame(listOf(CaptionLine("Where is", "she"), CaptionLine("[door slams]", isSound = true))), Subtitles(atTop = true)),
             ToGuard.HasAdBreaks("com.example", null),
+            ToGuard.ForgetApp("com.example"),
             ToGuard.TakeOver(mapOf("HDMI" to LoweredVolume(15, 12))),
         )
         assertEquals(toGuard, toGuard.map { ToGuard.decode(it.encode()) })

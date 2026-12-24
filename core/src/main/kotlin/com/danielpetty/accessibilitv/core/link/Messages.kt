@@ -27,6 +27,10 @@ sealed interface ToGuard {
     @Serializable
     data class HasAdBreaks(val app: String, val answer: Boolean?) : ToGuard
 
+    /** Forget everything that was found out about [app] on this TV, and start over. */
+    @Serializable
+    data class ForgetApp(val app: String) : ToGuard
+
     /** The volume was turned down on these outputs while the guard was gone. The guard brings it back. */
     @Serializable
     data class TakeOver(val lowered: Map<String, LoweredVolume>) : ToGuard

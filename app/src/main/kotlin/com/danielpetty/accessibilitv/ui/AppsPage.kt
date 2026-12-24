@@ -1,0 +1,91 @@
+package com.danielpetty.accessibilitv.ui
+
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.danielpetty.accessibilitv.core.assistant.KnownApp
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.AppRule
+import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlin.math.roundToInt
+
+@Composable
+fun AppsPage(apps: List<KnownApp>, settings: Settings, findings: GuardMemory, output: String?, onOpen: (KnownApp) -> Unit) {
+    Page("Apps") {
+        item { Remark("Some apps hand their sound straight to the TV or soundbar, where nothing can hold it down. A sound check shows which ones do.") }
+        items(apps, key = { it.packageName }) { app ->
+            val rule = settings.apps[app.packageName]
+            ActionRow(app.label, if (rule == null) null else "Has settings of its own", checkResult(findings, app.packageName, output)) { onOpen(app) }
+        }
+    }
+}
+
+@Composable
+fun AppPage(
+    app: KnownApp,
+    rule: AppRule?,
+    findings: GuardMemory,
+    /** Where the sound goes right now, or null when the guard does not run. */
+    output: String?,
+    canCheck: Boolean,
+    onRule: (AppRule?) -> Unit,
+    onCheck: () -> Unit,
+    onAdBreaks: (Boolean?) -> Unit,
+    onForget: () -> Unit,
+) {
+    val name = app.packageName
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    fun edit(change: (AppRule) -> AppRule) = onRule(change(rule ?: AppRule()).takeIf { it != AppRule() })
+
+    Page(app.label) {
+        item {
+            ActionRow(
+                title = "Check the sound",
+                detail = if (canCheck) {
+                    "${app.label} opens. Play something with steady sound there. The sound goes off for three seconds, and the TV asks whether you heard that."
+                } else {
+                    "The protection has to run first."
+                },
+                state = checkResult(findings, name, output),
+                modifier = Modifier.focusRequester(first),
+                onClick = { if (canCheck) onCheck() },
+            )
+        }
+        item {
+            ChoiceRow("How firmly loud sounds are held down here", null, listOf(Choice<Strength?>(null, AS_EVERYWHERE)) + Strength.entries.map { Choice(it, it.label) }, rule?.strength) { choice ->
+                edit { it.copy(strength = choice) }
+            }
+        }
+        item { StepRow("Turn this app down by", TEN_IS_HALF, (rule?.softenDb ?: 0.0).roundToInt(), REDUCTION, 2, ::decibels) { db -> edit { it.copy(softenDb = db.toDouble()) } } }
+        item {
+            ChoiceRow("When an advertisement plays here", null, listOf(Choice<AdAction?>(null, AS_EVERYWHERE)) + AdAction.entries.map { Choice(it, it.label) }, rule?.adAction) { choice ->
+                edit { it.copy(adAction = choice) }
+            }
+        }
+        item {
+            ChoiceRow(
+                title = "Are there advertisements that you cannot wind forward?",
+                detail = "If so, the TV takes it for an advertisement whenever winding is not possible in this app.",
+                choices = listOf(Choice(null, "Find out"), Choice(true, "Yes"), Choice(false, "No")),
+                chosen = findings.adPatterns[name]?.confirmed,
+                onChoose = onAdBreaks,
+            )
+        }
+        item { ActionRow("Start over with this app", "Forgets the result of the sound check and everything else that was found out. Your settings stay.") { onForget() } }
+    }
+}
+
+private fun checkResult(findings: GuardMemory, app: String, output: String?): String = when (output?.let { findings.soundChecks[GuardMemory.checkKey(app, it)] }) {
+    true -> "Goes through the protection"
+    false -> "Goes past the protection"
+    null -> "Not checked yet"
+}
+
+private const val AS_EVERYWHERE = "As everywhere"

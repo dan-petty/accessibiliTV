@@ -96,6 +96,7 @@ class ActiveProtectionTest {
             quietHours = QuietHours(startMinute = -60, endMinute = 5000, softenDb = 400.0),
             apps = mapOf("" to AppRule(), player to AppRule(softenDb = -5.0, adSoftenDb = Double.POSITIVE_INFINITY)),
             subtitles = Subtitles(speechLanguage = " ", translateTo = "", textScale = 0.0, backgroundOpacity = 7.0),
+            hub = Hub(host = " 192.168.1.20 ", speechPort = 0, analysisPort = 70_000),
         ).sane()
         assertEquals(0.0, wild.protection.extraCareDb)
         assertEquals(Protection.MAX_LIFT_DB, wild.protection.liftQuietSpeechDb)
@@ -107,7 +108,15 @@ class ActiveProtectionTest {
         assertEquals(AppRule(softenDb = 0.0, adSoftenDb = MAX_REDUCTION_DB), wild.apps[player])
         assertEquals("en-US", wild.subtitles.speechLanguage)
         assertEquals(null, wild.subtitles.translateTo)
+        assertEquals(Hub(host = "192.168.1.20", speechPort = 1, analysisPort = 65_535), wild.hub)
         assertEquals(wild, wild.sane(), "cleaning twice changes nothing")
+    }
+
+    @Test
+    fun `another provider starts with its own models`() {
+        val claude = Assistant(AssistantProvider.CLAUDE, model = "claude-opus-5-6", captionModel = "claude-haiku-5-5")
+        assertEquals(claude, claude.from(AssistantProvider.CLAUDE))
+        assertEquals(Assistant(AssistantProvider.HOME_SERVER), claude.from(AssistantProvider.HOME_SERVER))
     }
 
     @Test
