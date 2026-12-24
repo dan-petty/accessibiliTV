@@ -97,7 +97,8 @@ class ScreensTest {
 
         press(Key.DirectionDown)
         focused().assertTextContains("Standard", substring = true)
-        press(Key.DirectionRight, Key.DirectionCenter)
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
         assertEquals(Strength.STRONG, settings.protection.strength)
 
         press(Key.DirectionDown)
@@ -106,11 +107,12 @@ class ScreensTest {
         press(Key.DirectionCenter)
         assertEquals(0.0, settings.protection.extraCareDb, 0.0)
         rule.onNode(hasContentDescription("Extra care: less")).assertIsFocused()
-        press(Key.DirectionRight, Key.DirectionCenter, Key.DirectionCenter)
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter, times = 2)
         assertEquals(2.0, settings.protection.extraCareDb, 0.0)
         picture("protection-strong")
 
-        repeat(12) { press(Key.DirectionDown) }
+        press(Key.DirectionDown, times = 12)
         picture("protection-end")
     }
 
@@ -158,11 +160,13 @@ class ScreensTest {
         picture("app")
         press(Key.DirectionDown)
         focused().assertTextContains("As everywhere", substring = true)
-        press(Key.DirectionRight, Key.DirectionCenter)
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
         assertEquals(AppRule(strength = Strength.GENTLE), chosen)
-        press(Key.DirectionLeft, Key.DirectionCenter)
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter)
         assertEquals(null, chosen)
-        repeat(8) { press(Key.DirectionDown) }
+        press(Key.DirectionDown, times = 8)
         focused().assertTextContains("Start over with this app", substring = true)
         press(Key.DirectionCenter)
         assertTrue(forgotten)
@@ -181,7 +185,7 @@ class ScreensTest {
         show { AboutPage() }
         press(Key.Tab)
         picture("about")
-        repeat(6) { press(Key.DirectionDown) }
+        press(Key.DirectionDown, times = 6)
         picture("about-end")
     }
 
@@ -192,7 +196,7 @@ class ScreensTest {
 
     private fun focused() = rule.onNode(isFocused())
 
-    private fun press(vararg keys: Key) = keys.forEach { key ->
+    private fun press(key: Key, times: Int = 1) = repeat(times) {
         rule.onRoot().performKeyInput { pressKey(key) }
         rule.waitForIdle()
     }
