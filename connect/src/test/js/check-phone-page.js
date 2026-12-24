@@ -27,7 +27,8 @@ const received = {
 const address = Object.values(networkInterfaces()).flat().find(it => it.family === 'IPv4' && !it.internal)
 const init = join(__dirname, 'test-classpath.init.gradle.kts')
 const gradle = ['--init-script', init, '-q', ...process.argv.slice(2), ':connect:printTestClasspath']
-const classpath = execFileSync(join(root, 'gradlew'), gradle, { cwd: root, encoding: 'utf8' }).trim()
+// The first start of Gradle prints more than the classpath.
+const classpath = execFileSync(join(root, 'gradlew'), gradle, { cwd: root, encoding: 'utf8' }).trim().split('\n').pop()
 const program = 'com.danielpetty.accessibilitv.connect.phone.ServePhonePageKt'
 const java = ['-Dstdout.encoding=UTF-8', '-cp', classpath, program, address.address]
 const tv = spawn('java', java, { stdio: ['ignore', 'pipe', 'inherit'] })

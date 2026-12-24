@@ -36,7 +36,8 @@ jobs:
       - name: Build what plays the TV
         run: |
           cd ..
-          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath)
+          # The first start of Gradle prints more than the classpath.
+          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath | tail -n 1)
           echo "CLASSPATH=$classpath" >> "$GITHUB_ENV"
       - name: Show the computer
         run: |
@@ -45,6 +46,7 @@ jobs:
           free -h
           df -h /
       - name: Start
+        id: start
         run: |
           time ./setup.sh | tee shown.txt
           docker system df
@@ -57,25 +59,25 @@ jobs:
       - name: Subtitles
         run: java "$TV" subtitles shown.txt "$SPEECH"
       - name: Names of sounds
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: java "$TV" sounds shown.txt "$SPEECH"
       - name: Add a language model
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |
           time docker compose run --rm localai models install gemma-4-e2b-it-qat-q4_0
           docker compose restart localai
           docker compose up --detach --wait
           ./pair.sh | tee shown.txt
       - name: Assistant
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: java "$TV" assistant shown.txt "$SPEECH"
       - name: Show what it takes
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |
           docker stats --no-stream
           docker system df --verbose
       - name: Start over, with the model for other languages
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |
           docker compose logs --no-color > said.txt
           docker compose down
@@ -86,15 +88,15 @@ jobs:
           ./setup.sh | tee shown.txt
           docker compose run --rm subtitles bench asr /opt/speech.wav --model nemotron-3.5 --mode stream --concurrency 1
       - name: Subtitles from the model for other languages
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: java "$TV" subtitles shown.txt "$SPEECH"
       - name: Show what the servers said
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |
           docker compose logs --no-color >> said.txt
           tail -n 400 said.txt
       - name: Remove
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |
           docker compose down --volumes --rmi all
           rm .env
@@ -119,13 +121,15 @@ jobs:
       - name: Build what plays the TV
         run: |
           cd ..
-          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath)
+          # The first start of Gradle prints more than the classpath.
+          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath | tail -n 1)
           echo "CLASSPATH=$classpath" >> "$GITHUB_ENV"
       - name: Make room for the image
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Start
+        id: start
         run: |
           echo "SUBTITLES_PASSWORD=only-for-this-trial" > .env
           printf '  Address     %s\n  Subtitles   port 8080, password only-for-this-trial\n' "$(hostname -I | cut -d ' ' -f 1)" > shown.txt
@@ -136,7 +140,7 @@ jobs:
       - name: Subtitles
         run: java "$TV" whisper shown.txt "$SPEECH"
       - name: Show what the server said
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.start.conclusion != 'skipped' }}
         run: |
           docker stats --no-stream
           docker system df
