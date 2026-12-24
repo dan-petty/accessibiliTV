@@ -120,8 +120,8 @@ private fun JsonObject.lines(name: String): List<String> =
 
 private fun JsonObject.count(name: String): Int = number(name)?.toInt()?.coerceAtLeast(0) ?: 0
 
-/** Whisper knows languages without their region, and three of them by an older or wider name. */
-private fun whisperName(language: String): String = when (val name = language.substringBefore('-')) {
+/** Whisper knows languages in small letters and without their region, and three of them by an older or wider name. */
+private fun whisperName(language: String): String = when (val name = language.substringBefore('-').lowercase()) {
     "nb" -> "no"
     "fil" -> "tl"
     "jv" -> "jw"

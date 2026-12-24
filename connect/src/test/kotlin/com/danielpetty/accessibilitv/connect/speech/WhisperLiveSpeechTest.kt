@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.connect.speech
 import com.danielpetty.accessibilitv.connect.HomeNetwork
 import com.danielpetty.accessibilitv.core.subtitle.SpeechSession
 import kotlinx.serialization.json.put
+import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -179,6 +180,17 @@ class WhisperLiveSpeechTest {
     fun `a server that does not take raw sound cannot be used`() {
         open(FakeWhisperLive(takesRawSound = false))
         reported.expect("CONNECTING", "NOT_USABLE")
+    }
+
+    @Test
+    fun `a language goes by the name that Whisper has for it, however it is written`() {
+        web.start()
+        for ((tag, name) in mapOf("pt-BR" to "pt", "DE-de" to "de", "nb-NO" to "no", "fil-PH" to "tl", "jv-ID" to "jw")) {
+            web.enqueue(MockResponse(code = 404))
+            WhisperLiveSpeech(HomeNetwork("127.0.0.1"), web.port, "secret", tag).open(reported).use {
+                assertEquals("/asr?mode=diff&language=$name", web.takeRequest().target)
+            }
+        }
     }
 
     @Test
