@@ -267,8 +267,8 @@ def past_the_guard():
     """On some TVs, sound in a hurry goes past all effects if it was there before them. The guard has to notice that."""
     tv("settings delete secure enabled_accessibility_services")
     time.sleep(3)
-    # The number is Android's name for the kind of effect that the guard uses.
-    check("7261676f-6d75-7369-6364-28e2fd3ac39e" not in mixer_report(), "nothing of the guard is left when it is switched off")
+    # The number is Android's name for the kind of effect that the guard uses. Only effects at work have a dash before it.
+    check("- TYPE: 7261676f-6d75-7369-6364-28e2fd3ac39e" not in mixer_report(), "nothing of the guard is left when it is switched off")
     tv("logcat -c")
     before = volume()[0]
     start_player(f"speech:30:{SPEECH}", "--ez hurried true")
@@ -345,6 +345,7 @@ def restart():
     time.sleep(20)
     home = tv("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").strip().splitlines()[-1:]
     say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
+    say(tv(f"dumpsys activity service {APP}"))
     check("accessibilitv" in tv("dumpsys media_projection"), "subtitles are back by themselves")
     check(rises(bang("after a restart")) < 8, "a loud sound is held down after a restart")
     start_player(f"speech:30:{SPEECH}")

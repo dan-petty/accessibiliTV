@@ -14,6 +14,8 @@ import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.home.appLabel
 import com.danielpetty.accessibilitv.storage.AppFiles
+import java.io.FileDescriptor
+import java.io.PrintWriter
 
 /**
  * Keeps the guard running, in a process of its own.
@@ -27,7 +29,8 @@ class GuardService : AccessibilityService() {
     private lateinit var home: HomeLink
     private var loop: GuardLoop? = null
 
-    // These belong to the thread of the guard.
+    // These belong to the thread of the guard. The first one may be read by others.
+    @Volatile
     private var reported: GuardStatus? = null
     private var reportedMs = 0L
     private var unprotectedSinceMs: Long? = null
@@ -50,6 +53,12 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onInterrupt() = Unit
+
+    /** For `adb shell dumpsys activity service accessibilitv`, which helps to find out what goes wrong on a TV. */
+    override fun dump(file: FileDescriptor?, writer: PrintWriter, words: Array<out String>?) {
+        writer.println("App in front: ${loop?.appInFront}")
+        writer.println(reported ?: "The guard has not said anything yet.")
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         stop()

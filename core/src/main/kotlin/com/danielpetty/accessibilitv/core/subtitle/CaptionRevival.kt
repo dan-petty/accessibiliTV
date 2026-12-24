@@ -5,8 +5,8 @@ package com.danielpetty.accessibilitv.core.subtitle
  * of other apps.
  *
  * Asking for it again opens a page of Android, even when the answer is certain because a computer has allowed it for good.
- * Some players stop their film for that. So it only happens while the TV shows its home screen and is silent. If something
- * plays before that, a reminder has to do.
+ * Some players stop their film for that. So it only happens while the TV is silent and shows its home screen, or while
+ * nothing has played yet since the TV was started. If something plays before that, a reminder has to do.
  */
 class CaptionRevival {
     enum class Step { NONE, ASK, REMIND }
@@ -17,9 +17,14 @@ class CaptionRevival {
     private var asked = 0
     private var askedMs = 0L
     private var hasReminded = false
+    private var hasPlayed = false
 
-    /** Call this now and then. [missing] says that somebody wants the sound of other apps and does not have it. */
-    fun next(nowMs: Long, missing: Boolean, allowedForGood: Boolean, onHomeScreen: Boolean, playing: Boolean): Step {
+    /**
+     * Call this now and then. [missing] says that somebody wants the sound of other apps and does not have it. When the TV
+     * has [justStarted], it is not always known that the home screen is in front.
+     */
+    fun next(nowMs: Long, missing: Boolean, allowedForGood: Boolean, onHomeScreen: Boolean, justStarted: Boolean, playing: Boolean): Step {
+        hasPlayed = hasPlayed || playing
         if (!missing || !isMissing) {
             isMissing = missing
             calmSinceMs = null
@@ -27,7 +32,8 @@ class CaptionRevival {
             if (!missing) asked = 0
             return Step.NONE
         }
-        calmSinceMs = if (onHomeScreen && !playing) calmSinceMs ?: nowMs else null
+        val disturbsNobody = !playing && (onHomeScreen || justStarted && !hasPlayed)
+        calmSinceMs = if (disturbsNobody) calmSinceMs ?: nowMs else null
         playingSinceMs = if (playing) playingSinceMs ?: nowMs else null
         val mayAsk = allowedForGood && asked < MOST_ATTEMPTS && (asked == 0 || nowMs - askedMs >= REST_MS)
         return when {

@@ -84,12 +84,14 @@ class KeeperService : Service() {
     private fun bringSubtitlesBack(status: GuardStatus) {
         val settings = home.settings.value
         val missing = settings.needsSound && !Listening.status.value.isRunning
+        val nowMs = SystemClock.elapsedRealtime()
         val step = revival.next(
-            nowMs = SystemClock.elapsedRealtime(),
+            nowMs = nowMs,
             missing = missing,
             allowedForGood = missing && Listening.isAllowedForGood(this),
             // Until something else opens, the guard does not know what is in front. After a restart that is the home screen.
             onHomeScreen = status.app == null || status.app == homeScreen,
+            justStarted = nowMs < JUST_STARTED_MS,
             playing = status.playing,
         )
         if (step != CaptionRevival.Step.NONE) Log.i("Keeper", "Subtitles lack the sound of other apps: $step. In front is ${status.app}, home is $homeScreen")
@@ -180,5 +182,8 @@ class KeeperService : Service() {
 
         /** With a shorter pause some TVs do not notice that anything has changed. */
         const val SWITCH_PAUSE_MS = 2_000L
+
+        /** Slow TVs need more than a minute until they are ready. */
+        const val JUST_STARTED_MS = 180_000L
     }
 }
