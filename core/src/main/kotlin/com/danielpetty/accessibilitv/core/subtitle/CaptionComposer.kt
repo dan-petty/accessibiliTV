@@ -1,10 +1,13 @@
 package com.danielpetty.accessibilitv.core.subtitle
 
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
+import kotlinx.serialization.Serializable
 
 /** One line on the screen. [tentative] words may still change and are drawn fainter. */
+@Serializable
 data class CaptionLine(val text: String, val tentative: String = "", val isSound: Boolean = false)
 
+@Serializable
 data class CaptionFrame(val lines: List<CaptionLine>) {
     val isEmpty: Boolean get() = lines.isEmpty()
 

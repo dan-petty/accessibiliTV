@@ -118,6 +118,12 @@ class GuardEngine(
         soundCheck = null
     }
 
+    /** The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. */
+    fun takeOver(lowered: Map<String, LoweredVolume>) {
+        keep { it.copy(loweredVolumes = lowered + it.loweredVolumes) }
+        if (!keeper.isLowered) keeper = VolumeKeeper(memory.loweredVolumes[output])
+    }
+
     /** One step. Call it every [GuardController.TICK_MS] while something plays. */
     fun tick(nowMs: Long, tv: TvState, settings: Settings): GuardStatus {
         noticeChanges(tv, nowMs)
@@ -145,13 +151,14 @@ class GuardEngine(
         fadeCushion()
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
         val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
-        keepEffect(setting, step, tv, nowMs)
+        val silenced = keepEffect(setting, step, tv, nowMs)
         aheadOfMeterDb = volumeDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
         val key = GuardMemory.checkKey(tv.app, tv.output)
         val signs = PathSigns(effectWorks, tv.playing, level, isFaint(), tv.tunnelled, memory.soundChecks[key] == false)
         val coverage = path.update(signs, nowMs)
-        keepVolume(coverage, protection, traits, tv, nowMs)
+        // Sound may have moved to another output in a moment of silence, so the volume waits for the next step.
+        if (!silenced) keepVolume(coverage, protection, traits, tv, nowMs)
         saveGains(nowMs)
         return GuardStatus(
             enabled = protection.enabled,
@@ -207,7 +214,8 @@ class GuardEngine(
 
     // ---- Effect
 
-    private fun keepEffect(setting: EffectSetting, step: Int, tv: TvState, nowMs: Long) {
+    /** Returns true when there was a moment of silence. */
+    private fun keepEffect(setting: EffectSetting, step: Int, tv: TvState, nowMs: Long): Boolean {
         if (effectWorks) {
             val ask = nowMs - askedMs >= ASK_MS
             if (ask) askedMs = nowMs
@@ -217,9 +225,11 @@ class GuardEngine(
                 buildAgain(nowMs)
             }
         }
-        if (!buildNeeded || nowMs < buildAtMs) return
+        if (!buildNeeded || nowMs < buildAtMs) return false
         // While an effect is being replaced, nothing holds sound down. So there is no sound for that moment.
-        if (wasGuarded && tv.playing && step > 0 && (!hearsNothing() || isFaint())) volume.quietly { build(setting, nowMs) } else build(setting, nowMs)
+        val silence = wasGuarded && tv.playing && step > 0 && (!hearsNothing() || isFaint())
+        if (silence) volume.quietly { build(setting, nowMs) } else build(setting, nowMs)
+        return silence
     }
 
     private fun build(setting: EffectSetting, nowMs: Long) {
@@ -391,13 +401,17 @@ class GuardEngine(
         if (running == null) {
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && !keeper.isLowered && step > 1
-            if (idle && ready && tv.output !in memory.outputs && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, nowMs)
+            // An output that gave no answer in an earlier run of the guard is asked again.
+            val known = memory.outputs[tv.output]?.heard == true
+            if (idle && ready && !known && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, nowMs)
             return 0.0
         }
         val elapsed = nowMs - running.startMs
         val part = running.check.step(elapsed)
-        // Someone who starts a film or presses a volume key comes first. The check can wait.
-        val disturbed = tv.playing || step != running.expected || generation != running.generation || part == null && !effect.answers()
+        // Someone who starts a film or presses a volume key comes first. The check can wait, and does not lose a try.
+        val interrupted = tv.playing || step != running.expected
+        if (interrupted) outputCheckTries--
+        val disturbed = interrupted || generation != running.generation || part == null && !effect.answers()
         if (disturbed || part == null) {
             val result = if (disturbed) null else running.check.result()
             // A check in which nothing was heard proves little. Effect and meter may sit on the wrong output, and this is

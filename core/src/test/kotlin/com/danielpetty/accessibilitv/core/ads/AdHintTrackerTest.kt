@@ -8,6 +8,7 @@ import kotlin.test.assertTrue
 class AdHintTrackerTest {
     private val prime = "com.amazon.amazonvideo.livingroom"
     private val youtube = "com.google.android.youtube.tv"
+    private val other = "com.example"
     private val film = 5_400_000L
 
     private fun playing(app: String, canSeek: Boolean, durationMs: Long? = film, speed: Float = 1f, marked: Boolean = false) =
@@ -25,26 +26,33 @@ class AdHintTrackerTest {
     @Test
     fun `an app that marks its adverts is believed at once`() {
         val tracker = AdHintTracker()
-        assertEquals(AdHint(AdBelief.AD, "com.example", AdSign.MARKED), tracker.onSession(playing("com.example", true, marked = true), 0))
+        assertEquals(AdHint(AdBelief.AD, other, AdSign.MARKED), tracker.onSession(playing(other, canSeek = true, marked = true), 0))
+    }
+
+    @Test
+    fun `YouTube is recognised even when it starts with an advert`() {
+        val tracker = AdHintTracker()
+        assertTrue(tracker.onSession(playing(youtube, canSeek = false, durationMs = 15_000), 0).isAd)
+        assertEquals(AdBelief.PROGRAMME, tracker.onSession(playing(youtube, canSeek = true), 15_000).belief)
     }
 
     @Test
     fun `the seek rule stays off for an unproven app and switches on after two breaks on this TV`() {
         val learned = mutableListOf<AdPattern>()
         val tracker = AdHintTracker { _, pattern -> learned += pattern }
-        tracker.onSession(playing(youtube, canSeek = true), 0)
-        assertEquals(AdBelief.UNKNOWN, tracker.onSession(playing(youtube, canSeek = false), 60_000).belief)
-        tracker.onSession(playing(youtube, canSeek = true), 75_000)
-        assertEquals(AdBelief.UNKNOWN, tracker.onSession(playing(youtube, canSeek = false), 300_000).belief)
-        tracker.onSession(playing(youtube, canSeek = true), 330_000)
+        tracker.onSession(playing(other, canSeek = true), 0)
+        assertEquals(AdBelief.UNKNOWN, tracker.onSession(playing(other, canSeek = false), 60_000).belief)
+        tracker.onSession(playing(other, canSeek = true), 75_000)
+        assertEquals(AdBelief.UNKNOWN, tracker.onSession(playing(other, canSeek = false), 300_000).belief)
+        tracker.onSession(playing(other, canSeek = true), 330_000)
         assertEquals(listOf(1, 2), learned.map { it.breaksSeen })
-        assertTrue(tracker.onSession(playing(youtube, canSeek = false), 600_000).isAd)
+        assertTrue(tracker.onSession(playing(other, canSeek = false), 600_000).isAd)
     }
 
     @Test
     fun `a live stream is never taken for an advert`() {
-        val tracker = AdHintTracker(mapOf(youtube to AdPattern(confirmed = true)))
-        assertFalse(tracker.onSession(playing(youtube, canSeek = false, durationMs = null), 0).isAd)
+        val tracker = AdHintTracker(mapOf(other to AdPattern(confirmed = true)))
+        for (app in listOf(youtube, other)) assertFalse(tracker.onSession(playing(app, canSeek = false, durationMs = null), 0).isAd)
     }
 
     @Test

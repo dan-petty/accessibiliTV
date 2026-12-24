@@ -261,6 +261,28 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `an output that gave no answer is asked again after a restart`() {
+        val tv = FakeTv(GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.ELSEWHERE)))).apply { volumePlace = VolumePlace.AFTER_EFFECT }
+        tv.run(15.0)
+        assertEquals(OutputTraits(VolumePlace.AFTER_EFFECT, heard = true), tv.saved.outputs["HDMI"])
+    }
+
+    @Test
+    fun `the output check does not give up on someone who is busy with the remote`() {
+        val tv = FakeTv()
+        repeat(5) {
+            tv.run(7.0)
+            assertNotNull(tv.toneDb)
+            tv.choose(tv.chosen - 1)
+            tv.run(0.5)
+            assertNull(tv.toneDb)
+        }
+        tv.run(15.0)
+        assertTrue(tv.saved.outputs.getValue("HDMI").heard)
+        assertEquals(10, tv.step)
+    }
+
+    @Test
     fun `a volume that moves is not somewhere else`() {
         val tv = playing(GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.ELSEWHERE, heard = true))))
         tv.run(1.0)
@@ -373,6 +395,48 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `while the guard is gone the TV is turned down`() {
+        val tv = playing()
+        tv.run(5.0)
+        tv.restartGuard {
+            tv.turnDownWithoutGuard().also {
+                assertEquals(mapOf("HDMI" to LoweredVolume(15, 12)), it)
+                assertEquals(12, tv.step)
+                assertEquals(it, tv.turnDownWithoutGuard(it), "once is enough")
+            }
+        }
+        tv.run(5.0)
+        assertEquals(15, tv.step)
+        assertTrue(tv.saved.loweredVolumes.isEmpty())
+    }
+
+    @Test
+    fun `the TV does not stay silent when the guard dies in a moment of silence and does not come back`() {
+        val tv = playing()
+        tv.run(5.0)
+        tv.killEffect()
+        tv.duringSilence = {
+            assertEquals(mapOf("HDMI" to LoweredVolume(15, 12)), tv.turnDownWithoutGuard())
+            assertFalse(tv.muted)
+            assertEquals(12, tv.step)
+        }
+        tv.run(1.2)
+        assertEquals(1, tv.timesMuted)
+    }
+
+    @Test
+    fun `a TV that is turned down already is not turned down twice`() {
+        val tv = playing { bypasses = true }
+        tv.run(10.0)
+        assertEquals(12, tv.step)
+        tv.restartGuard { tv.turnDownWithoutGuard().also { assertTrue(it.isEmpty()) } }
+        assertEquals(12, tv.step)
+        tv.bypasses = false
+        tv.run(10.0)
+        assertEquals(15, tv.step)
+    }
+
+    @Test
     fun `headphones that connect in a moment of silence do not get the volume of the TV`() {
         val tv = playing()
         tv.output = "Bluetooth"
@@ -413,7 +477,7 @@ class GuardEngineTest {
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
             repeat(25) {
-                when (random.nextInt(15)) {
+                when (random.nextInt(16)) {
                     0 -> tv.soundDb = null
                     1, 2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4 -> tv.choose(random.nextInt(0, 21))
@@ -430,6 +494,7 @@ class GuardEngineTest {
                     12 -> tv.restartGuard()
                     13 -> tv.diesWhileBuilding = true
                     14 -> tv.duringSilence = { tv.output = listOf("HDMI", "Bluetooth").random(random) }
+                    15 -> tv.restartGuard { tv.turnDownWithoutGuard() }
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
             }

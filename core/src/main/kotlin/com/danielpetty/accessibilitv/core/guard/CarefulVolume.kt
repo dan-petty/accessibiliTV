@@ -26,7 +26,15 @@ data class OwedSound(
     val steps: Map<String, Int> = emptyMap(),
     /** All outputs are muted right now. These are the steps that were last seen on them. Null when they are not muted. */
     val muted: Map<String, Int>? = null,
-)
+) {
+    /** The step that this output has to get back, or null when it is owed nothing. */
+    fun on(output: String): Int? = steps[output] ?: muted?.let { it[output] ?: UNKNOWN_STEP }
+
+    private companion object {
+        /** For an output that was never seen with sound. Quiet, but it shows that the TV is not broken. */
+        const val UNKNOWN_STEP = 1
+    }
+}
 
 /**
  * The volume, with moments of silence that always end.
@@ -57,12 +65,7 @@ class CarefulVolume(
     /** Call this before each step of the guard. [output] is the one that the guard is told about. */
     fun startTick(output: String) {
         this.output = output
-        val step = media.step
-        // Sound may move between two questions. What does not belong together is left for next time.
-        if (media.output != output) return
-        val before = owed.steps[output] ?: owed.muted?.let { it[output] ?: UNKNOWN_STEP }
-        if (step == 0 && before != null) media.set(before) else seen[output] = step
-        owe(OwedSound(steps = owed.steps - output))
+        giveBack(output)
     }
 
     override fun quietly(block: () -> Unit) {
@@ -76,8 +79,18 @@ class CarefulVolume(
         try {
             block()
         } finally {
-            startTick(media.output)
+            giveBack(media.output)
         }
+    }
+
+    /** Ends the silence on [output], unless somebody has done so already. */
+    private fun giveBack(output: String) {
+        val step = media.step
+        // Sound may move between two questions. What does not belong together is left for next time.
+        if (media.output != output) return
+        val before = owed.on(output)
+        if (step == 0 && before != null) media.set(before) else seen[output] = step
+        owe(OwedSound(steps = owed.steps - output))
     }
 
     private fun owe(owed: OwedSound) {
@@ -89,8 +102,5 @@ class CarefulVolume(
     private companion object {
         /** Sound that Android has already mixed still has to run out. */
         const val UNTIL_SILENT_MS = 100L
-
-        /** For an output that was never seen with sound. Quiet, but it shows that the TV is not broken. */
-        const val UNKNOWN_STEP = 1
     }
 }

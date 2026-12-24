@@ -49,8 +49,6 @@ data class AdPattern(
     /** The person's own answer to "does this app have advert breaks like this?". Wins over what was observed. */
     val confirmed: Boolean? = null,
 ) {
-    val trusted: Boolean get() = confirmed ?: (breaksSeen >= BREAKS_NEEDED)
-
     companion object {
         const val BREAKS_NEEDED = 2
     }
@@ -88,7 +86,7 @@ class AdHintTracker(patterns: Map<String, AdPattern> = emptyMap(), private val o
         if (snapshot.state == PlayState.PLAYING || current == null) current = snapshot.app
         learn(snapshot, state, nowMs)
 
-        val sign = signOf(snapshot, state)
+        val sign = signOf(snapshot)
         when {
             sign != null -> {
                 if (state.adSinceMs == null) state.adSinceMs = nowMs
@@ -126,16 +124,17 @@ class AdHintTracker(patterns: Map<String, AdPattern> = emptyMap(), private val o
         return AdHint(if (state.wasSeekable && hasRule(app)) AdBelief.PROGRAMME else AdBelief.UNKNOWN, app)
     }
 
-    private fun hasRule(app: String) = app in SEEK_GOES_AWAY || patternOf(app).trusted
+    /** Whether this app withdraws seeking for advertisements, as far as anyone knows. */
+    private fun hasRule(app: String) = patternOf(app).run { confirmed ?: (app in SEEK_GOES_AWAY || breaksSeen >= AdPattern.BREAKS_NEEDED) }
 
-    private fun signOf(s: SessionSnapshot, state: AppState): AdSign? = when {
+    private fun signOf(s: SessionSnapshot): AdSign? = when {
         s.markedAsAd -> AdSign.MARKED
         s.app in GIVES_NO_SIGN -> null
-        s.app in SEEK_GOES_AWAY && s.state != PlayState.OTHER && !s.canSeek -> AdSign.SEEK_WITHDRAWN
         s.app in SPEED_GOES_TO_ZERO && s.state == PlayState.PLAYING && s.speed == 0f -> AdSign.ZERO_SPEED
-        // Live streams cannot be sought and have no duration, so only an app that was seekable before can lose it.
-        s.state == PlayState.PLAYING && !s.canSeek && state.wasSeekable && patternOf(s.app).trusted -> AdSign.SEEK_WITHDRAWN
-        else -> null
+        s.canSeek || !hasRule(s.app) -> null
+        s.app == PRIME_VIDEO -> AdSign.SEEK_WITHDRAWN.takeIf { s.state != PlayState.OTHER }
+        // Live streams cannot be sought either, but they have no duration.
+        else -> AdSign.SEEK_WITHDRAWN.takeIf { s.state == PlayState.PLAYING && s.durationMs != null }
     }
 
     /** Counts breaks in which seeking went away while playing and came back for an item of the same length. */
@@ -170,8 +169,11 @@ class AdHintTracker(patterns: Map<String, AdPattern> = emptyMap(), private val o
 
         private val PLAUSIBLE_BREAK_MS = 4_000L..240_000L
 
-        /** Prime Video withdraws seeking shortly before each advertisement. Recorded on a real TV in November 2026. */
-        private val SEEK_GOES_AWAY = setOf("com.amazon.amazonvideo.livingroom")
+        /** Withdraws seeking about a second before an advertisement is heard, while it still says that it is paused. */
+        private const val PRIME_VIDEO = "com.amazon.amazonvideo.livingroom"
+
+        /** These withdraw seeking during advertisements, as several people recorded on their TVs in November 2026. */
+        private val SEEK_GOES_AWAY = setOf(PRIME_VIDEO, "com.google.android.youtube.tv")
 
         /** Paramount+ is reported to play advertisements at a speed of zero. */
         private val SPEED_GOES_TO_ZERO = setOf("com.cbs.ott")

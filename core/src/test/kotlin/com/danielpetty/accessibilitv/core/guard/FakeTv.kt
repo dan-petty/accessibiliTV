@@ -176,12 +176,20 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     }
 
     /** The guard dies, and everything of it that was in the audio path goes with it. The volume stays as it is. */
-    fun restartGuard() {
+    fun restartGuard(whileGone: () -> Map<String, LoweredVolume> = { emptyMap() }) {
         media.alive = false
         effect.release()
         meter.release()
         tone.stop()
+        val lowered = whileGone()
         startGuard()
+        engine.takeOver(lowered)
+    }
+
+    /** What the rest of the app does while the guard is gone. */
+    fun turnDownWithoutGuard(before: Map<String, LoweredVolume> = emptyMap()): Map<String, LoweredVolume> {
+        val lowered = turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed) ?: return before
+        return before + (output to lowered)
     }
 
     fun run(seconds: Double, each: () -> Unit = {}) {

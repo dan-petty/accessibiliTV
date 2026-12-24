@@ -19,6 +19,9 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
  * one step, and a file that cannot be read counts as [default] instead of stopping the app.
  */
 class JsonFile<T>(private val file: File, private val serializer: KSerializer<T>, private val default: () -> T) {
+    /** Different after every [write], by whichever process. Cheap to look at. */
+    val stamp: Long get() = file.lastModified()
+
     fun read(): T {
         val text = try {
             file.readText()
