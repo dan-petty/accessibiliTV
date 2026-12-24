@@ -1,0 +1,68 @@
+name: Try it on a virtual TV
+
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: Versions of Android, as API levels
+        default: "[34]"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - run: ./gradlew :app:assembleDebug :virtual-tv:assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks
+          path: "*/build/outputs/apk/debug/*.apk"
+
+  try:
+    name: Android ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.android) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks
+      - name: Let the virtual TV use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          cores: 4
+          ram-size: 4096M
+          script: python3 virtual-tv/try.py app/build/outputs/apk/debug/app-debug.apk virtual-tv/build/outputs/apk/debug/virtual-tv-debug.apk
+      - name: Show what the TV said
+        if: ${{ !cancelled() }}
+        run: |
+          cd build/virtual-tv
+          for file in *.txt; do echo "::group::$file"; cat "$file"; echo "::endgroup::"; done
+          for file in *.png; do echo "::group::$file"; base64 -w 4000 "$file"; echo "::endgroup::"; done
