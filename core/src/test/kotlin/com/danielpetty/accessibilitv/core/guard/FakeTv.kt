@@ -1,0 +1,195 @@
+package com.danielpetty.accessibilitv.core.guard
+
+import com.danielpetty.accessibilitv.core.audio.dbToPower
+import com.danielpetty.accessibilitv.core.audio.powerToDb
+import com.danielpetty.accessibilitv.core.settings.Settings
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.test.assertTrue
+
+/** A TV for tests. One app plays sound of a steady level through a mixer, on which the effect and the meter sit. */
+class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
+    // What goes on.
+    var nowMs = 0L
+        private set
+    var app: String? = "film"
+    var output = "HDMI"
+
+    /** Level of the app's sound at full volume. Null when nothing plays. */
+    var soundDb: Double? = null
+    var bypasses = false
+    var tunnelled = false
+
+    // How this TV behaves.
+    var refusesEffect = false
+    var refusesMeter = false
+
+    /** The effect accepts changes after it has died, as it does on Android. */
+    var diesQuietly = false
+    var volumePlace = VolumePlace.BEFORE_EFFECT
+    var meterAfterEffect = false
+    var dbOfStep: (Int) -> Double = { if (it == 0) Double.NEGATIVE_INFINITY else 2.0 * (it - LOUDEST_STEP) }
+
+    /** Android can move sound to another mixer without a word. Effect and meter stay behind and look healthy. */
+    var mixer = 0
+
+    // Android keeps a volume for each output.
+    private val chosenSteps = mutableMapOf<String, Int>().withDefault { chosenStep }
+    private val steps = mutableMapOf<String, Int>().withDefault { chosenStep }
+
+    /** The step that the person chose last on this output. */
+    val chosen get() = chosenSteps.getValue(output)
+    val step get() = steps.getValue(output)
+
+    // What the guard did.
+    private var muted = false
+    var timesMuted = 0
+        private set
+    var toneDb: Double? = null
+        private set
+    var setting: EffectSetting? = null
+        private set
+    var builds = 0
+        private set
+    var meterBuilds = 0
+        private set
+    var saved = memory
+        private set
+    lateinit var status: GuardStatus
+        private set
+    private var effectOn: Int? = null
+    private var effectDead = false
+    private var meterOn: Int? = null
+    private var meterDead = false
+
+    /** The last level that the meter showed. */
+    private var shown = NOTHING_DB
+
+    val effectInPlace get() = effectOn == mixer && !effectDead
+    val somethingLeft get() = effectOn != null || meterOn != null || toneDb != null
+
+    private val effect = object : Effect {
+        override fun build(setting: EffectSetting): Boolean {
+            // While the meter hears nothing, the guard cannot know that sound passes through the effect.
+            if (effectInPlace && soundDb != null && step > 0 && shown > NOTHING_DB) assertTrue(muted, "replaced a working effect while sound was playing")
+            release()
+            builds++
+            if (refusesEffect) return false
+            this@FakeTv.setting = setting
+            effectOn = mixer
+            effectDead = false
+            return true
+        }
+
+        override fun apply(setting: EffectSetting): Boolean {
+            if (effectOn == null || effectDead && !diesQuietly) return false
+            this@FakeTv.setting = setting
+            return true
+        }
+
+        override fun answers() = effectOn != null && !effectDead
+
+        override fun release() {
+            effectOn = null
+        }
+    }
+
+    private val meter = object : Meter {
+        override fun build(): Boolean {
+            meterBuilds++
+            meterOn = mixer.takeUnless { refusesMeter }
+            meterDead = false
+            return meterOn != null
+        }
+
+        override fun levelDb(): Double? = read().also { shown = it ?: NOTHING_DB }
+
+        private fun read(): Double? {
+            if (meterDead || meterOn == null) return null
+            val sound = soundDb?.takeUnless { bypasses || tunnelled }
+            val power = listOfNotNull(sound, toneDb).sumOf { dbToPower(it) }
+            if (power == 0.0 || meterOn != mixer) return NOTHING_DB
+            var level = powerToDb(power)
+            if (volumePlace == VolumePlace.BEFORE_EFFECT) level += volume.dbOf(volume.step)
+            val held = setting
+            if (meterAfterEffect && effectInPlace && held != null) level = min(level + held.inputGainDb, held.limiterThresholdDb) + held.trimDb
+            return max(NOTHING_DB, level)
+        }
+
+        override fun release() {
+            meterOn = null
+        }
+    }
+
+    private val volume = object : Volume {
+        override val step get() = if (muted) 0 else this@FakeTv.step
+        override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, LOUDEST_STEP))
+        override fun set(step: Int) {
+            if (volumePlace != VolumePlace.ELSEWHERE) steps[output] = step
+        }
+
+        override fun quietly(block: () -> Unit) {
+            timesMuted++
+            muted = true
+            block()
+            muted = false
+        }
+    }
+
+    private val tone = object : Tone {
+        override fun start(levelDb: Double) {
+            toneDb = levelDb
+        }
+
+        override fun stop() {
+            toneDb = null
+        }
+    }
+
+    val engine = GuardEngine(effect, meter, volume, tone, memory) { saved = it }
+    var settings = Settings()
+
+    fun run(seconds: Double, each: () -> Unit = {}) {
+        repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) {
+            nowMs += GuardController.TICK_MS
+            each()
+            status = engine.tick(nowMs, TvState(soundDb != null, tunnelled, app, output), settings)
+            // This has to hold at every moment, whatever happens.
+            assertTrue(step <= chosen, "the guard turned the volume up to $step, but the person chose $chosen")
+        }
+    }
+
+    /** The person uses the remote. A choice that changes nothing cannot be noticed by anyone. */
+    fun choose(step: Int) {
+        val wanted = step.coerceIn(0, LOUDEST_STEP)
+        if (wanted == this.step) return
+        steps[output] = wanted
+        chosenSteps[output] = wanted
+    }
+
+    /** An earlier run of the guard ended before it could bring the volume back. */
+    fun leaveTurnedDown(step: Int) {
+        steps[output] = step
+    }
+
+    fun killEffect() {
+        effectDead = true
+    }
+
+    fun killMeter() {
+        meterDead = true
+    }
+
+    /** The loudest that a sudden sound can get in the room, in dB relative to full scale at full volume. */
+    fun ceilingDb(): Double {
+        val volumeDb = dbOfStep(step)
+        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return volumeDb
+        val ahead = if (volumePlace == VolumePlace.BEFORE_EFFECT) volumeDb else 0.0
+        return min(ahead + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + volumeDb - ahead
+    }
+
+    companion object {
+        const val LOUDEST_STEP = 20
+        const val NOTHING_DB = -96.0
+    }
+}

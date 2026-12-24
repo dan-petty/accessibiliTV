@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.audio.SILENCE_DB
 import com.danielpetty.accessibilitv.core.settings.ActiveProtection
 import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
 import kotlin.math.max
@@ -55,6 +56,9 @@ class GuardController(
     private var trim = 0.0
     private var current: EffectSetting? = null
 
+    /** Loudness of the last three seconds ahead of the guard, relative to normal speech. Null without a reading. */
+    val loudnessDb: Double? get() = loudness?.lastThreeSeconds?.minus(SPEECH_LUFS)
+
     /** Something has started to play. Until its loudness is known, it starts a little quieter. */
     fun newSound(nowMs: Long) {
         freshUntilMs = nowMs + FRESH_MS
@@ -74,7 +78,9 @@ class GuardController(
         // Loudness is judged as if the volume were at its maximum, so that a change of volume does not look like a change
         // in the programme.
         val rmsDb = levelAheadOfEffect(moment)
-        if (rmsDb != null) loudness = windows.add(rmsDb - volumeDb, moment.channels)
+        if (rmsDb != null) {
+            loudness = windows.add(if (rmsDb <= PathWatch.NOTHING_DB) SILENCE_DB else rmsDb - volumeDb, moment.channels)
+        }
 
         val protection = moment.protection
         val profile = SoundProfile.of(protection.strength)
@@ -145,8 +151,8 @@ class GuardController(
         private const val LONGEST_TICK_S = 0.25
         private const val FRESH_MS = 1_500L
         private const val FRESH_SOUND_DB = 6.0
-        private const val GAIN_DOWN_PER_SECOND = 80.0
-        private const val GAIN_UP_PER_SECOND = 8.0
+        private const val GAIN_DOWN_PER_SECOND = 200.0
+        private const val GAIN_UP_PER_SECOND = 12.0
         private const val TRIM_DOWN_PER_SECOND = 40.0
         private const val TRIM_UP_PER_SECOND = 6.0
         private const val MUTE_PER_SECOND = 300.0

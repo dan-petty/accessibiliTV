@@ -19,8 +19,8 @@ data class Band(
 /**
  * How firmly sound is held down for one [Strength]. Every level is relative to the loudness of normal speech.
  *
- * The values come from simulations of Android's sound effect with speech, noise, explosions, screams and loud
- * advertisements. GuardLoopTest repeats them. Frequencies from 2 to 6 kHz, where hearing is most sensitive and screams
+ * The values come from simulations of Android's sound effect with speech, noise, tones, sirens, explosions, screams and
+ * loud advertisements. GuardLoopTest repeats them. Frequencies from 2 to 6 kHz, where hearing is most sensitive and screams
  * and alarms sit, are held down harder than the rest.
  */
 data class SoundProfile(
@@ -44,29 +44,29 @@ data class SoundProfile(
             Strength.GENTLE -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 6.0, 2.0, 8.0, 20.0, 300.0),
-                    Band(2_000.0, 6.0, 2.0, 8.0, 20.0, 300.0),
+                    Band(2_000.0, 5.0, 3.0, 8.0, 10.0, 300.0),
                     Band(6_000.0, -2.0, 3.0, 6.0, 5.0, 200.0),
                     Band(20_000.0, -4.0, 3.0, 6.0, 5.0, 200.0),
                 ),
-                limiterDb = 9.0, jumpDb = 8.0, landDb = 5.0, liftPerSecond = 1.0,
+                limiterDb = 6.0, jumpDb = 8.0, landDb = 5.0, liftPerSecond = 1.0,
             )
             Strength.STANDARD -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 3.0, 3.0, 6.0, 15.0, 300.0),
-                    Band(2_000.0, 3.0, 3.0, 6.0, 15.0, 300.0),
+                    Band(2_000.0, 2.0, 4.0, 6.0, 8.0, 300.0),
                     Band(6_000.0, -6.0, 5.0, 6.0, 2.0, 150.0),
                     Band(20_000.0, -8.0, 5.0, 6.0, 2.0, 150.0),
                 ),
-                limiterDb = 6.0, jumpDb = 6.0, landDb = 2.0, liftPerSecond = 1.0,
+                limiterDb = 3.0, jumpDb = 6.0, landDb = 2.0, liftPerSecond = 1.0,
             )
             Strength.STRONG -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 0.0, 4.0, 6.0, 10.0, 300.0),
-                    Band(2_000.0, 0.0, 4.0, 6.0, 10.0, 300.0),
+                    Band(2_000.0, -1.0, 5.0, 6.0, 5.0, 300.0),
                     Band(6_000.0, -9.0, 8.0, 6.0, 1.0, 150.0),
                     Band(20_000.0, -11.0, 8.0, 6.0, 1.0, 150.0),
                 ),
-                limiterDb = 3.0, jumpDb = 5.0, landDb = 1.0, liftPerSecond = 0.5,
+                limiterDb = 1.0, jumpDb = 5.0, landDb = 1.0, liftPerSecond = 0.5,
             )
         }
     }
@@ -86,10 +86,10 @@ data class EffectSetting(
      *
      * The curve was fitted to simulations of the effect with speech and noise from 6 dB below to 18 dB above normal
      * speech. One curve fits all strengths because their thresholds keep the same distance to each other. The harder the
-     * limiter works, the less the level behind it says, so the estimate ends 12 dB above the limiter.
+     * limiter works, the less the level behind it says, so the estimate ends 9 dB above the limiter.
      */
     fun levelAhead(levelBehind: Double): Double {
-        val room = max(limiterThresholdDb - (levelBehind - trimDb) - 2.95, 0.2)
-        return limiterThresholdDb - 2.5 - 4 * ln(expm1(room / 4)) - inputGainDb
+        val room = max(limiterThresholdDb - (levelBehind - trimDb) - 0.7, 0.2)
+        return limiterThresholdDb - 0.75 - 3.5 * ln(expm1(room / 3.5)) - inputGainDb
     }
 }

@@ -1,0 +1,24 @@
+package com.danielpetty.accessibilitv.core.guard
+
+import com.danielpetty.accessibilitv.core.ads.AdPattern
+import kotlinx.serialization.Serializable
+
+/** What the guard has found out about this TV and its apps. It holds no sound and nothing that was said. */
+@Serializable
+data class GuardMemory(
+    /** The gain that suited each app last time, in dB, by package name. */
+    val gains: Map<String, Double> = emptyMap(),
+    /** How each output behaves, by [TvState.output]. */
+    val outputs: Map<String, OutputTraits> = emptyMap(),
+    /** Results of the sound check: true when the sound of an app went off on an output. See [checkKey]. */
+    val soundChecks: Map<String, Boolean> = emptyMap(),
+    val adPatterns: Map<String, AdPattern> = emptyMap(),
+    /** Apps that cannot be protected and in which the person turned the volume back up themselves. */
+    val leaveVolumeAlone: Set<String> = emptySet(),
+    /** Outputs on which the guard holds the volume of the TV down right now, so that a restart can bring it back. */
+    val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
+) {
+    companion object {
+        fun checkKey(app: String?, output: String) = "$app@$output"
+    }
+}

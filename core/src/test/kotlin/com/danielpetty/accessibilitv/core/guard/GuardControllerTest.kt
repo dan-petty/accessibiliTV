@@ -25,7 +25,8 @@ class GuardControllerTest {
         val controller = GuardController()
         val before = controller.run(1.0) { Moment(it, protection(Strength.GENTLE), rmsDb = speechDb) }
         val firmer = controller.tick(Moment(1_000, protection(Strength.STRONG), rmsDb = speechDb))
-        assertEquals(before.limiterThresholdDb - 6, firmer.limiterThresholdDb, 1e-9)
+        val difference = SoundProfile.of(Strength.GENTLE).limiterDb - SoundProfile.of(Strength.STRONG).limiterDb
+        assertEquals(before.limiterThresholdDb - difference, firmer.limiterThresholdDb, 1e-9)
         val soon = controller.tick(Moment(1_050, protection(Strength.GENTLE), rmsDb = speechDb))
         assertEquals(firmer.limiterThresholdDb + 0.3, soon.limiterThresholdDb, 1e-9)
         val later = controller.run(2.0, fromMs = 1_100) { Moment(it, protection(Strength.GENTLE), rmsDb = speechDb) }

@@ -1,6 +1,9 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import kotlinx.serialization.Serializable
+
 /** Whether the sound that plays now goes through the guard. */
+@Serializable
 enum class Coverage {
     /** Sound passes through the effect, and the meter confirms it. */
     PROTECTED,
@@ -26,6 +29,8 @@ data class PathSigns(
     val playing: Boolean,
     /** Level at the effect in dB relative to full scale, or null when the meter gives no fresh reading. */
     val levelDb: Double?,
+    /** The volume is so low that quiet sound disappears on its way to the meter. */
+    val faint: Boolean = false,
     /** A player says that its sound goes straight to the hardware together with the picture. */
     val tunnelled: Boolean = false,
     /** The result of the sound check for this app on this output: true when the person still heard sound that was switched off. */
@@ -43,7 +48,7 @@ class PathWatch {
 
     fun update(signs: PathSigns, nowMs: Long): Coverage {
         val silent = signs.levelDb != null && signs.levelDb <= NOTHING_DB
-        silentSinceMs = if (signs.playing && silent) silentSinceMs ?: nowMs else null
+        silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
         val missingFor = silentSinceMs?.let { nowMs - it } ?: 0
         return when {
             !signs.effectWorks -> Coverage.NOT_WORKING

@@ -20,11 +20,32 @@ class GuardLoopTest {
     @Test
     fun `an explosion comes out close to the level of speech`() {
         val sound = speech.lasting(5.0) + TestSounds.explosion(4.0, speechLevel + 20, seed = 6) + speech.lasting(5.0)
-        val allowed = mapOf(Strength.GENTLE to 5.0, Strength.STANDARD to 3.5, Strength.STRONG to 2.0)
+        val allowed = mapOf(Strength.GENTLE to 3.0, Strength.STANDARD to 1.0, Strength.STRONG to 0.0)
         for ((strength, limit) in allowed) {
             val run = runGuard(sound, fixed = protection(strength))
             assertTrue(loudest(run.before, 5.0, 9.0) > 18, "the test sound is loud")
             assertTrue(loudest(run.after, 5.0, 9.0) <= limit, "$strength lets ${loudest(run.after, 5.0, 9.0)} dB through")
+        }
+    }
+
+    /** Twenty decibels above speech is a hundred times its power. These are the sounds that hurt most. */
+    @Test
+    fun `no sudden sound of any kind stands far above speech`() {
+        val loud = speechLevel + 20
+        val sounds = mapOf(
+            "low hum" to TestSounds.tone(2.0, 100.0, loud),
+            "beep" to TestSounds.tone(2.0, 1_000.0, loud),
+            "whistle" to TestSounds.tone(2.0, 3_000.0, loud),
+            "siren" to TestSounds.siren(2.0, loud),
+            "scream" to TestSounds.scream(2.0, loud, seed = 7),
+            "roar" to TestSounds.pink(2.0, loud, seed = 3),
+            "hiss" to TestSounds.hiss(2.0, loud, seed = 4),
+            "rumble" to TestSounds.rumble(2.0, loud, seed = 4),
+        )
+        val allowed = mapOf(Strength.GENTLE to 9.5, Strength.STANDARD to 5.0, Strength.STRONG to 3.5)
+        for ((strength, limit) in allowed) for ((name, sound) in sounds) {
+            val run = runGuard(speech.lasting(2.0) + sound, fixed = protection(strength))
+            assertTrue(loudest(run.after, 2.0, 4.0) <= limit, "$strength lets ${loudest(run.after, 2.0, 4.0)} dB of a $name through")
         }
     }
 
@@ -44,11 +65,12 @@ class GuardLoopTest {
 
     @Test
     fun `a loud advertisement settles at the level of speech within two seconds`() {
+        val undisturbed = runGuard(speech.lasting(6.0)).after
         for (louder in listOf(6.0, 13.0)) {
             val run = runGuard(speech.lasting(5.0) + advert.gain(louder) + speech.lasting(6.0))
             assertTrue(average(run.after, 5.0, 7.0) <= 2.5, "+$louder: first two seconds ${average(run.after, 5.0, 7.0)} dB")
             assertEquals(0.5, average(run.after, 8.0, 17.0), 1.0, "+$louder: the rest")
-            assertEquals(average(run.before, 19.0, 22.0), average(run.after, 19.0, 22.0), 2.0, "+$louder: speech is back afterwards")
+            assertEquals(average(undisturbed, 2.0, 5.0), average(run.after, 19.0, 22.0), 1.5, "+$louder: speech is back afterwards")
         }
     }
 
@@ -59,6 +81,24 @@ class GuardLoopTest {
         for (burst in 0 until 4) {
             val level = loudest(run.after, 4.0 + 3 * burst, 6.0 + 3 * burst)
             assertTrue(level <= 6.5, "burst $burst reaches $level dB")
+        }
+    }
+
+    @Test
+    fun `a quiet scene in a loud programme is no reason to turn up`() {
+        val loud = speech.gain(12.0)
+        val quietScene = TestSounds.pink(15.0, speechLevel - 8, seed = 9)
+        val run = runGuard(loud.lasting(30.0) + quietScene + loud.lasting(4.0))
+        assertTrue(run.settings.last { true }.inputGainDb < -8, "the programme stays turned down")
+        assertTrue(loudest(run.after, 45.0, 49.0) <= 5.0, "${loudest(run.after, 45.0, 49.0)} dB when it gets loud again")
+    }
+
+    @Test
+    fun `dialogue is back soon after an explosion`() {
+        for (pause in listOf(0.0, 1.5)) {
+            val run = runGuard(speech.lasting(4.0) + TestSounds.explosion(2.0, speechLevel + 20, seed = 6).part(0.0, 1.0) + TestSounds.silence(pause) + speech.lasting(6.0))
+            val back = 5 + pause
+            assertEquals(average(run.before, back + 2, back + 6), average(run.after, back + 2, back + 6), 2.0, "after a pause of $pause s")
         }
     }
 

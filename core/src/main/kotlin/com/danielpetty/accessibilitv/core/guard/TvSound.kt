@@ -1,0 +1,75 @@
+package com.danielpetty.accessibilitv.core.guard
+
+/** The sound effect that everything this TV mixes passes through. */
+interface Effect {
+    /**
+     * Puts a fresh effect in place. One that is already there goes first, because Android refuses a second one while
+     * the first is stuck on an output that is no longer in use. False when the TV refuses.
+     */
+    fun build(setting: EffectSetting): Boolean
+
+    /** Passes on what has changed. False when the effect no longer takes it. */
+    fun apply(setting: EffectSetting): Boolean
+
+    /**
+     * Asks the effect for a value it was given. Android does not say so when an effect has died, so only asking helps.
+     * False when there is no answer or a different one.
+     */
+    fun answers(): Boolean
+
+    fun release()
+}
+
+/** Shows how loud the mixed sound is. */
+interface Meter {
+    fun build(): Boolean
+
+    /**
+     * Root mean square level of about the last half second, over all channels, in dB relative to full scale. Null when
+     * there is no reading.
+     */
+    fun levelDb(): Double?
+
+    fun release()
+}
+
+/** The volume of the TV, in its own steps. Android keeps one for each output. */
+interface Volume {
+    /** The step on the output that [TvState.output] names in the same moment. */
+    val step: Int
+
+    /** Level of one step in dB. The highest step is at or near 0. */
+    fun dbOf(step: Int): Double
+
+    /** Asks for another step. On some connections Android ignores that, so look at [step] afterwards. */
+    fun set(step: Int)
+
+    /**
+     * Silences all sound while [block] runs, and brings it back as it was. The silence is real when [block] starts, so
+     * this may take a tenth of a second. It must not outlast this process, even if that ends halfway.
+     */
+    fun quietly(block: () -> Unit)
+}
+
+/** A quiet steady tone that this app plays itself, to find out how an output behaves. */
+interface Tone {
+    /** [levelDb] is relative to full scale. */
+    fun start(levelDb: Double)
+
+    fun stop()
+}
+
+/** What the TV says about itself right now. */
+data class TvState(
+    /** Some app plays media. The [Tone] does not count. */
+    val playing: Boolean = false,
+    /** A player says that its sound goes straight to the hardware together with the picture. */
+    val tunnelled: Boolean = false,
+    /** Package name of the app that is playing or, when that is unknown, of the one in front. */
+    val app: String? = null,
+    /** Where the sound goes: kind and name of the output, and how it treats surround sound. */
+    val output: String = "",
+    /** Someone has spoken in the last few seconds. Only known while subtitles are being made. */
+    val speech: Boolean = false,
+    val minuteOfDay: Int = 12 * 60,
+)

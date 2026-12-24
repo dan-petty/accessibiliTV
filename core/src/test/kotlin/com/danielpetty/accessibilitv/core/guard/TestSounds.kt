@@ -84,6 +84,19 @@ object TestSounds {
 
     fun hiss(seconds: Double, lufs: Double, seed: Int) = stereo(seconds, seed, ::harshNoise).atLoudness(lufs)
 
+    /** A steady tone that starts within 10 ms. */
+    fun tone(seconds: Double, hz: Double, lufs: Double): Sound = mono(seconds) { sin(2 * PI * hz * it / RATE) }.atLoudness(lufs)
+
+    /** An alarm with sharp overtones, sweeping up and down. */
+    fun siren(seconds: Double, lufs: Double): Sound {
+        var phase = 0.0
+        return mono(seconds) { i ->
+            phase += (900 + 500 * sin(2 * PI * 0.8 * i / RATE)) / RATE
+            if (phase >= 1) phase -= 1.0
+            1 - 2 * phase
+        }.atLoudness(lufs)
+    }
+
     /** A blast that starts within 5 ms and rings out. [peak] is the loudest 400 ms, in LUFS. */
     fun explosion(seconds: Double, peak: Double, seed: Int): Sound = stereo(seconds, seed) { n, r ->
         val low = filtered(pinkNoise(n, r), lowPass(150.0))
@@ -135,6 +148,9 @@ object TestSounds {
     }
 
     private val VOWELS = listOf(listOf(730.0, 1090.0, 2440.0), listOf(270.0, 2290.0, 3010.0), listOf(530.0, 1840.0, 2480.0), listOf(570.0, 840.0, 2410.0), listOf(300.0, 870.0, 2240.0))
+
+    private fun mono(seconds: Double, make: (Int) -> Double): Sound =
+        DoubleArray((seconds * RATE).toInt()) { make(it) * min(1.0, it / (0.01 * RATE)) }.let { Sound(it, it.copyOf()) }
 
     private fun stereo(seconds: Double, seed: Int, make: (Int, Random) -> DoubleArray): Sound {
         val n = (seconds * RATE).toInt()
