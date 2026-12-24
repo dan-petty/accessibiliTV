@@ -202,16 +202,16 @@ data class Assistant(
     fun from(provider: AssistantProvider) = if (provider == this.provider) this else Assistant(provider)
 }
 
-/** The program on the home computer that turns speech into words. */
+/** The program on the home computer that turns speech into words, and the port where it usually answers. */
 @Serializable
-enum class SpeechServer { NEMO_SPEECH, WHISPER_LIVE_KIT }
+enum class SpeechServer(val usualPort: Int) { NEMO_SPEECH(8080), WHISPER_LIVE_KIT(8000) }
 
 /** The optional computer in the home that does heavier listening. Its access tokens are stored apart from the settings. */
 @Serializable
 data class Hub(
     val host: String = "",
     val speechServer: SpeechServer = SpeechServer.NEMO_SPEECH,
-    val speechPort: Int = 8080,
+    val speechPort: Int = speechServer.usualPort,
     /** For LocalAI, which says what a loud sound was. */
     val analysisPort: Int = 8081,
     /** For the language model behind [AssistantProvider.HOME_SERVER]. LocalAI can do that as well. */

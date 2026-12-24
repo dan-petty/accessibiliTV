@@ -13,7 +13,10 @@ class BackupSpeech(
     private val first: SpeechEngine,
     private val spare: SpeechEngine,
     private val scope: CoroutineScope,
-    /** Called when the spare takes over or steps back, with what the first has said last. It must not wait for anything. */
+    /**
+     * Called when the spare takes over or steps back, and when the first says something else about itself in between. It must
+     * not wait for anything.
+     */
     private val onChange: (spareListens: Boolean, first: SpeechState) -> Unit = { _, _ -> },
 ) : SpeechEngine {
     override val revises = first.revises || spare.revises
@@ -60,17 +63,19 @@ class BackupSpeech(
             val dismissed = synchronized(lock) {
                 if (isClosed) return
                 firstState = state
-                when (state) {
-                    SpeechState.LISTENING, SpeechState.BEHIND -> stepBack()
-                    SpeechState.KEY_REFUSED, SpeechState.NOT_USABLE -> null.also { takeOver() }
-                    SpeechState.CONNECTING, SpeechState.NOT_REACHABLE -> null.also { takeOverSoon() }
+                if (firstListens) return@synchronized stepBack()
+                when {
+                    isSpareNeeded -> onChange(true, state)
+                    state == SpeechState.KEY_REFUSED || state == SpeechState.NOT_USABLE -> takeOver()
+                    else -> takeOverSoon()
                 }
+                null
             }
             dismissed?.close()
         }
 
         private fun takeOverSoon() {
-            if (isSpareNeeded || takingOver?.isActive == true) return
+            if (takingOver?.isActive == true) return
             takingOver = scope.launch {
                 delay(PATIENCE_MS)
                 synchronized(lock) { if (!firstListens) takeOver() }

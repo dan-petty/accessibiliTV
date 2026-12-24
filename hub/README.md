@@ -79,7 +79,9 @@ gigabytes. From then on, the servers start whenever Docker starts, which is norm
 
 ## Connect a TV
 
-At its end, `./setup.sh` shows an address, two ports, a password and a code. Enter them in accessibiliTV.
+At its end, `./setup.sh` shows an address, two ports, a password and a code. In accessibiliTV, open "Home computer" and then
+"Connect a computer". The TV shows a picture for the camera of your phone, and you type everything there. After that, the TV
+plays a short recorded speech to the computer and shows what it has understood.
 
 The code works once and only for ten minutes. For another TV, or if you were too late, `./pair.sh` makes a new one.
 
@@ -110,6 +112,33 @@ no code for the TV, the answer of LocalAI tells why:
 - `invalid email or password`: the file `.env` is not the one that LocalAI was set up with. [Start over](#start-over).
 - `too many requests`: wait a minute.
 - `too many pending pairing codes`: wait ten minutes.
+
+## Use Whisper instead
+
+[WhisperLiveKit](https://github.com/QuentinFuxa/WhisperLiveKit) makes the subtitles with Whisper, which knows about a hundred
+languages. In [the same test][delay], it got about 4 of 100 words wrong with music under the voice, where Nemotron got 9. But its
+words settled later, typically after 0.6 to 1.3 seconds and now and then after several. It needs an NVIDIA graphics card, and it
+downloads about 10 GB. Nobody has tried these commands with the TV yet.
+
+This starts it in place of Nemotron, with the same password:
+
+```sh
+docker compose stop subtitles
+WLK_API_TOKEN="$(sed -n 's/^SUBTITLES_PASSWORD=//p' .env)" docker run --detach --name whisper --restart unless-stopped \
+    --gpus all --publish 0.0.0.0:8000:8000 --env WLK_API_TOKEN --volume whisper-models:/root/.cache/huggingface/hub \
+    ghcr.io/quentinfuxa/whisperlivekit:v0.2.29 --model large-v3-turbo --backend faster-whisper \
+    --backend-policy localagreement --pcm-input --session-idle-timeout 0
+```
+
+Then choose "Whisper" on the page "Home computer" of accessibiliTV. `docker logs whisper` shows when something is wrong.
+
+`./setup.sh` starts Nemotron again as well. To go back to it for good, choose "Nemotron" on the TV and enter this:
+
+```sh
+docker rm --force whisper
+docker volume rm whisper-models
+docker compose start subtitles
+```
 
 ## Add a language model
 

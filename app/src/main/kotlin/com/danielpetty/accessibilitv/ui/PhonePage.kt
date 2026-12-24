@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -78,7 +79,7 @@ fun PhonePage(title: String, why: String, fields: List<PhoneField>, address: () 
                     val steps = if (url != null) STEPS else listOfNotNull("One moment.".takeIf { problem == null })
                     steps.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                url?.let { CodePicture(it) }
+                url?.let { CodePicture(it, "Code for the camera of a phone", size = 272.dp) }
             }
         }
         problem?.let {
@@ -101,12 +102,13 @@ private fun listen(fields: List<PhoneField>, address: InetAddress): PhoneEntry? 
 
 /** Each square is a whole number of pixels wide, because a camera has a hard time with blurred edges. */
 @Composable
-private fun CodePicture(text: String) {
+fun CodePicture(text: String, description: String, size: Dp) {
     val code = remember(text) { QrCode(text) }
     val colors = MaterialTheme.colorScheme
-    Canvas(Modifier.size(272.dp).semantics { contentDescription = "Code for the camera of a phone" }) {
-        val square = floor(size.minDimension / code.size)
-        val start = floor((size.minDimension - square * code.size) / 2)
+    Canvas(Modifier.size(size).semantics { contentDescription = description }) {
+        val width = this.size.minDimension
+        val square = floor(width / code.size)
+        val start = floor((width - square * code.size) / 2)
         drawRect(colors.inverseSurface)
         for (y in 0 until code.size) for (x in 0 until code.size) {
             if (code.isDark(x, y)) drawRect(colors.inverseOnSurface, Offset(start + x * square, start + y * square), Size(square, square))

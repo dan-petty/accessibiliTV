@@ -115,6 +115,15 @@ class BackupSpeechTest {
     }
 
     @Test
+    fun `a server that comes back and refuses says so`() = runTest {
+        engine().open(events)
+        wait(10_000)
+        server.ears!!.stateChanged(SpeechState.KEY_REFUSED)
+        assertTrue(spare.isOpen)
+        assertEquals(listOf(true to SpeechState.CONNECTING, true to SpeechState.KEY_REFUSED), changes)
+    }
+
+    @Test
     fun `closing ends both`() = runTest {
         val session = engine().open(events)
         wait(10_000)

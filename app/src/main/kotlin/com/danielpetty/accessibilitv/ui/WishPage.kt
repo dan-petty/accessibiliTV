@@ -34,7 +34,7 @@ import com.danielpetty.accessibilitv.core.settings.Settings
 
 /** What has become of a wish: what the assistant says, what is different now, and what still needs a yes. */
 @Composable
-fun WishPage(state: WishState, atHome: Boolean, settings: Settings, onAgree: (SettingsChange) -> Unit, onUndo: () -> Unit) {
+fun WishPage(state: WishState, atHome: Boolean, settings: Settings, onAgree: (SettingsChange) -> Unit, onUndo: () -> Unit, onRepeat: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { first.requestFocus() }
     Page("Your wish", pinned = { StatusCard(state.headline(atHome), null) }) {
@@ -59,6 +59,12 @@ fun WishPage(state: WishState, atHome: Boolean, settings: Settings, onAgree: (Se
             }
         }
         if (state.canBeUndone(settings)) item { ActionRow("Take it back", "Everything will be as it was before this wish.", onClick = onUndo) }
+        if (state.problem != null) item {
+            ActionRow("Try again") {
+                first.requestFocus()
+                onRepeat()
+            }
+        }
     }
 }
 

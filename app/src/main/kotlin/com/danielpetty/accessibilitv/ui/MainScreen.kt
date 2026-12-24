@@ -42,6 +42,7 @@ import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.subtitle.homeSpeech
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.Home
 import com.danielpetty.accessibilitv.listening.Listening
@@ -54,6 +55,7 @@ enum class Place(val title: String) {
     APPS("Apps"),
     SUBTITLES("Subtitles"),
     ASSISTANT("Assistant"),
+    COMPUTER("Home computer"),
     SETUP("Set-up"),
     ABOUT("What to expect"),
 }
@@ -70,6 +72,7 @@ object Extra {
     const val HELPER = "helper"
     const val PHONE_KEY = "phone-key"
     const val PHONE_MODEL = "phone-model"
+    const val PHONE_COMPUTER = "phone-computer"
 }
 
 /** The places on the left, and the one that has been chosen on the right. */
@@ -138,16 +141,18 @@ fun MainScreen(home: Home) {
                         Place.APPS -> AppsPlace(home, ::open)
                         Place.SUBTITLES -> SubtitlesPlace(home)
                         Place.ASSISTANT -> AssistantPlace(home, ::make, ::open)
+                        Place.COMPUTER -> ComputerPlace(home, ::open)
                         Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
                         Place.ABOUT -> AboutPage(home.version, onNotices = { open(Extra.NOTICES) })
                     }
                     Extra.NOTICES -> NoticesPage()
                     Extra.WRITE_WISH -> WritePage("What should be different?", "Advertisements are too loud", ::make)
                     Extra.PHONE_WISH -> PhoneWish(home, ::make)
-                    Extra.WISH -> WishPlace(home, ::back)
+                    Extra.WISH -> WishPlace(home, ::make, ::back)
                     Extra.HELPER -> HelperPlace(home, ::open)
                     Extra.PHONE_KEY -> PhoneKey(home, ::back)
                     Extra.PHONE_MODEL -> PhoneModelPlace(home, ::back)
+                    Extra.PHONE_COMPUTER -> PhoneComputer(home, ::back)
                     else -> AppPlace(home, opened)
                 }
             }
@@ -269,12 +274,37 @@ private fun CheckAssistant(home: Home, settings: Settings, keys: Keys?) = Launch
 }
 
 @Composable
-private fun WishPlace(home: Home, onBack: () -> Unit) {
+private fun ComputerPlace(home: Home, onOpen: (String) -> Unit) {
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val keys by home.keys.collectAsStateWithLifecycle()
+    val status by Listening.status.collectAsStateWithLifecycle()
+    val speech by home.speechCheck.collectAsStateWithLifecycle()
+    val sounds by home.soundCheck.collectAsStateWithLifecycle()
+    LaunchedEffect(settings.hub, keys, status.homeSpeech == null) {
+        delay(300)
+        home.checkComputer()
+    }
+    ComputerPage(
+        settings,
+        isPaired = keys?.listening.orEmpty().isNotBlank(),
+        now = status.homeSpeech,
+        speech,
+        sounds,
+        onOpen,
+        onCheck = { home.scope.launch { home.checkComputer(isInDoubt = true) } },
+        onForget = { home.scope.launch { home.forgetComputer() } },
+        change = home::change,
+    )
+}
+
+@Composable
+private fun WishPlace(home: Home, onWish: (String) -> Unit, onBack: () -> Unit) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val wish by home.wishes.state.collectAsStateWithLifecycle()
     // It is gone after it was taken back, and after Android has ended the app in the meantime.
     val state = wish ?: return LaunchedEffect(Unit) { onBack() }
-    WishPage(state, atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER, settings, onAgree = home.wishes::agree, onUndo = home.wishes::undo)
+    val atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER
+    WishPage(state, atHome, settings, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { onWish(state.wish) })
 }
 
 @Composable

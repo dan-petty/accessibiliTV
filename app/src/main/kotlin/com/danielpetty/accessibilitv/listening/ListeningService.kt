@@ -23,6 +23,7 @@ import com.danielpetty.accessibilitv.core.learn.RecentSound
 import com.danielpetty.accessibilitv.core.learn.SoundNamer
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.subtitle.BackupSpeech
 import com.danielpetty.accessibilitv.core.subtitle.BlockedSound
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
 import com.danielpetty.accessibilitv.core.subtitle.CaptionStatus
@@ -159,8 +160,11 @@ class ListeningService : Service() {
     private suspend fun CoroutineScope.showSubtitles(settings: Settings, helpers: Helpers) {
         val care = helpers.phraseCare { trouble -> Listening.update { it.copy(careTrouble = trouble) } }
         if (care != null) launch { care.stayReady() }
-        Listening.update { it.copy(listener = Listener.TV, homeTrouble = null, speech = SpeechState.CONNECTING, careTrouble = null) }
-        val maker = SubtitleMaker(engine(settings), settings.subtitles, care, this, SystemClock::elapsedRealtime) { state -> Listening.update { it.copy(speech = state) } }
+        val home = helpers.speech()
+        val listener = if (home == null) Listener.TV else Listener.HOME
+        Listening.update { it.copy(listener = listener, homeTrouble = null, speech = SpeechState.CONNECTING, careTrouble = null) }
+        val engine = engine(home, tvUnderstands = settings.subtitles.tvUnderstands())
+        val maker = SubtitleMaker(engine, settings.subtitles, care, this, SystemClock::elapsedRealtime) { state -> Listening.update { it.copy(speech = state) } }
         this@ListeningService.maker = maker
         try {
             var shown = CaptionFrame.EMPTY
@@ -180,11 +184,18 @@ class ListeningService : Service() {
             this@ListeningService.maker = null
             maker.close()
             show(CaptionFrame.EMPTY)
+            Listening.update { it.copy(listener = Listener.TV, homeTrouble = null) }
         }
     }
 
-    private fun engine(settings: Settings): SpeechEngine =
-        if (settings.subtitles.tvUnderstands()) LocalSpeech(SystemClock::elapsedRealtime) { VoskRecogniser(this) } else NoSpeech
+    /** The computer in the home listens if there is one, and the TV itself for as long as it cannot. */
+    private fun CoroutineScope.engine(home: SpeechEngine?, tvUnderstands: Boolean): SpeechEngine {
+        val tv = if (tvUnderstands) LocalSpeech(SystemClock::elapsedRealtime) { VoskRecogniser(this@ListeningService) } else NoSpeech
+        if (home == null || !tvUnderstands) return home ?: tv
+        return BackupSpeech(home, tv, scope = this) { tvListens, homeState ->
+            Listening.update { it.copy(listener = if (tvListens) Listener.TV else Listener.HOME, homeTrouble = homeState.takeIf { tvListens }) }
+        }
+    }
 
     private fun show(frame: CaptionFrame) {
         Guard.tell(ToGuard.ShowSubtitles(frame, home.settings.value.subtitles))

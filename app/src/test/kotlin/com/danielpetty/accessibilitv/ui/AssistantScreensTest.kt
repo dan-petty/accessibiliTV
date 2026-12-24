@@ -170,7 +170,8 @@ class AssistantScreensTest : RemoteControl() {
         val louder = SettingsChange("Protection: gentle") { it }
         var wish by mutableStateOf(WishState("I want more drama"))
         val agreed = mutableListOf<SettingsChange>()
-        show { WishPage(wish, atHome = false, Settings(), onAgree = { agreed += it }, onUndo = {}) }
+        var repeated = 0
+        show { WishPage(wish, atHome = false, Settings(), onAgree = { agreed += it }, onUndo = {}, onRepeat = { repeated++ }) }
         picture("wish-busy")
         rule.runOnUiThread { wish = wish.copy(isBusy = false, reply = "I can let more of the drama through. Sudden sounds would then stand out more.", needAgreement = listOf(louder)) }
         focus("Protection: gentle")
@@ -179,7 +180,10 @@ class AssistantScreensTest : RemoteControl() {
         assertEquals(listOf(louder), agreed)
         focused().assertTextContains("I can let more of the drama through", substring = true)
         rule.runOnUiThread { wish = WishState("I want more drama", isBusy = false, problem = WishProblem.NOT_REACHABLE) }
+        focus("Try again")
         picture("wish-problem")
+        press(Key.DirectionCenter)
+        assertEquals(1, repeated)
     }
 
     @Test

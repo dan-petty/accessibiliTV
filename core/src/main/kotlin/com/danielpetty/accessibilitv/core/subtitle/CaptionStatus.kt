@@ -26,6 +26,9 @@ data class CaptionStatus(
     val careTrouble: Trouble? = null,
 )
 
+/** What the computer in the home says about itself, or null while nobody has asked it to listen. */
+val CaptionStatus.homeSpeech: SpeechState? get() = if (listener == Listener.HOME) speech else homeTrouble
+
 /** The TV itself understands only this language. */
 fun Subtitles.tvUnderstands(): Boolean = speechLanguage.substringBefore('-').lowercase() == "en"
 

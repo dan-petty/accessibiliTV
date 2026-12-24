@@ -24,6 +24,7 @@ accessibiliTV contains work of others. Thank you to everyone who made it.
 | [SLF4J](https://www.slf4j.org) | Same | QOS.ch | MIT, see below |
 | [noble-ciphers](https://github.com/paulmillr/noble-ciphers) 2.5.0 | The encryption on the page that opens on the phone | Paul Miller, Thomas Pornin | MIT, see below |
 | [ZXing](https://github.com/zxing/zxing) | The code on the TV that the phone scans | The ZXing authors | Apache 2.0, see below for parts of it |
+| A recorded speech | Trying out a computer in the home | John F. Kennedy, inaugural address, 1961 | Public domain |
 
 ## noble-ciphers
 

@@ -2,10 +2,16 @@ package com.danielpetty.accessibilitv.home
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.danielpetty.accessibilitv.connect.Helpers
+import com.danielpetty.accessibilitv.connect.HomeNetwork
 import com.danielpetty.accessibilitv.connect.Keys
+import com.danielpetty.accessibilitv.connect.listening.LocalAiPairing
+import com.danielpetty.accessibilitv.connect.listening.PairingResult
+import com.danielpetty.accessibilitv.connect.speech.SpeechCheck
+import com.danielpetty.accessibilitv.connect.speech.checkSpeechServer
 import com.danielpetty.accessibilitv.core.assistant.AssistantCheck
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
@@ -22,9 +28,13 @@ import com.danielpetty.accessibilitv.core.assistant.needsReview
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.learn.SoundCheck
+import com.danielpetty.accessibilitv.core.settings.AssistantProvider
+import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.adjusted
 import com.danielpetty.accessibilitv.core.storage.JsonFile
+import com.danielpetty.accessibilitv.core.subtitle.homeSpeech
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
@@ -81,6 +91,8 @@ class Home(private val context: Context) {
     private val installed = MutableStateFlow(emptyList<KnownApp>())
     private val found = MutableStateFlow(GuardMemory())
     private val assistantAnswer = LastAnswer<AssistantCheck>()
+    private val speechAnswer = LastAnswer<SpeechCheck>()
+    private val soundAnswer = LastAnswer<SoundCheck>()
     private var wishing: Job? = null
     private var nextReviewAt = 0L
 
@@ -102,6 +114,10 @@ class Home(private val context: Context) {
 
     /** What the assistant said when it was last asked who it is. Null while nobody knows. */
     val assistantCheck: StateFlow<AssistantCheck?> = assistantAnswer.value
+
+    /** What the computer in the home made of recorded speech when it was last tried. */
+    val speechCheck: StateFlow<SpeechCheck?> = speechAnswer.value
+    val soundCheck: StateFlow<SoundCheck?> = soundAnswer.value
 
     /** The latest wish, and what has become of it. */
     val wishes = Wishes(::change)
@@ -137,6 +153,60 @@ class Home(private val context: Context) {
                 AssistantCheck(problem = e.trouble.asProblem)
             }
         }
+    }
+
+    /**
+     * Plays recorded speech to the computer in the home, to find out what it understands and how fast it is. While it makes
+     * subtitles, it is left alone. With [isInDoubt], its last answers do not count any more.
+     */
+    suspend fun checkComputer(isInDoubt: Boolean = false) = withContext(Dispatchers.Default) {
+        val settings = chosen.value
+        val keys = secret.filterNotNull().first()
+        val helpers = Helpers(settings, keys)
+        val recording by lazy { context.recordedSpeech() }
+        if (Listening.status.value.homeSpeech == null) speechAnswer.renew(about = settings.hub to keys.speech, isInDoubt) {
+            helpers.speech("en")?.let { checkSpeechServer(it, recording) }
+        }
+        soundAnswer.renew(about = settings.hub to keys.listening, isInDoubt) {
+            try {
+                helpers.soundAnalyst()?.listen(recording)?.let { SoundCheck() }
+            } catch (e: AssistantUnavailable) {
+                SoundCheck(e.trouble)
+            }
+        }
+    }
+
+    /**
+     * Keeps where the computer in the home is. A blank [password] leaves the one from before. A [code] makes the computer
+     * accept questions about sounds from this TV. Returns what is wrong, or null.
+     */
+    suspend fun connect(hub: Hub, password: String, code: String): String? = withContext(Dispatchers.IO) {
+        if (password.isNotEmpty() && !changeKeys { it.with(speech = password) }) return@withContext NO_SAFE_PLACE
+        change { it.copy(hub = hub) }
+        if (code.isEmpty()) return@withContext null
+        try {
+            when (val answer = LocalAiPairing(HomeNetwork(hub.host), hub.analysisPort).pair(code, tvName = Build.MODEL)) {
+                is PairingResult.Paired -> if (changeKeys { it.with(listening = answer.key) }) {
+                    change { it.copy(learning = it.learning.copy(nameSounds = true)) }
+                    null
+                } else {
+                    NO_SAFE_PLACE
+                }
+                PairingResult.Mistyped -> "The code does not look like that. The rest is saved."
+                PairingResult.Refused -> "The computer does not know this code. It works once and for ten minutes, and hub/pair.sh makes another one. The rest is saved."
+            }
+        } catch (e: AssistantUnavailable) {
+            Log.i("Home", "The computer in the home did not take the code: ${e.trouble}")
+            "The computer could not be asked about the code. Is it switched on, and are the address and the port for sounds right? The rest is saved."
+        }
+    }
+
+    suspend fun forgetComputer() {
+        change {
+            val assistant = if (it.assistant.provider == AssistantProvider.HOME_SERVER) it.assistant.from(AssistantProvider.OFF) else it.assistant
+            it.copy(hub = Hub(), assistant = assistant, learning = it.learning.copy(nameSounds = false))
+        }
+        changeKeys { it.with(speech = "", listening = "", model = "") }
     }
 
     /**
@@ -239,5 +309,6 @@ class Home(private val context: Context) {
 
     private companion object {
         const val REVIEW_PAUSE_MS = 3_600_000L
+        const val NO_SAFE_PLACE = "This TV has no safe place for keys and passwords, so they were not saved."
     }
 }

@@ -67,6 +67,6 @@ private val PARTS = listOf(
     "Subtitles are not for every app" to
         "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong.",
     "What leaves the TV" to
-        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while subtitles are on, and nobody else does. This sound is not encrypted in your network. " +
+        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. This sound is not encrypted in your network. " +
             "The assistant gets your wishes together with your settings, the names of your apps and the list of loud moments, and the lines of subtitles that it repairs or translates. It never gets any sound.",
 )

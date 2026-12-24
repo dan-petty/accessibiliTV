@@ -1,6 +1,9 @@
 package com.danielpetty.accessibilitv.connect
 
 import com.danielpetty.accessibilitv.connect.listening.LocalAiListener
+import com.danielpetty.accessibilitv.connect.speech.HomeSpeech
+import com.danielpetty.accessibilitv.connect.speech.NemoSpeech
+import com.danielpetty.accessibilitv.connect.speech.WhisperLiveSpeech
 import com.danielpetty.accessibilitv.core.assistant.AssistantModel
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
 import com.danielpetty.accessibilitv.core.assistant.OfferedModel
@@ -9,6 +12,7 @@ import com.danielpetty.accessibilitv.core.learn.SoundAnalyst
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.SpeechServer
 import com.danielpetty.accessibilitv.core.subtitle.PhraseCare
 import kotlinx.serialization.Serializable
 
@@ -80,6 +84,15 @@ class Helpers(private val settings: Settings, private val keys: Keys) {
         // Live subtitles never change words that are on the screen already.
         if (subtitles.translateTo == null && !(subtitles.polish && subtitles.pace == CaptionPace.CALM)) return null
         return PhraseCare(model(captionModel, Care.QUICK) ?: return null, model(captionModel, Care.NORMAL) ?: return null, subtitles.translateTo, onTrouble)
+    }
+
+    /** Turns speech into words. The language is a tag like "de-DE". */
+    fun speech(language: String = settings.subtitles.speechLanguage): HomeSpeech? {
+        val home = home ?: return null
+        return when (hub.speechServer) {
+            SpeechServer.NEMO_SPEECH -> NemoSpeech(home, hub.speechPort, keys.speech, language)
+            SpeechServer.WHISPER_LIVE_KIT -> WhisperLiveSpeech(home, hub.speechPort, keys.speech, language)
+        }
     }
 
     /** Says what a loud sound was. */

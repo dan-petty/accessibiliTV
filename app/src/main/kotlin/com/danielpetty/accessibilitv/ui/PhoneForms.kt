@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.danielpetty.accessibilitv.connect.phone.PhoneField
 import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.home.Home
@@ -31,12 +32,14 @@ fun PhoneKey(home: Home, onDone: () -> Unit) {
 /** Where the language model on the home computer listens, and its password. */
 @Composable
 fun PhoneModelPlace(home: Home, onDone: () -> Unit) {
-    val fields = listOf(
-        PhoneField(PORT, "Port of the language model", "${Hub().modelPort}", optional = true),
-        PhoneField(PASSWORD, "Its password, if it has one", secret = true, optional = true),
-    )
-    PhonePage("The language model at home", "Leave both empty for LocalAI, the way this project sets it up.", fields, home::address) { typed ->
-        val port = portIn(typed.getValue(PORT), Hub().modelPort) ?: return@PhonePage NO_PORT
+    val fields = remember {
+        listOf(
+            PhoneField(PORT, "Port of the language model", "LocalAI has 8081, Ollama has 11434.", value = "${home.settings.value.hub.modelPort}"),
+            PhoneField(PASSWORD, "Its password", "LocalAI needs none, once the TV has been connected to it.", secret = true, optional = true),
+        )
+    }
+    PhonePage("The language model at home", "It runs on the computer in your home. Say here at which port it answers.", fields, home::address) { typed ->
+        val port = portIn(typed.getValue(PORT)) ?: return@PhonePage NO_PORT
         if (!home.changeKeys { it.with(model = typed.getValue(PASSWORD).trim()) }) return@PhonePage NOT_KEPT
         home.change { it.copy(hub = it.hub.copy(modelPort = port)) }
         onDone()
@@ -44,12 +47,42 @@ fun PhoneModelPlace(home: Home, onDone: () -> Unit) {
     }
 }
 
-/** The usual port when nothing was typed, and null when it cannot be one. */
-internal fun portIn(typed: String, usual: Int): Int? = if (typed.isBlank()) usual else typed.trim().toIntOrNull()?.takeIf { it in Hub.PORTS }
+/** The computer in the home. hub/pair.sh shows the same things in the same order. */
+@Composable
+fun PhoneComputer(home: Home, onDone: () -> Unit) {
+    val hub = remember { home.settings.value.hub }
+    val fields = remember {
+        listOf(
+            PhoneField(ADDRESS, "Address", "For example 192.168.1.20", value = hub.host),
+            PhoneField(PORT, "Subtitles: port", value = "${hub.speechPort}"),
+            PhoneField(PASSWORD, "Subtitles: password", if (hub.configured) "Leave it empty to keep the one from before." else "", secret = true, optional = true),
+            PhoneField(SOUNDS_PORT, "Sounds: port", value = "${hub.analysisPort}"),
+            PhoneField(CODE, "Sounds: code", "It looks like 7KQ3M-X9PTD.", optional = true),
+        )
+    }
+    PhonePage("A computer in your home", "On the computer, hub/setup.sh and hub/pair.sh show what to type.", fields, home::address) { typed ->
+        home.connect(typed).also { if (it == null) onDone() }
+    }
+}
+
+/** Returns what is wrong with it, or null. */
+internal suspend fun Home.connect(typed: Map<String, String>): String? {
+    val speechPort = portIn(typed.getValue(PORT)) ?: return NO_PORT
+    val analysisPort = portIn(typed.getValue(SOUNDS_PORT)) ?: return NO_PORT
+    val hub = settings.value.hub.copy(host = typed.getValue(ADDRESS), speechPort = speechPort, analysisPort = analysisPort).sane()
+    if (!hub.configured) return "This address cannot be right."
+    return connect(hub, typed.getValue(PASSWORD).trim(), typed.getValue(CODE).trim())
+}
+
+/** Null when it cannot be a port. */
+private fun portIn(typed: String): Int? = typed.trim().toIntOrNull()?.takeIf { it in Hub.PORTS }
 
 private const val WISH = "wish"
 private const val KEY = "key"
+private const val ADDRESS = "address"
 private const val PORT = "port"
 private const val PASSWORD = "password"
+private const val SOUNDS_PORT = "sounds-port"
+private const val CODE = "code"
 private const val NO_PORT = "A port is a number from 1 to 65535."
 private const val NOT_KEPT = "This TV has no safe place for keys and passwords, so nothing was saved."
