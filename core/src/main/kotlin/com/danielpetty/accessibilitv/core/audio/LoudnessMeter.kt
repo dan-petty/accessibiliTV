@@ -3,8 +3,8 @@ package com.danielpetty.accessibilitv.core.audio
 /**
  * Measures loudness in LUFS from PCM samples, following ITU-R BS.1770 with the time windows of EBU Tech 3341.
  *
- * Feed it interleaved samples as they arrive. It works in 100 ms steps, so [momentary] and [shortTerm] move ten times
- * a second. It holds no audio, only the energy of recent steps.
+ * Feed it interleaved samples as they arrive. It works in 10 ms steps, so that no short peak falls between two of them.
+ * It holds no audio, only the energy of recent steps.
  */
 class LoudnessMeter(private val sampleRate: Int, private val channels: Int) {
     init {
@@ -13,12 +13,15 @@ class LoudnessMeter(private val sampleRate: Int, private val channels: Int) {
     }
 
     private val filters = Array(channels) { KWeighting(sampleRate) }
-    private val stepFrames = sampleRate / 10
+    private val stepFrames = sampleRate / 100
     private val stepEnergy = DoubleArray(SHORT_TERM_STEPS)
     private var stepsFilled = 0
     private var stepIndex = 0
     private var energySum = 0.0
     private var framesInStep = 0
+
+    /** Level of the last 10 ms, with the same frequency weighting. */
+    val step: Double get() = loudnessOfLast(1)
 
     /** Loudness of the last 400 ms. */
     val momentary: Double get() = loudnessOfLast(MOMENTARY_STEPS)
@@ -26,7 +29,7 @@ class LoudnessMeter(private val sampleRate: Int, private val channels: Int) {
     /** Loudness of the last 3 s. */
     val shortTerm: Double get() = loudnessOfLast(SHORT_TERM_STEPS)
 
-    /** Adds interleaved samples in the range -1..1. [onStep] runs after each completed 100 ms step. */
+    /** Adds interleaved samples in the range -1..1. [onStep] runs after each completed 10 ms step. */
     fun add(samples: FloatArray, count: Int = samples.size, onStep: (LoudnessMeter) -> Unit = {}) {
         require(count % channels == 0) { "$count samples do not divide into $channels channels" }
         var i = 0
@@ -73,8 +76,8 @@ class LoudnessMeter(private val sampleRate: Int, private val channels: Int) {
     }
 
     companion object {
-        private const val MOMENTARY_STEPS = 4
-        private const val SHORT_TERM_STEPS = 30
+        private const val MOMENTARY_STEPS = 40
+        private const val SHORT_TERM_STEPS = 300
         private const val LUFS_OFFSET = -0.691
     }
 }

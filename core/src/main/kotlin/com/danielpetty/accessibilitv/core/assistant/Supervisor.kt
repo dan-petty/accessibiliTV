@@ -2,7 +2,6 @@ package com.danielpetty.accessibilitv.core.assistant
 
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -16,7 +15,7 @@ data class WishContext(
     val recentLoudMoments: List<String> = emptyList(),
 )
 
-enum class WishProblem { DECLINED, INCOMPLETE_ANSWER, TOO_MANY_STEPS, NOT_REACHABLE }
+enum class WishProblem { DECLINED, INCOMPLETE_ANSWER, TOO_MANY_STEPS, NOT_REACHABLE, KEY_REFUSED, LIMIT_REACHED, REQUEST_REFUSED }
 
 data class WishOutcome(
     /** What to show the person, in the assistant's words. May be blank when there was a [problem]. */
@@ -77,11 +76,15 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
                 TurnEnd.CUT_SHORT -> outcome(turn.text, WishProblem.INCOMPLETE_ANSWER)
                 else -> outcome(turn.text)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: AssistantUnavailable) {
             // What was decided before the connection failed is still valid, so it is reported and not lost.
-            outcome("", WishProblem.NOT_REACHABLE)
+            val problem = when (e.trouble) {
+                Trouble.NOT_REACHABLE -> WishProblem.NOT_REACHABLE
+                Trouble.KEY_REFUSED -> WishProblem.KEY_REFUSED
+                Trouble.LIMIT_REACHED -> WishProblem.LIMIT_REACHED
+                Trouble.REQUEST_REFUSED -> WishProblem.REQUEST_REFUSED
+            }
+            outcome("", problem)
         }
     }
 

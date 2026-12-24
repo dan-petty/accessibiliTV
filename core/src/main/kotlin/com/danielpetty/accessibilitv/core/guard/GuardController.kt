@@ -1,0 +1,140 @@
+package com.danielpetty.accessibilitv.core.guard
+
+import com.danielpetty.accessibilitv.core.settings.ActiveProtection
+import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
+import kotlin.math.max
+import kotlin.math.min
+
+/** One moment as the guard sees it. */
+data class Moment(
+    val elapsedMs: Long,
+    val protection: ActiveProtection,
+    /** Package name of the app that is playing, or null when it is unknown. */
+    val app: String? = null,
+    val isAd: Boolean = false,
+    /** Root mean square level ahead of the effect, over all channels, in dB relative to full scale. Null when there is no fresh reading. */
+    val rmsDb: Double? = null,
+    val channels: Int = 2,
+    /** Volume that Android has already applied to the sound before it reaches the effect, in dB. Never above 0. */
+    val volumeDb: Double = 0.0,
+    /** Someone has spoken in the last few seconds. */
+    val speech: Boolean = false,
+    /** How far to turn down for a loud sound that is recognised and about to come, in dB. */
+    val learnedDuckDb: Double = 0.0,
+)
+
+/**
+ * Decides, twenty times a second, what the TV's sound effect should do.
+ *
+ * It is never part of the reaction to a sudden sound. The effect holds that down by itself, inside the audio path, even
+ * when this class is late or has stopped. What happens here is slower: following the volume, levelling programmes and
+ * advertisements, and turning down for things that are known in advance.
+ *
+ * Three rules keep it safe. More protection takes effect at once and less protection only gradually. Nothing here can
+ * raise the loudness limit above that of the chosen strength. And the gain only goes above 0 to lift quiet speech, by no
+ * more than the person allows and with the limiter still behind it.
+ */
+class GuardController(
+    /** The gain that suited each app last time, by package name. The caller may keep it between runs. */
+    private val knownGains: MutableMap<String, Double> = mutableMapOf(),
+) {
+    private val leveller = Leveller()
+    private var windows = LoudnessWindows(TICK_MS)
+    private var loudness: Loudness? = null
+    private var app: String? = null
+    private var lastMs: Long? = null
+    private var freshUntilMs = Long.MIN_VALUE
+    private var freshDb = 0.0
+
+    /** Thresholds and gains in use, before the volume is added. */
+    private var bandThresholds: DoubleArray? = null
+    private var limiterThreshold = 0.0
+    private var inputGain = 0.0
+    private var trim = 0.0
+
+    /** Something has started to play. Until its loudness is known, it starts a little quieter. */
+    fun newSound(nowMs: Long) {
+        freshUntilMs = nowMs + FRESH_MS
+        freshDb = FRESH_SOUND_DB
+    }
+
+    fun tick(moment: Moment): EffectSetting {
+        val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
+        lastMs = moment.elapsedMs
+        if (moment.app != app) {
+            app = moment.app
+            leveller.switchApp(app?.let(knownGains::get))
+            windows.reset()
+            loudness = null
+        }
+        val volumeDb = if (moment.volumeDb.isNaN()) 0.0 else moment.volumeDb.coerceIn(LOWEST_VOLUME_DB, 0.0)
+        // Loudness is judged as if the volume were at its maximum, so that a change of volume does not look like a change
+        // in the programme.
+        if (moment.rmsDb != null && !moment.rmsDb.isNaN()) loudness = windows.add(moment.rmsDb - volumeDb, moment.channels)
+
+        val protection = moment.protection
+        val profile = SoundProfile.of(protection.strength)
+        val levelled = if (protection.enabled) {
+            val heard = loudness.takeIf { moment.rmsDb != null }
+            if (heard == null) leveller.gainDb else leveller.tick(seconds, SPEECH_LUFS, heard, profile, protection.liftDb, moment.speech, moment.isAd)
+        } else {
+            0.0
+        }
+        if (protection.enabled) app?.let { knownGains[it] = min(0.0, leveller.earned) }
+        inputGain = moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
+        trim = moveTrim(moment, seconds)
+
+        // Channels share their power in stereo. In surround, speech comes from the centre alone and is that much stronger there.
+        val base = SPEECH_LUFS + (if (moment.channels > 2) CENTRE_ONLY_DB else 0.0) - protection.extraCareDb
+        val open = OPEN_THRESHOLD_DB.takeIf { !protection.enabled }
+        val relax = RELAX_PER_SECOND * seconds
+        val wantedBands = DoubleArray(profile.bands.size) { open ?: (base + profile.bands[it].thresholdDb) }
+        val bands = bandThresholds
+        bandThresholds = if (bands == null) wantedBands else DoubleArray(wantedBands.size) { min(wantedBands[it], bands[it] + relax) }
+        limiterThreshold = (open ?: (base + profile.limiterDb)).let { if (bands == null) it else min(it, limiterThreshold + relax) }
+
+        return EffectSetting(
+            bands = profile.bands.mapIndexed { i, band -> band.copy(thresholdDb = bandThresholds!![i] + volumeDb) },
+            limiterThresholdDb = limiterThreshold + volumeDb,
+            inputGainDb = inputGain,
+            trimDb = trim,
+        )
+    }
+
+    private fun moveTrim(moment: Moment, seconds: Double): Double {
+        if (moment.elapsedMs >= freshUntilMs) freshDb = 0.0
+        val protection = moment.protection
+        if (!protection.enabled) return moveTo(trim, 0.0, down = 0.0, up = TRIM_UP_PER_SECOND * seconds)
+        if (protection.mute) return moveTo(trim, MUTE_DB, down = MUTE_PER_SECOND * seconds, up = 0.0)
+        val learned = if (moment.learnedDuckDb.isNaN()) 0.0 else max(0.0, moment.learnedDuckDb)
+        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + max(freshDb, learned))
+        // Coming back from silence starts at a level that can just be heard, so there is no long gap.
+        val from = if (wanted > trim) max(trim, -MAX_REDUCTION_DB) else trim
+        return moveTo(from, wanted, down = TRIM_DOWN_PER_SECOND * seconds, up = TRIM_UP_PER_SECOND * seconds)
+    }
+
+    private fun moveTo(from: Double, to: Double, down: Double, up: Double): Double = to.coerceIn(from - down, from + up)
+
+    companion object {
+        const val TICK_MS = 50L
+
+        /** The loudness at which speech is kept, in LUFS. Streaming services mix speech at about this level. */
+        const val SPEECH_LUFS = -27.0
+
+        /** Thresholds that no sound can reach. The effect stays in place when protection is off, but does nothing. */
+        const val OPEN_THRESHOLD_DB = 20.0
+        const val MUTE_DB = -90.0
+
+        private const val CENTRE_ONLY_DB = 3.0
+        private const val LOWEST_VOLUME_DB = -60.0
+        private const val LONGEST_TICK_S = 0.25
+        private const val FRESH_MS = 1_500L
+        private const val FRESH_SOUND_DB = 6.0
+        private const val GAIN_DOWN_PER_SECOND = 80.0
+        private const val GAIN_UP_PER_SECOND = 8.0
+        private const val TRIM_DOWN_PER_SECOND = 40.0
+        private const val TRIM_UP_PER_SECOND = 6.0
+        private const val MUTE_PER_SECOND = 300.0
+        private const val RELAX_PER_SECOND = 6.0
+    }
+}

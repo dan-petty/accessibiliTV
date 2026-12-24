@@ -25,9 +25,28 @@ enum class TurnEnd {
 
 data class AssistantTurn(val text: String, val calls: List<ToolCall>, val end: TurnEnd)
 
+/** Why a model could not be asked. The TV shows a different hint for each. */
+enum class Trouble {
+    /** No answer at all: no network, a wrong address, or a server that is not running. */
+    NOT_REACHABLE,
+
+    /** The key or token was not accepted. */
+    KEY_REFUSED,
+
+    /** The account's limit is used up, or the service is busy. */
+    LIMIT_REACHED,
+
+    /** The service understood the request and turned it down, for example because it does not know the model. */
+    REQUEST_REFUSED,
+}
+
+/** Thrown by an [AssistantModel] when it cannot be asked. [message] is for a log or a details line. */
+class AssistantUnavailable(val trouble: Trouble, message: String, cause: Throwable? = null) : Exception(message, cause)
+
 /**
  * A language model, whoever provides it. The implementation keeps the conversation in the provider's own format,
- * because some providers need their earlier answers returned unchanged.
+ * because some providers need their earlier answers returned unchanged. Every call throws [AssistantUnavailable] when
+ * the model cannot be asked.
  */
 interface AssistantModel {
     fun startConversation(instructions: String, tools: List<ToolSpec>): Conversation

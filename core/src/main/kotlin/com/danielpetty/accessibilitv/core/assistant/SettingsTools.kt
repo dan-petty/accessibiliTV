@@ -8,6 +8,7 @@ import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.roundToInt
 
@@ -249,7 +250,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
     /** A value that was read successfully, where null means "leave it as it is". A failed read is a null [Read]. */
     private class Read<T>(val value: T?)
 
-    private fun JsonObject.isLeftOut(name: String) = this[name] == null || this[name] == kotlinx.serialization.json.JsonNull
+    private fun JsonObject.isLeftOut(name: String) = this[name] == null || this[name] == JsonNull
 
     private fun JsonObject.db(name: String, max: Double): Read<Double>? =
         if (isLeftOut(name)) Read(null) else number(name)?.takeIf { it in 0.0..max }?.let { Read(it) }

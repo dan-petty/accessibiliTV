@@ -6,7 +6,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -65,10 +64,18 @@ class SupervisorTest {
 
     @Test
     fun `what was decided before the connection failed is kept`() = runTest {
-        val model = Script(wants("set_ad_handling", """{"app":null,"action":"mute","soften_db":null}"""), fail = IOException("gone"))
+        val model = Script(wants("set_ad_handling", """{"app":null,"action":"mute","soften_db":null}"""), fail = AssistantUnavailable(Trouble.NOT_REACHABLE, "gone"))
         val outcome = Supervisor(model, apps).fulfil("mute adverts", Settings())
         assertEquals(1, outcome.changes.size)
         assertEquals(WishProblem.NOT_REACHABLE, outcome.problem)
+    }
+
+    @Test
+    fun `the person learns why the assistant could not be asked`() = runTest {
+        for (trouble in Trouble.entries) {
+            val outcome = Supervisor(Script(fail = AssistantUnavailable(trouble, "no")), apps).fulfil("mute adverts", Settings())
+            assertEquals(trouble.name, outcome.problem?.name)
+        }
     }
 
     @Test
