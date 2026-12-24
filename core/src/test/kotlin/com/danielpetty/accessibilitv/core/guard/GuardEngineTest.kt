@@ -359,6 +359,39 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `sound comes back even when the guard dies in a moment of silence`() {
+        val tv = playing()
+        tv.run(5.0)
+        tv.diesWhileBuilding = true
+        tv.killEffect()
+        tv.run(1.5) { if (tv.muted) assertEquals(mapOf("HDMI" to 15), tv.owed.steps) }
+        assertEquals(1, tv.timesMuted)
+        assertFalse(tv.muted)
+        assertEquals(15, tv.step)
+        assertTrue(tv.effectInPlace)
+        assertEquals(OwedSound(), tv.owed)
+    }
+
+    @Test
+    fun `headphones that connect in a moment of silence do not get the volume of the TV`() {
+        val tv = playing()
+        tv.output = "Bluetooth"
+        tv.run(1.0)
+        tv.choose(4)
+        tv.run(3.0)
+        tv.output = "HDMI"
+        tv.run(5.0)
+        tv.killEffect()
+        tv.duringSilence = { tv.output = "Bluetooth" }
+        tv.run(3.0)
+        assertFalse(tv.muted)
+        assertEquals(4, tv.step)
+        tv.output = "HDMI"
+        tv.run(3.0)
+        assertEquals(15, tv.step)
+    }
+
+    @Test
     fun `levels that suit an app are kept`() {
         val tv = playing()
         tv.soundDb = speechDb + 12
@@ -380,7 +413,7 @@ class GuardEngineTest {
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
             repeat(25) {
-                when (random.nextInt(12)) {
+                when (random.nextInt(15)) {
                     0 -> tv.soundDb = null
                     1, 2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4 -> tv.choose(random.nextInt(0, 21))
@@ -394,17 +427,27 @@ class GuardEngineTest {
                         tv.mixer = random.nextInt(3)
                     }
                     11 -> tv.refusesEffect = random.nextInt(3) == 0
+                    12 -> tv.restartGuard()
+                    13 -> tv.diesWhileBuilding = true
+                    14 -> tv.duringSilence = { tv.output = listOf("HDMI", "Bluetooth").random(random) }
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
             }
             tv.refusesEffect = false
+            tv.diesWhileBuilding = false
+            tv.duringSilence = {}
             tv.bypasses = false
             tv.app = "calm"
             tv.soundDb = speechDb
-            tv.choose(maxOf(3, tv.chosen))
-            tv.run(75.0)
-            assertEquals(Coverage.PROTECTED, tv.status.coverage, "seed $seed")
-            assertEquals(tv.chosen, tv.step, "seed $seed")
+            for (output in listOf("Bluetooth", "HDMI")) {
+                tv.output = output
+                tv.run(0.5)
+                tv.choose(maxOf(3, tv.chosen))
+                tv.run(75.0)
+                assertEquals(Coverage.PROTECTED, tv.status.coverage, "seed $seed")
+                assertEquals(tv.chosen, tv.step, "seed $seed")
+                assertFalse(tv.muted, "seed $seed")
+            }
             val limit = GuardController.SPEECH_LUFS + SoundProfile.of(Settings().protection.strength).limiterDb
             assertTrue(tv.ceilingDb() <= limit + tv.dbOfStep(tv.step) + 0.01, "seed $seed: ${tv.ceilingDb()} dB")
             tv.engine.stop()

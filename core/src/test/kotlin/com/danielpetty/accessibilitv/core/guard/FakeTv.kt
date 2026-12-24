@@ -7,6 +7,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.assertTrue
 
+private class GuardDied : RuntimeException()
+
 /** A TV for tests. One app plays sound of a steady level through a mixer, on which the effect and the meter sit. */
 class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     // What goes on.
@@ -33,16 +35,23 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     /** Android can move sound to another mixer without a word. Effect and meter stay behind and look healthy. */
     var mixer = 0
 
-    // Android keeps a volume for each output.
+    /** The guard dies while it replaces the effect. It starts again a moment later. */
+    var diesWhileBuilding = false
+
+    /** What happens during the next moment of silence. */
+    var duringSilence: () -> Unit = {}
+
+    // Android keeps a volume for each output, but it can only mute all of them.
     private val chosenSteps = mutableMapOf<String, Int>().withDefault { chosenStep }
     private val steps = mutableMapOf<String, Int>().withDefault { chosenStep }
 
     /** The step that the person chose last on this output. */
     val chosen get() = chosenSteps.getValue(output)
     val step get() = steps.getValue(output)
+    var muted = false
+        private set
 
     // What the guard did.
-    private var muted = false
     var timesMuted = 0
         private set
     var toneDb: Double? = null
@@ -54,6 +63,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var meterBuilds = 0
         private set
     var saved = memory
+        private set
+    var owed = OwedSound()
         private set
     lateinit var status: GuardStatus
         private set
@@ -74,6 +85,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             if (effectInPlace && soundDb != null && step > 0 && shown > NOTHING_DB) assertTrue(muted, "replaced a working effect while sound was playing")
             release()
             builds++
+            if (diesWhileBuilding) throw GuardDied()
             if (refusesEffect) return false
             this@FakeTv.setting = setting
             effectOn = mixer
@@ -121,20 +133,22 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
     }
 
-    private val volume = object : Volume {
+    private inner class AndroidVolume : MediaVolume {
+        /** A guard that has died does nothing any more. */
+        var alive = true
+        override val output get() = this@FakeTv.output
         override val step get() = if (muted) 0 else this@FakeTv.step
         override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, LOUDEST_STEP))
         override fun set(step: Int) {
+            if (!alive) return
             if (volumePlace != VolumePlace.ELSEWHERE) steps[output] = step
-        }
-
-        override fun quietly(block: () -> Unit) {
-            timesMuted++
-            muted = true
-            block()
-            muted = false
+            if (step == 0) timesMuted++
+            muted = step == 0
         }
     }
+
+    private lateinit var media: AndroidVolume
+    private lateinit var volume: CarefulVolume
 
     private val tone = object : Tone {
         override fun start(levelDb: Double) {
@@ -146,24 +160,57 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
     }
 
-    val engine = GuardEngine(effect, meter, volume, tone, memory) { saved = it }
+    lateinit var engine: GuardEngine
+        private set
     var settings = Settings()
+
+    init {
+        startGuard()
+    }
+
+    private fun startGuard() {
+        val media = AndroidVolume().also { media = it }
+        val silence = { _: Long -> duringSilence.also { duringSilence = {} }() }
+        volume = CarefulVolume(media, owed, { if (media.alive) owed = it }, silence)
+        engine = GuardEngine(effect, meter, volume, tone, saved) { if (media.alive) saved = it }
+    }
+
+    /** The guard dies, and everything of it that was in the audio path goes with it. The volume stays as it is. */
+    fun restartGuard() {
+        media.alive = false
+        effect.release()
+        meter.release()
+        tone.stop()
+        startGuard()
+    }
 
     fun run(seconds: Double, each: () -> Unit = {}) {
         repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) {
             nowMs += GuardController.TICK_MS
             each()
-            status = engine.tick(nowMs, TvState(soundDb != null, tunnelled, app, output), settings)
-            // This has to hold at every moment, whatever happens.
-            assertTrue(step <= chosen, "the guard turned the volume up to $step, but the person chose $chosen")
+            val tv = TvState(soundDb != null, tunnelled, app, output)
+            try {
+                volume.startTick(tv.output)
+                status = engine.tick(nowMs, tv, settings)
+            } catch (e: GuardDied) {
+                diesWhileBuilding = false
+                restartGuard()
+            }
+            // This has to hold at every moment, whatever happens. An output that the guard sees for the first time while
+            // it is muted gets the lowest step.
+            steps.forEach { (output, step) ->
+                val chosen = maxOf(1, chosenSteps.getValue(output))
+                assertTrue(step <= chosen, "the guard turned the volume of $output up to $step, but the person chose $chosen")
+            }
         }
     }
 
     /** The person uses the remote. A choice that changes nothing cannot be noticed by anyone. */
     fun choose(step: Int) {
         val wanted = step.coerceIn(0, LOUDEST_STEP)
-        if (wanted == this.step) return
+        if (wanted == this.step && !muted) return
         steps[output] = wanted
+        muted = wanted == 0
         chosenSteps[output] = wanted
     }
 
