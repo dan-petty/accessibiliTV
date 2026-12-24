@@ -118,7 +118,7 @@ class GuardControllerTest {
             now += random.nextLong(-100, 500)
             val protection = ActiveProtection(random.nextBoolean(), Strength.entries.random(random), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 30.0), random.nextDouble(0.0, 8.0), random.nextInt(9) == 0)
             if (random.nextInt(50) == 0) controller.newSound(now)
-            val setting = controller.tick(Moment(now, protection, listOf("a", "b", null).random(random), random.nextBoolean(), odd.random(random), listOf(1, 2, 6).random(random), odd.random(random), random.nextBoolean(), odd.random(random)))
+            val setting = controller.tick(Moment(now, protection, listOf("a", "b", null).random(random), random.nextBoolean(), odd.random(random), random.nextBoolean(), listOf(1, 2, 6).random(random), odd.random(random), random.nextBoolean(), odd.random(random)))
             assertTrue(setting.trimDb in GuardController.MUTE_DB..0.0, "trim ${setting.trimDb}")
             assertTrue(setting.inputGainDb in Leveller.LOWEST_GAIN_DB..8.0, "gain ${setting.inputGainDb}")
             assertTrue(setting.limiterThresholdDb in -120.0..GuardController.OPEN_THRESHOLD_DB, "limiter ${setting.limiterThresholdDb}")

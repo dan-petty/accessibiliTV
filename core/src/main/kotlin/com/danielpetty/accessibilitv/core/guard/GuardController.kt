@@ -12,8 +12,10 @@ data class Moment(
     /** Package name of the app that is playing, or null when it is unknown. */
     val app: String? = null,
     val isAd: Boolean = false,
-    /** Root mean square level ahead of the effect, over all channels, in dB relative to full scale. Null when there is no fresh reading. */
+    /** Root mean square level at the meter, over all channels, in dB relative to full scale. Null when there is no fresh reading. */
     val rmsDb: Double? = null,
+    /** On some devices the meter hears the sound after the effect and not before it. */
+    val meterAfterEffect: Boolean = false,
     val channels: Int = 2,
     /** Volume that Android has already applied to the sound before it reaches the effect, in dB. Never above 0. */
     val volumeDb: Double = 0.0,
@@ -51,6 +53,7 @@ class GuardController(
     private var limiterThreshold = 0.0
     private var inputGain = 0.0
     private var trim = 0.0
+    private var current: EffectSetting? = null
 
     /** Something has started to play. Until its loudness is known, it starts a little quieter. */
     fun newSound(nowMs: Long) {
@@ -70,12 +73,13 @@ class GuardController(
         val volumeDb = if (moment.volumeDb.isNaN()) 0.0 else moment.volumeDb.coerceIn(LOWEST_VOLUME_DB, 0.0)
         // Loudness is judged as if the volume were at its maximum, so that a change of volume does not look like a change
         // in the programme.
-        if (moment.rmsDb != null && !moment.rmsDb.isNaN()) loudness = windows.add(moment.rmsDb - volumeDb, moment.channels)
+        val rmsDb = levelAheadOfEffect(moment)
+        if (rmsDb != null) loudness = windows.add(rmsDb - volumeDb, moment.channels)
 
         val protection = moment.protection
         val profile = SoundProfile.of(protection.strength)
         val levelled = if (protection.enabled) {
-            val heard = loudness.takeIf { moment.rmsDb != null }
+            val heard = loudness.takeIf { rmsDb != null }
             if (heard == null) leveller.gainDb else leveller.tick(seconds, SPEECH_LUFS, heard, profile, protection.liftDb, moment.speech, moment.isAd)
         } else {
             0.0
@@ -98,7 +102,18 @@ class GuardController(
             limiterThresholdDb = limiterThreshold + volumeDb,
             inputGainDb = inputGain,
             trimDb = trim,
-        )
+        ).also { current = it }
+    }
+
+    private fun levelAheadOfEffect(moment: Moment): Double? {
+        val reading = moment.rmsDb?.takeUnless { it.isNaN() } ?: return null
+        val effect = current
+        return when {
+            !moment.meterAfterEffect || effect == null || reading <= PathWatch.NOTHING_DB -> reading
+            // Behind a muted effect there is nothing left to judge by.
+            effect.trimDb < -MAX_REDUCTION_DB -> null
+            else -> effect.levelAhead(reading)
+        }
     }
 
     private fun moveTrim(moment: Moment, seconds: Double): Double {

@@ -63,6 +63,16 @@ class GuardLoopTest {
     }
 
     @Test
+    fun `it also works on devices whose meter hears the sound after the effect`() {
+        for (louder in listOf(0.0, 6.0, 13.0)) {
+            val run = runGuard(speech.lasting(5.0) + advert.gain(louder) + speech.lasting(6.0), meterAfterEffect = true)
+            assertTrue(average(run.after, 5.0, 7.0) <= 3.0, "+$louder: first two seconds ${average(run.after, 5.0, 7.0)} dB")
+            assertEquals(0.0, average(run.after, 8.0, 17.0), 2.5, "+$louder: the rest")
+            assertEquals(average(run.before, 19.0, 22.0), average(run.after, 19.0, 22.0), 3.0, "+$louder: speech is back afterwards")
+        }
+    }
+
+    @Test
     fun `ordinary speech keeps its level`() {
         for (strength in Strength.entries) {
             val run = runGuard(speech, fixed = protection(strength))

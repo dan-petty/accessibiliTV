@@ -21,6 +21,7 @@ fun runGuard(
     sound: Sound,
     controller: GuardController? = GuardController(),
     fixed: ActiveProtection = protection(),
+    meterAfterEffect: Boolean = false,
     onTick: (GuardController, Long) -> Unit = { _, _ -> },
     scene: (Double) -> Scene = { Scene(fixed) },
 ): GuardRun {
@@ -52,7 +53,9 @@ fun runGuard(
         while (onTheWay.isNotEmpty() && onTheWay.first().first <= nowMs) effect.setting = onTheWay.removeFirst().second
         for (h in 0 until hopsPerBuffer) {
             val from = start + h * hop
+            if (meterAfterEffect) energy = 0.0.takeIf { h == 0 } ?: energy
             val out = effect.process(arrayOf(inLeft.copyOfRange(from, from + hop), inRight.copyOfRange(from, from + hop)))
+            if (meterAfterEffect) energy += out.sumOf { channel -> channel.sumOf { it * it } }
             // The effect gives back the block before, so the result is put where it belongs in time.
             if (from >= hop) {
                 out[0].copyInto(outLeft, from - hop)
@@ -65,7 +68,7 @@ fun runGuard(
             if (controller != null) {
                 onTick(controller, nextTick)
                 val setting = controller.tick(
-                    Moment(nextTick, at.protection, at.app, at.isAd, powerToDb(meter.average()), 2, at.volumeDb, at.speech, at.learnedDuckDb),
+                    Moment(nextTick, at.protection, at.app, at.isAd, powerToDb(meter.average()), meterAfterEffect, 2, at.volumeDb, at.speech, at.learnedDuckDb),
                 )
                 settings += setting
                 onTheWay += nextTick + ANSWER_DELAY_MS to setting

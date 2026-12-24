@@ -42,10 +42,13 @@ data class Protection(
     val extraCareDb: Double = 0.0,
     /** Lifts quiet speech by at most this much, so there is no need to turn the TV up and be caught out later. */
     val liftQuietSpeechDb: Double = 4.0,
+    /** Lowers the TV's own volume by about this much while an app sends its sound past the protection. 0 leaves it alone. */
+    val lowerUnprotectedDb: Double = 6.0,
 ) {
     fun sane() = copy(
         extraCareDb = extraCareDb.within(0.0, MAX_EXTRA_CARE_DB),
         liftQuietSpeechDb = liftQuietSpeechDb.within(0.0, MAX_LIFT_DB),
+        lowerUnprotectedDb = lowerUnprotectedDb.within(0.0, MAX_REDUCTION_DB),
     )
 
     companion object {

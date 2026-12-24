@@ -22,11 +22,14 @@ data class ActiveProtection(
     /** How far quiet speech may be lifted, in dB. */
     val liftDb: Double,
     val mute: Boolean,
+    /** How far the TV's own volume goes down while an app cannot be protected, in dB. */
+    val lowerUnprotectedDb: Double = 0.0,
 ) {
     /** True when nothing would sound louder under this than under [other]. */
     fun protectsAtLeastAsMuchAs(other: ActiveProtection): Boolean = when {
         !other.enabled -> true
         !enabled -> false
+        lowerUnprotectedDb < other.lowerUnprotectedDb - ROUNDING_DB -> false
         mute -> true
         other.mute -> false
         else -> strength >= other.strength &&
@@ -54,6 +57,7 @@ fun Settings.protectionIn(situation: Situation): ActiveProtection {
         softenDb = soften.within(0.0, MAX_REDUCTION_DB),
         liftDb = protection.liftQuietSpeechDb,
         mute = adAction == AdAction.MUTE,
+        lowerUnprotectedDb = protection.lowerUnprotectedDb,
     )
 }
 

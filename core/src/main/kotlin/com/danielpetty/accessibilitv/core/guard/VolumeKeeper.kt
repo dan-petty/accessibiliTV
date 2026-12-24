@@ -58,25 +58,3 @@ class VolumeKeeper {
         const val STEP_MS = 400L
     }
 }
-
-/** Where the TV applies its volume. Limits have to follow the volume when it comes before the effect. */
-enum class VolumePlace {
-    BEFORE_EFFECT,
-
-    /** In the amplifier, a soundbar or a receiver. */
-    AFTER_EFFECT,
-
-    /** Android cannot change the volume on this output. */
-    FIXED,
-}
-
-/**
- * Judges a small experiment: a steady tone plays, the volume goes down, and the meter ahead of the effect is read
- * before and after. [expectedDropDb] is what Android says the volume change is worth.
- */
-fun judgeVolume(accepted: Boolean, meterDropDb: Double, expectedDropDb: Double): VolumePlace = when {
-    !accepted -> VolumePlace.FIXED
-    // When in doubt, say BEFORE_EFFECT. Being wrong that way makes sound quieter, being wrong the other way makes it louder.
-    meterDropDb < expectedDropDb / 4 && expectedDropDb >= 1 -> VolumePlace.AFTER_EFFECT
-    else -> VolumePlace.BEFORE_EFFECT
-}

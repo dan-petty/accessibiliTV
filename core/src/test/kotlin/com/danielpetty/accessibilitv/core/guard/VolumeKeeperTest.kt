@@ -86,12 +86,4 @@ class VolumeKeeperTest {
             }
         }
     }
-
-    @Test
-    fun `the volume experiment errs towards quiet`() {
-        assertEquals(VolumePlace.FIXED, judgeVolume(accepted = false, meterDropDb = 0.0, expectedDropDb = 3.0))
-        assertEquals(VolumePlace.BEFORE_EFFECT, judgeVolume(accepted = true, meterDropDb = 2.9, expectedDropDb = 3.0))
-        assertEquals(VolumePlace.AFTER_EFFECT, judgeVolume(accepted = true, meterDropDb = 0.1, expectedDropDb = 3.0))
-        assertEquals(VolumePlace.BEFORE_EFFECT, judgeVolume(accepted = true, meterDropDb = 0.1, expectedDropDb = 0.3))
-    }
 }

@@ -1,6 +1,9 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlin.math.expm1
+import kotlin.math.ln
+import kotlin.math.max
 
 /** One frequency band of the compressor. */
 data class Band(
@@ -77,4 +80,16 @@ data class EffectSetting(
     val inputGainDb: Double,
     /** Gain behind the limiter, never above 0. Whatever it takes away is exactly how much quieter the result is. */
     val trimDb: Double,
-)
+) {
+    /**
+     * Estimates the level ahead of the effect from the level behind it, both as root mean square over all channels.
+     *
+     * The curve was fitted to simulations of the effect with speech and noise from 6 dB below to 18 dB above normal
+     * speech. One curve fits all strengths because their thresholds keep the same distance to each other. The harder the
+     * limiter works, the less the level behind it says, so the estimate ends 12 dB above the limiter.
+     */
+    fun levelAhead(levelBehind: Double): Double {
+        val room = max(limiterThresholdDb - (levelBehind - trimDb) - 2.95, 0.2)
+        return limiterThresholdDb - 2.5 - 4 * ln(expm1(room / 4)) - inputGainDb
+    }
+}
