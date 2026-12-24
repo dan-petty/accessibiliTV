@@ -27,7 +27,7 @@ class HomeHeadlineTest {
         assertEquals("It is about 14 times as fast as people speak.", good.speed())
         assertEquals(Mood.BAD, homeHeadline(hub, now = null, good.copy(words = " ")).mood)
 
-        val quick = good.copy(timesLive = 2.0)
+        val quick = good.copy(timesLive = 3.5)
         assertEquals(Mood.GOOD, homeHeadline(hub, now = null, quick).mood)
         assertEquals(Mood.CARE, homeHeadline(hub.copy(speechServer = SpeechServer.WHISPER_LIVE_KIT), now = null, quick).mood)
         assertEquals(Mood.CARE, homeHeadline(hub, now = null, good.copy(timesLive = 1.2)).mood)

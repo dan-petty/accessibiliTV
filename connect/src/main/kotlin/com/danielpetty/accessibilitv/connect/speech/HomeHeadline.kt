@@ -43,5 +43,5 @@ fun SpeechCheck.speed(): String? {
 private val SpeechServer.fastEnough: Double
     get() = when (this) {
         SpeechServer.NEMO_SPEECH -> 1.5
-        SpeechServer.WHISPER_LIVE_KIT -> 3.0
+        SpeechServer.WHISPER_LIVE_KIT -> 4.0
     }
