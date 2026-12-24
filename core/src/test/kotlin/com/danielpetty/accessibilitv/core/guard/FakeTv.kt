@@ -66,6 +66,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         private set
     var owed = OwedSound()
         private set
+    val loudMoments = mutableListOf<LoudMoment>()
     lateinit var status: GuardStatus
         private set
     private var effectOn: Int? = null
@@ -172,7 +173,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         val media = AndroidVolume().also { media = it }
         val silence = { _: Long -> duringSilence.also { duringSilence = {} }() }
         volume = CarefulVolume(media, owed, { if (media.alive) owed = it }, silence)
-        engine = GuardEngine(effect, meter, volume, tone, saved) { if (media.alive) saved = it }
+        engine = GuardEngine(effect, meter, volume, tone, saved, { loudMoments += it }) { if (media.alive) saved = it }
     }
 
     /** The guard dies, and everything of it that was in the audio path goes with it. The volume stays as it is. */

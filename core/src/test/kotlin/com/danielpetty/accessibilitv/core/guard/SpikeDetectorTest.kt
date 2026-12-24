@@ -7,21 +7,20 @@ import kotlin.test.assertTrue
 class SpikeDetectorTest {
     private val speechLevel = GuardController.SPEECH_LUFS
 
+    /** Shows the detector what Android's meter would show: the last half second, twenty times a second. */
     private fun eventsIn(sound: Sound): List<LoudEvent> {
         val track = sound.track()
         val detector = SpikeDetector()
-        val found = (0 until track.size step 2).mapNotNull { detector.add(it * 10L, maxOf(track.step(it), track.step(minOf(it + 1, track.size - 1))) - speechLevel) }
+        val found = (1 until track.size / 5).mapNotNull { detector.add(it * 50L, track.average(maxOf(0.0, it * 0.05 - 0.5), it * 0.05) - speechLevel) }
         return found + listOfNotNull(detector.current)
     }
 
     @Test
     fun `an explosion after speech is one event with the right numbers`() {
-        val events = eventsIn(TestSounds.speech(8.0, speechLevel, 1) + TestSounds.explosion(4.0, speechLevel + 20, 6) + TestSounds.speech(4.0, speechLevel, 2))
-        val event = events.single()
-        assertEquals(8_000.0, event.atMs.toDouble(), 100.0)
-        assertEquals(20.0, event.peakDb, 4.0)
-        assertTrue(event.jumpDb > 14, "jump ${event.jumpDb}")
-        assertTrue(event.riseMs <= 120 && event.durationMs in 300..3_000, "$event")
+        val event = eventsIn(TestSounds.speech(8.0, speechLevel, 1) + TestSounds.explosion(4.0, speechLevel + 20, 6) + TestSounds.speech(4.0, speechLevel, 2)).single()
+        assertEquals(8_050.0, event.atMs.toDouble(), 60.0)
+        assertEquals(20.0, event.peakDb, 3.0)
+        assertTrue(event.durationMs in 300..3_000, "$event")
     }
 
     @Test
@@ -36,8 +35,10 @@ class SpikeDetectorTest {
 
     @Test
     fun `a short bang in a quiet scene is found`() {
-        val sound = TestSounds.pink(6.0, speechLevel - 20, 3).mix(TestSounds.pink(3.0, speechLevel + 18, 4).part(1.0, 1.08), 4.0)
-        assertEquals(4_000.0, eventsIn(sound).single().atMs.toDouble(), 60.0)
+        val sound = TestSounds.pink(6.0, speechLevel - 20, 3).mix(TestSounds.pink(3.0, speechLevel + 20, 4).part(1.0, 1.1), 4.0)
+        val event = eventsIn(sound).single()
+        assertEquals(4_050.0, event.atMs.toDouble(), 60.0)
+        assertEquals(100, event.durationMs)
     }
 
     @Test
@@ -45,5 +46,11 @@ class SpikeDetectorTest {
         val events = eventsIn(TestSounds.pink(5.0, speechLevel - 5, 3) + TestSounds.pink(40.0, speechLevel + 14, 4))
         assertEquals(1, events.size)
         assertTrue(events.single().durationMs < 10_000, "${events.single()}")
+    }
+
+    @Test
+    fun `sound that was loud for long can still be topped`() {
+        val sound = TestSounds.pink(5.0, speechLevel - 5, 3) + TestSounds.pink(30.0, speechLevel + 11, 4) + TestSounds.pink(1.0, speechLevel + 25, 5) + TestSounds.pink(5.0, speechLevel, 6)
+        assertEquals(2, eventsIn(sound).size)
     }
 }

@@ -1,8 +1,10 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlin.math.exp
 import kotlin.math.expm1
 import kotlin.math.ln
+import kotlin.math.ln1p
 import kotlin.math.max
 
 /** One frequency band of the compressor. */
@@ -91,5 +93,11 @@ data class EffectSetting(
     fun levelAhead(levelBehind: Double): Double {
         val room = max(limiterThresholdDb - (levelBehind - trimDb) - 0.7, 0.2)
         return limiterThresholdDb - 0.75 - 3.5 * ln(expm1(room / 3.5)) - inputGainDb
+    }
+
+    /** The other way round: about what is left behind the effect of a level ahead of it. */
+    fun levelBehind(levelAhead: Double): Double {
+        val room = 3.5 * ln1p(exp((limiterThresholdDb - 0.75 - inputGainDb - levelAhead) / 3.5))
+        return limiterThresholdDb - 0.7 - room + trimDb
     }
 }

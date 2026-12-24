@@ -59,6 +59,14 @@ class GuardController(
     /** Loudness of the last three seconds ahead of the guard, relative to normal speech. Null without a reading. */
     val loudnessDb: Double? get() = loudness?.lastThreeSeconds?.minus(SPEECH_LUFS)
 
+    /** The last half second ahead of the guard, relative to normal speech. Null without a fresh reading. */
+    var momentDb: Double? = null
+        private set
+
+    /** About what the guard left of [momentDb]. */
+    var leftDb = 0.0
+        private set
+
     /** Something has started to play. Until its loudness is known, it starts a little quieter. */
     fun newSound(nowMs: Long) {
         freshUntilMs = nowMs + FRESH_MS
@@ -81,6 +89,8 @@ class GuardController(
         if (rmsDb != null) {
             loudness = windows.add(if (rmsDb <= PathWatch.NOTHING_DB) SILENCE_DB else rmsDb - volumeDb, moment.channels)
         }
+        momentDb = loudness?.now?.minus(SPEECH_LUFS)?.takeIf { rmsDb != null }
+        leftDb = (momentDb ?: 0.0) + (if (rmsDb == null) 0.0 else current?.run { levelBehind(rmsDb) - rmsDb } ?: 0.0)
 
         val protection = moment.protection
         val profile = SoundProfile.of(protection.strength)

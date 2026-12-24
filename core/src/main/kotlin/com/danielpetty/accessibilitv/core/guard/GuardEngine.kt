@@ -19,6 +19,8 @@ class GuardEngine(
     private val volume: Volume,
     private val tone: Tone,
     memory: GuardMemory = GuardMemory(),
+    /** Called after every loud moment. Its time is on the clock of [tick]. */
+    private val loudMoment: (LoudMoment) -> Unit = {},
     /** Called whenever there is something new to keep. */
     private val remember: (GuardMemory) -> Unit = {},
 ) {
@@ -77,6 +79,10 @@ class GuardEngine(
     /** Outputs on which Android has no say in the volume, as far as a quick look can tell. */
     private val volumeTaken = mutableMapOf<String, Boolean>()
     private var seenStep: Int? = null
+
+    // Loud moments.
+    private val spikes = SpikeDetector()
+    private var loud: LoudMoment? = null
 
     // The checks.
     private var soundCheck: SoundCheck? = null
@@ -156,6 +162,7 @@ class GuardEngine(
                 speech = tv.speech,
             ),
         )
+        noticeLoudness(tv, isAd, nowMs)
         fadeCushion()
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
         val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
@@ -314,6 +321,17 @@ class GuardEngine(
             lookedAtMs = nowMs
             buildAgain(nowMs)
         }
+    }
+
+    private fun noticeLoudness(tv: TvState, isAd: Boolean, nowMs: Long) {
+        // The test tone and the silence of the checks are no part of any programme.
+        val level = controller.momentDb.takeIf { tv.playing && checkTrim == 0.0 } ?: return spikes.reset().also { loud = null }
+        val finished = spikes.add(nowMs, level)
+        val now = finished ?: spikes.current ?: return
+        val before = loud ?: LoudMoment(now.atMs, tv.app, isAd, now.peakDb, controller.leftDb, 0)
+        val moment = before.copy(isAd = before.isAd || isAd, loudDb = now.peakDb, leftDb = maxOf(before.leftDb, controller.leftDb), durationMs = now.durationMs)
+        loud = moment.takeIf { finished == null }
+        if (finished != null) loudMoment(moment)
     }
 
     // ---- Volume

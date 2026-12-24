@@ -1,112 +1,83 @@
 package com.danielpetty.accessibilitv.core.guard
 
-import com.danielpetty.accessibilitv.core.audio.SILENCE_DB
 import com.danielpetty.accessibilitv.core.audio.dbToPower
 import com.danielpetty.accessibilitv.core.audio.powerToDb
-import kotlinx.serialization.Serializable
 import kotlin.math.exp
 import kotlin.math.max
 
-/** One sudden loud sound, described by numbers only. It holds no audio. */
-@Serializable
+/** One sudden loud sound, described by numbers only. */
 data class LoudEvent(
     /** Start, on the clock that the readings used. */
     val atMs: Long,
-    /** How far the loudest moment stood above what came before, in dB. */
-    val jumpDb: Double,
-    /** The loudest moment ahead of the guard, in dB relative to normal speech. */
+    /** The loudest half second ahead of the guard, in dB relative to normal speech. A shorter bang was louder than this. */
     val peakDb: Double,
-    /** How long it took to get loud. */
-    val riseMs: Long,
-    val durationMs: Long,
+    val durationMs: Long = 0,
 )
 
 /**
  * Notices sudden loud sounds, for the log and for learning. It has no part in holding them down.
  *
- * Levels are loudness ahead of the effect, relative to normal speech, with one reading about every 20 ms. A sound counts
- * when it stands 10 dB above what came before and also 10 dB above normal speech. Below that, the start of a sentence
- * after a pause would count as well.
+ * It takes the readings of Android's meter, each of which covers the last half second. A sound counts when it stands
+ * 10 dB above what came before and also 10 dB above normal speech. Below that, the start of a sentence after a pause
+ * would count as well.
  */
 class SpikeDetector {
-    /** Power, averaged over a syllable and over a sentence. */
-    private var fast = 0.0
-    private var slow = 0.0
+    /** Power, averaged over about a sentence. */
+    private var average = 0.0
     private var background: Double? = null
     private var lastMs: Long? = null
-    private val recent = ArrayDeque<Pair<Long, Double>>()
     private var event: LoudEvent? = null
-    private var belowSinceMs: Long? = null
+    private var calmSinceMs: Long? = null
 
     /** The sound that is loud right now, if any. */
     val current: LoudEvent? get() = event
 
-    /** Adds one reading. Returns a finished event once it has ended. */
+    /** Adds one reading, in dB relative to normal speech. Returns a sound that has ended. */
     fun add(nowMs: Long, levelDb: Double): LoudEvent? {
         val elapsed = lastMs?.let { nowMs - it } ?: 0
-        if (elapsed < 0 || elapsed > GAP_MS) reset()
+        if (elapsed !in 0..GAP_MS) reset()
         lastMs = nowMs
         val power = dbToPower(levelDb)
-        val first = background == null
-        fast = if (first) power else smooth(fast, power, elapsed, FAST_MS)
-        slow = if (first) power else smooth(slow, power, elapsed, SLOW_MS)
-        val level = max(powerToDb(fast), SILENCE_DB)
-        val before = background ?: level.also { background = it }
+        val before = background ?: levelDb.also { average = power }
+        val hot = levelDb > max(before, 0.0) + JUMP_DB
 
-        recent.addLast(nowMs to level)
-        while (recent.first().first < nowMs - RISE_WINDOW_MS) recent.removeFirst()
-
-        val reference = max(before, 0.0)
-        val hot = level > reference + JUMP_DB
+        val running = event ?: LoudEvent(nowMs, levelDb).takeIf { hot }
+        event = running?.copy(peakDb = max(running.peakDb, levelDb))
+        val lasted = nowMs - (running?.atMs ?: nowMs)
+        val calmSince = if (hot && lasted < LONGEST_MS) null else calmSinceMs ?: nowMs
+        calmSinceMs = calmSince
         var finished: LoudEvent? = null
-        val running = event
-        if (running == null) {
-            if (hot) {
-                val low = recent.minBy { it.second }
-                event = LoudEvent(nowMs, level - reference, level, nowMs - low.first, 0)
-                belowSinceMs = null
-            }
-        } else {
-            val updated = running.copy(jumpDb = max(running.jumpDb, level - reference), peakDb = max(running.peakDb, level))
-            event = updated
-            if (hot && nowMs - running.atMs < LONGEST_MS) {
-                belowSinceMs = null
-            } else {
-                val since = belowSinceMs ?: nowMs.also { belowSinceMs = it }
-                if (nowMs - since >= END_MS || nowMs - running.atMs >= LONGEST_MS) {
-                    finished = updated.copy(durationMs = since - updated.atMs)
-                    event = null
-                    if (hot) background = level
-                }
-            }
+        if (calmSince != null && (nowMs - calmSince >= END_MS || lasted >= LONGEST_MS)) {
+            // The meter shows a sound for another half second after its end.
+            finished = event?.let { it.copy(durationMs = max(SHORTEST_MS, calmSince - it.atMs - WINDOW_MS)) }
+            event = null
         }
-        // What counts as "before" follows slowly and stands still during silence.
-        if (level > IGNORED_BELOW_DB) {
-            val seconds = elapsed / 1000.0
-            background = powerToDb(slow).coerceIn(before - DOWN_PER_SECOND * seconds, before + UP_PER_SECOND * seconds)
+
+        // What counts as "before" follows slowly and stands still during silence. What has been loud for long is normal now.
+        val seconds = elapsed / 1000.0
+        val keep = exp(-elapsed / AVERAGE_MS)
+        average = keep * average + (1 - keep) * power
+        background = when {
+            finished != null && hot -> levelDb
+            levelDb > IGNORED_BELOW_DB -> powerToDb(average).coerceIn(before - DOWN_PER_SECOND * seconds, before + UP_PER_SECOND * seconds)
+            else -> before
         }
         return finished
-    }
-
-    private fun smooth(old: Double, new: Double, elapsedMs: Long, timeMs: Double): Double {
-        val keep = exp(-elapsedMs / timeMs)
-        return keep * old + (1 - keep) * new
     }
 
     fun reset() {
         background = null
         lastMs = null
-        recent.clear()
         event = null
-        belowSinceMs = null
+        calmSinceMs = null
     }
 
     companion object {
         /** Syllables of normal speech stand up to about 8 dB above its average, so this leaves them out. */
         const val JUMP_DB = 10.0
-        private const val FAST_MS = 35.0
-        private const val SLOW_MS = 1_500.0
-        private const val RISE_WINDOW_MS = 120L
+        private const val AVERAGE_MS = 1_500.0
+        private const val WINDOW_MS = 500L
+        private const val SHORTEST_MS = 100L
         private const val END_MS = 300L
         private const val LONGEST_MS = 15_000L
         private const val GAP_MS = 1_000L
