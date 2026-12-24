@@ -1,0 +1,139 @@
+package com.danielpetty.accessibilitv.home
+
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.media.AudioManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
+import android.util.Log
+import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
+import com.danielpetty.accessibilitv.core.link.FromGuard
+import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.guard.AndroidVolume
+import com.danielpetty.accessibilitv.guard.GuardService
+import com.danielpetty.accessibilitv.guard.Outputs
+import com.danielpetty.accessibilitv.link.text
+import com.danielpetty.accessibilitv.storage.AppFiles
+import com.danielpetty.accessibilitv.storage.KeeperNote
+import java.io.IOException
+
+/**
+ * Watches over the guard from the main process. When the guard dies, its sound effect dies with it. This service then
+ * turns the volume down at once and brings the guard back.
+ */
+class KeeperService : Service() {
+    private val thread = HandlerThread("keeper").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val incoming = Messenger(Handler(thread.looper) { receive(it); true })
+    private lateinit var files: AppFiles
+    private var note = KeeperNote()
+
+    override fun onCreate() {
+        super.onCreate()
+        files = AppFiles(this)
+        note = files.keeperNote.read()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
+
+    override fun onBind(intent: Intent?): IBinder = incoming.binder
+
+    override fun onDestroy() {
+        thread.quitSafely()
+        super.onDestroy()
+    }
+
+    private fun receive(message: Message) {
+        val guard = message.replyTo ?: return
+        if (guard != Guard.line) guardArrived(guard)
+        when (val said = message.text?.let(FromGuard::decode)) {
+            is FromGuard.Status -> Guard.heard(said.status)
+            is FromGuard.Goodbye -> {
+                keep(note.copy(guardWanted = false))
+                disconnect()
+            }
+            null -> Unit
+        }
+    }
+
+    private fun guardArrived(guard: Messenger) {
+        Guard.line = guard
+        handler.removeCallbacksAndMessages(REVIVAL)
+        try {
+            // This tells of the end of the guard sooner than anything else does.
+            guard.binder.linkToDeath({ handler.postAtFrontOfQueue { if (Guard.line == guard) guardLost() } }, 0)
+        } catch (e: RemoteException) {
+            return guardLost()
+        }
+        if (note.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(note.turnedDown))
+        keep(KeeperNote(guardWanted = true))
+    }
+
+    private fun disconnect() {
+        Guard.line = null
+        Guard.heard(null)
+    }
+
+    private fun guardLost() {
+        Log.w("Keeper", "The guard is gone")
+        disconnect()
+        val protection = files.settings.read().sane().protection
+        if (protection.enabled) {
+            val audio = getSystemService(AudioManager::class.java)
+            val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
+            val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
+            turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read())?.let {
+                keep(note.copy(turnedDown = note.turnedDown + (volume.output to it)))
+            }
+        }
+        REVIVE_AFTER_MS.forEachIndexed { attempt, ms -> handler.postDelayed({ revive(attempt) }, REVIVAL, ms) }
+    }
+
+    /** Android starts the guard again by itself, but after a second accident in a short time it waits for half an hour. */
+    private fun revive(attempt: Int) {
+        Log.w("Keeper", "The guard has not come back, attempt $attempt to revive it")
+        val switch = GuardSwitch(this)
+        if (attempt == 0 || !switch.canBeMoved) {
+            // Asking for the service makes Android start it now. What it answers does not matter.
+            if (bindService(Intent(this, GuardService::class.java), nudge, Context.BIND_AUTO_CREATE)) {
+                handler.postDelayed({ unbindService(nudge) }, NUDGE_MS)
+            }
+        } else {
+            switch.turnOff()
+            handler.postDelayed(switch::turnOn, SWITCH_PAUSE_MS)
+        }
+    }
+
+    private val nudge = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) = Unit
+        override fun onServiceDisconnected(name: ComponentName) = Unit
+    }
+
+    private fun keep(changed: KeeperNote) {
+        if (changed == note) return
+        note = changed
+        try {
+            files.keeperNote.write(changed)
+        } catch (e: IOException) {
+            Log.w("Keeper", "Could not write a file: $e")
+        }
+    }
+
+    private companion object {
+        val REVIVAL = Any()
+
+        /** Android itself takes a second or so. It stops this service about a minute after the guard is gone. */
+        val REVIVE_AFTER_MS = longArrayOf(4_000, 12_000, 30_000)
+        const val NUDGE_MS = 3_000L
+
+        /** With a shorter pause some TVs do not notice that anything has changed. */
+        const val SWITCH_PAUSE_MS = 2_000L
+    }
+}

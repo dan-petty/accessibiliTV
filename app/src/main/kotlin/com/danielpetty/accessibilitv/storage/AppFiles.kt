@@ -1,0 +1,35 @@
+package com.danielpetty.accessibilitv.storage
+
+import android.content.Context
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.LoweredVolume
+import com.danielpetty.accessibilitv.core.guard.OwedSound
+import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.storage.JsonFile
+import kotlinx.serialization.Serializable
+import java.io.File
+
+/** Everything this app keeps. Each file has one process that writes it, and any process may read it. */
+class AppFiles(context: Context) {
+    private val folder: File = context.filesDir
+
+    /** What the person has chosen. Written by the main process. */
+    val settings = JsonFile(File(folder, "settings.json"), Settings.serializer()) { Settings() }
+
+    /** What the guard has found out. Written by the guard. */
+    val guardMemory = JsonFile(File(folder, "guard.json"), GuardMemory.serializer()) { GuardMemory() }
+
+    /** What the guard has silenced and not brought back yet. Written by the guard. */
+    val owedSound = JsonFile(File(folder, "owed.json"), OwedSound.serializer()) { OwedSound() }
+
+    /** What the rest of the app has to know to stand in for the guard. Written by the main process. */
+    val keeperNote = JsonFile(File(folder, "keeper.json"), KeeperNote.serializer()) { KeeperNote() }
+}
+
+@Serializable
+data class KeeperNote(
+    /** The person wants the guard to run. False once they have switched it off in the settings of the TV. */
+    val guardWanted: Boolean = false,
+    /** Outputs that were turned down while the guard was gone. */
+    val turnedDown: Map<String, LoweredVolume> = emptyMap(),
+)

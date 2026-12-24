@@ -5,6 +5,7 @@ import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.OutputTraits
+import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
 import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
 import kotlin.test.Test
@@ -15,7 +16,7 @@ class MessagesTest {
     fun `messages arrive as they were sent`() {
         val toGuard = listOf(
             ToGuard.CheckSound("com.example"),
-            ToGuard.ShowSubtitles(CaptionFrame(listOf(CaptionLine("Where is", "she"), CaptionLine("[door slams]", isSound = true)))),
+            ToGuard.ShowSubtitles(CaptionFrame(listOf(CaptionLine("Where is", "she"), CaptionLine("[door slams]", isSound = true))), Subtitles(atTop = true)),
             ToGuard.HasAdBreaks("com.example", null),
             ToGuard.TakeOver(mapOf("HDMI" to LoweredVolume(15, 12))),
         )

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A sound that would shoot up, held down at a line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateY="4.5">
+        <path
+            android:fillColor="#7FD6C2"
+            android:pathData="M26.5,54.5a3.5,3.5 0,0 1,7,0V65.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillColor="#7FD6C2"
+            android:pathData="M38.5,46.5a3.5,3.5 0,0 1,7,0V73.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillAlpha="0.35"
+            android:fillColor="#7FD6C2"
+            android:pathData="M38.5,32.5a3.5,3.5 0,0 1,7,0V33.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillColor="#7FD6C2"
+            android:pathData="M50.5,46.5a3.5,3.5 0,0 1,7,0V73.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillAlpha="0.35"
+            android:fillColor="#7FD6C2"
+            android:pathData="M50.5,25.5a3.5,3.5 0,0 1,7,0V33.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillColor="#7FD6C2"
+            android:pathData="M62.5,50.5a3.5,3.5 0,0 1,7,0V69.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillColor="#7FD6C2"
+            android:pathData="M74.5,56.5a3.5,3.5 0,0 1,7,0V63.5a3.5,3.5 0,0 1,-7,0Z" />
+        <path
+            android:fillColor="#F2F6F7"
+            android:pathData="M24,39h60a1.25,1.25 0,0 1,0,2.5h-60a1.25,1.25 0,0 1,0,-2.5Z" />
+    </group>
+</vector>

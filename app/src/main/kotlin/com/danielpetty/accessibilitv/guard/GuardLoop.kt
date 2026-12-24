@@ -1,0 +1,213 @@
+package com.danielpetty.accessibilitv.guard
+
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import com.danielpetty.accessibilitv.core.guard.CarefulVolume
+import com.danielpetty.accessibilitv.core.guard.GuardController
+import com.danielpetty.accessibilitv.core.guard.GuardEngine
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.TvState
+import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.core.storage.JsonFile
+import com.danielpetty.accessibilitv.storage.AppFiles
+import java.io.IOException
+import java.time.LocalTime
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Runs the [GuardEngine] on a thread of its own: twenty times a second while something plays, and less often while
+ * nothing does. The functions here may be called from any thread.
+ */
+class GuardLoop(
+    private val context: Context,
+    private val files: AppFiles,
+    /** Called after every step, on the thread of the guard. */
+    private val onStatus: (GuardStatus) -> Unit,
+) {
+    private val thread = HandlerThread("guard", Process.THREAD_PRIORITY_AUDIO).apply { start() }
+    private val handler = Handler(thread.looper)
+    private val writer = Executors.newSingleThreadExecutor()
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+
+    private val outputs = Outputs(audio, context.contentResolver)
+    private val media = AndroidVolume(audio, outputs)
+    private val volume = CarefulVolume(media, files.owedSound.read(), { write(files.owedSound, it) })
+    private val effect = AndroidEffect()
+    private val meter = AndroidMeter()
+    private val tone = QuietTone()
+    private var engine = engineWith(files.guardMemory.read())
+    private val players = Players(audio, handler, ::playerStarted)
+    private val sessions = MediaSessions(
+        context, handler,
+        onSession = { engine.ads.onSession(it, now()) },
+        onGone = { engine.ads.onSessionGone(it, now()) },
+    )
+
+    private var settings = files.settings.read().sane()
+    private var settingsStamp = files.settings.stamp
+    private var minuteOfDay = 0
+    private var lookedAroundMs = Long.MIN_VALUE / 2
+    private var busyUntilMs = now() + BUSY_MS
+    private var speechMs = Long.MIN_VALUE / 2
+
+    /** Package name of the app in front. */
+    @Volatile
+    var appInFront: String? = null
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        private var first = true
+
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            // Android starts with a list of everything that is there already.
+            if (!first) outputsChanged(added)
+            first = false
+        }
+
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = outputsChanged(removed)
+
+        private fun outputsChanged(devices: Array<out AudioDeviceInfo>) {
+            if (devices.none { it.isSink }) return
+            engine.outputsChanged(now())
+            hurry()
+        }
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val nowMs = now()
+            val pause = try {
+                tick(nowMs)
+            } catch (e: RuntimeException) {
+                // Whatever went wrong, the guard starts over with what it knows and takes the effect back first.
+                Log.e("Guard", "The guard stumbled and starts over", e)
+                tone.stop()
+                engine = engineWith(engine.memory)
+                GuardController.TICK_MS
+            }
+            handler.postDelayed(this, pause)
+        }
+    }
+
+    fun start() {
+        handler.post {
+            players.start()
+            audio.registerAudioDeviceCallback(deviceCallback, handler)
+            ticker.run()
+        }
+    }
+
+    /** Puts everything back as it was, and returns when that is done. */
+    fun stop() {
+        handler.post {
+            handler.removeCallbacks(ticker)
+            audio.unregisterAudioDeviceCallback(deviceCallback)
+            players.stop()
+            sessions.stop()
+            engine.stop()
+            thread.quit()
+        }
+        thread.join(LAST_WORDS_MS)
+        writer.shutdown()
+        writer.awaitTermination(LAST_WORDS_MS, TimeUnit.MILLISECONDS)
+    }
+
+    fun receive(message: ToGuard) {
+        handler.post {
+            when (message) {
+                is ToGuard.CheckSound -> engine.startSoundCheck(message.app, now())
+                is ToGuard.HasAdBreaks -> engine.ads.confirm(message.app, message.answer)
+                is ToGuard.TakeOver -> engine.takeOver(message.lowered)
+                is ToGuard.ShowSubtitles -> if (message.frame.lines.any { !it.isSound }) speechMs = now()
+            }
+            if (message !is ToGuard.ShowSubtitles) hurry()
+        }
+    }
+
+    /** The person says whether the sound went off during the check. Null means that they do not want to say. */
+    fun answerSoundCheck(wentQuiet: Boolean?) {
+        handler.post { if (wentQuiet == null) engine.cancelSoundCheck() else engine.answerSoundCheck(wentQuiet) }
+    }
+
+    /** One step. Returns how long to wait before the next one. */
+    private fun tick(nowMs: Long): Long {
+        if (nowMs - lookedAroundMs >= LOOK_AROUND_MS) lookAround(nowMs)
+        if (files.settings.stamp != settingsStamp) {
+            settingsStamp = files.settings.stamp
+            settings = files.settings.read().sane()
+        }
+        // While the test tone plays, Android would count it as music.
+        val playing = players.isPlaying || !tone.isPlaying && audio.isMusicActive
+        val tv = TvState(
+            playing = playing,
+            tunnelled = players.isTunnelled,
+            app = sessions.playing.let { apps -> appInFront?.takeIf { it in apps } ?: apps.firstOrNull() ?: appInFront },
+            output = outputs.inUse().name,
+            speech = nowMs - speechMs < SPEECH_LASTS_MS,
+            minuteOfDay = minuteOfDay,
+        )
+        volume.startTick(tv.output)
+        val status = engine.tick(nowMs, tv, settings)
+        if (playing || status.check != null) busyUntilMs = nowMs + BUSY_MS
+        onStatus(status)
+        return when {
+            nowMs < busyUntilMs -> GuardController.TICK_MS
+            power.isInteractive -> IDLE_PAUSE_MS
+            else -> ASLEEP_PAUSE_MS
+        }
+    }
+
+    private fun lookAround(nowMs: Long) {
+        lookedAroundMs = nowMs
+        minuteOfDay = LocalTime.now().toSecondOfDay() / 60
+        sessions.refresh()
+    }
+
+    private fun playerStarted() {
+        // Players also seem to start when a moment of silence ends.
+        if (now() - media.mutedAtMs > SILENCE_ECHO_MS) engine.playerStarted(now())
+        hurry()
+    }
+
+    /** Takes the next step now, and the ones after it in quick succession. */
+    private fun hurry() {
+        busyUntilMs = now() + BUSY_MS
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+    }
+
+    private fun engineWith(memory: GuardMemory) = GuardEngine(effect, meter, volume, tone, memory) { write(files.guardMemory, it) }
+
+    /** Storage can be slow while a film is being loaded, and the guard must not wait for it. */
+    private fun <T> write(file: JsonFile<T>, value: T) = writer.execute {
+        try {
+            file.write(value)
+        } catch (e: IOException) {
+            Log.w("Guard", "Could not write a file: $e")
+        }
+    }
+
+    private fun now() = SystemClock.elapsedRealtime()
+
+    private companion object {
+        const val LOOK_AROUND_MS = 1_000L
+
+        /** Long enough after the last sound for the output check to run at full speed. */
+        const val BUSY_MS = 60_000L
+        const val IDLE_PAUSE_MS = 250L
+        const val ASLEEP_PAUSE_MS = 1_000L
+        const val SPEECH_LASTS_MS = 4_000L
+        const val SILENCE_ECHO_MS = 1_500L
+        const val LAST_WORDS_MS = 1_500L
+    }
+}

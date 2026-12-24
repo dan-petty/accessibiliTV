@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!--
+        Servers for the home rarely offer encryption. This made-up name is the only one that may be reached without it, and
+        HomeNetwork.kt makes sure that it only ever leads to an address inside the home.
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">hub.accessibilitv.internal</domain>
+    </domain-config>
+</network-security-config>

@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.core.link
 
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
+import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -18,9 +19,9 @@ sealed interface ToGuard {
     @Serializable
     data class CheckSound(val app: String) : ToGuard
 
-    /** Draw this over whatever is on the screen, until the next one. */
+    /** Draw this over whatever is on the screen, until the next one or for a few seconds. */
     @Serializable
-    data class ShowSubtitles(val frame: CaptionFrame) : ToGuard
+    data class ShowSubtitles(val frame: CaptionFrame, val style: Subtitles) : ToGuard
 
     /** The person says whether [app] shows advertisements that cannot be skipped by seeking. Null means "not sure". */
     @Serializable

@@ -29,12 +29,10 @@ data class OwedSound(
 ) {
     /** The step that this output has to get back, or null when it is owed nothing. */
     fun on(output: String): Int? = steps[output] ?: muted?.let { it[output] ?: UNKNOWN_STEP }
-
-    private companion object {
-        /** For an output that was never seen with sound. Quiet, but it shows that the TV is not broken. */
-        const val UNKNOWN_STEP = 1
-    }
 }
+
+/** For an output that was never seen with sound. Quiet, but it shows that the TV is not broken. */
+private const val UNKNOWN_STEP = 1
 
 /**
  * The volume, with moments of silence that always end.

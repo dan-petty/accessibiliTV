@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">accessibiliTV</string>
+    <string name="guard_label">accessibiliTV sound protection</string>
+    <string name="guard_summary">Holds down sudden loud sounds in every app</string>
+    <string name="guard_description">Holds down sudden loud sounds in films and advertisements, and shows subtitles over other apps. It learns which app is in front, but it cannot see what is on the screen or which buttons you press.</string>
+    <string name="sessions_label">accessibiliTV: recognise advertisements</string>
+</resources>

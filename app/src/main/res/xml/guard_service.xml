@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Generic" feedback matters: YouTube takes any service with spoken feedback for a screen reader. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/guard_description"
+    android:isAccessibilityTool="true"
+    android:notificationTimeout="200"
+    android:settingsActivity="com.danielpetty.accessibilitv.ui.MainActivity"
+    android:summary="@string/guard_summary"
+    tools:targetApi="31" />

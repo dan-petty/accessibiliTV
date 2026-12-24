@@ -1,0 +1,88 @@
+package com.danielpetty.accessibilitv.guard
+
+import android.content.ContentResolver
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.provider.Settings
+
+/** Where sound comes out. [name] is for people, and also what the guard remembers this output by. */
+data class Output(val type: Int, val name: String)
+
+/** Finds out where media goes right now. */
+class Outputs(private val audio: AudioManager, private val resolver: ContentResolver) {
+    /** The answer that [inUse] gave last. */
+    var last = Output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "TV")
+        private set
+
+    fun inUse(): Output = describe(device() ?: return last).also { last = it }
+
+    private fun describe(device: AudioDeviceInfo): Output {
+        val kind = KINDS[device.type] ?: "Other output"
+        val product = device.productName?.toString()?.trim().orEmpty()
+        // Android puts the name of the TV here when the device has none.
+        val named = product.takeIf { it.isNotEmpty() && it != Build.MODEL && !it.equals(kind, ignoreCase = true) }
+        val surround = if (device.type in HDMI && !isSurroundOff()) " with surround sound" else ""
+        return Output(device.type, (if (named == null) kind else "$kind ($named)") + surround)
+    }
+
+    /** Apps are told to send plain stereo. Otherwise they may send sound that only the TV or soundbar can unpack. */
+    fun isSurroundOff(): Boolean = surroundMode() == SURROUND_NEVER
+
+    private fun surroundMode() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+        audio.encodedSurroundMode
+    } else {
+        Settings.Global.getInt(resolver, SURROUND_SETTING, 0)
+    }
+
+    private fun device(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val routed = audio.getAudioDevicesForAttributes(media)
+            if (routed.isNotEmpty()) return routed.minBy { rank(it.type, VOLUME_ORDER) }
+        }
+        // Older versions only say what is connected. Sound goes to whatever a person has put on, then to the cable.
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in KINDS }.minByOrNull { rank(it.type, ROUTING_ORDER) }
+    }
+
+    private fun rank(type: Int, order: List<Int>) = order.indexOf(type).let { if (it < 0) order.size else it }
+
+    companion object {
+        /** Name of the system setting that says whether apps may send surround sound. */
+        const val SURROUND_SETTING = "encoded_surround_output"
+        const val SURROUND_NEVER = 1
+
+        private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        private val HDMI = setOf(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC)
+        private val KINDS = mapOf(
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "TV speakers",
+            AudioDeviceInfo.TYPE_HDMI to "HDMI",
+            AudioDeviceInfo.TYPE_HDMI_ARC to "HDMI ARC",
+            AudioDeviceInfo.TYPE_HDMI_EARC to "HDMI eARC",
+            AudioDeviceInfo.TYPE_LINE_DIGITAL to "Optical cable",
+            AudioDeviceInfo.TYPE_LINE_ANALOG to "Line out",
+            AudioDeviceInfo.TYPE_AUX_LINE to "Line out",
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP to "Bluetooth",
+            AudioDeviceInfo.TYPE_BLE_HEADSET to "Bluetooth",
+            AudioDeviceInfo.TYPE_BLE_SPEAKER to "Bluetooth",
+            AudioDeviceInfo.TYPE_BLE_BROADCAST to "Bluetooth",
+            AudioDeviceInfo.TYPE_HEARING_AID to "Hearing aid",
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES to "Headphones",
+            AudioDeviceInfo.TYPE_WIRED_HEADSET to "Headphones",
+            AudioDeviceInfo.TYPE_USB_HEADSET to "USB",
+            AudioDeviceInfo.TYPE_USB_DEVICE to "USB",
+        )
+
+        /** The one of several outputs whose volume Android changes. AudioService.selectOneAudioDevice does the same. */
+        private val VOLUME_ORDER = listOf(
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC,
+            AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_LINE_DIGITAL,
+        )
+        private val ROUTING_ORDER = listOf(
+            AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC, AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_AUX_LINE,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_LINE_ANALOG,
+        )
+    }
+}
