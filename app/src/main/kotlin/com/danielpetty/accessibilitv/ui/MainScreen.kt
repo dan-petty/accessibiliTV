@@ -222,7 +222,8 @@ private fun AppsPlace(home: Home, onOpen: (String) -> Unit) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val findings by home.findings.collectAsStateWithLifecycle()
     val status by Guard.status.collectAsStateWithLifecycle()
-    AppsPage(apps, settings, findings, output = status?.output) { onOpen(it.packageName) }
+    val setup by home.setupState.collectAsStateWithLifecycle()
+    AppsPage(apps, settings, findings, output = status?.output, asksAndroid = setup.paths) { onOpen(it.packageName) }
 }
 
 @Composable

@@ -22,6 +22,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var bypasses = false
     var tunnelled = false
 
+    /** The app wants its sound tied to the picture, but does not get that. */
+    var wantsTunnel = false
+
     // How this TV behaves.
     var refusesEffect = false
     var refusesMeter = false
@@ -37,6 +40,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
 
     /** The guard dies while it replaces the effect. It starts again a moment later. */
     var diesWhileBuilding = false
+
+    /** Android says where the sound goes when the guard asks. */
+    var reports = false
+
+    /** The effect only ever sits on the first mixer. */
+    var keepsEffectOnFirstMixer = false
 
     /** What happens during the next moment of silence. */
     var duringSilence: () -> Unit = {}
@@ -66,6 +75,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         private set
     var owed = OwedSound()
         private set
+    var questions = 0
+        private set
     val loudMoments = mutableListOf<LoudMoment>()
     lateinit var status: GuardStatus
         private set
@@ -89,7 +100,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             if (diesWhileBuilding) throw GuardDied()
             if (refusesEffect) return false
             this@FakeTv.setting = setting
-            effectOn = mixer
+            effectOn = if (keepsEffectOnFirstMixer) 0 else mixer
             effectDead = false
             return true
         }
@@ -110,7 +121,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     private val meter = object : Meter {
         override fun build(): Boolean {
             meterBuilds++
-            meterOn = mixer.takeUnless { refusesMeter }
+            meterOn = (if (keepsEffectOnFirstMixer) 0 else mixer).takeUnless { refusesMeter }
             meterDead = false
             return meterOn != null
         }
@@ -161,6 +172,24 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
     }
 
+    /** Answers that are on their way, and when they arrive. */
+    private val answers = mutableListOf<Pair<Long, () -> Unit>>()
+
+    private val report = object : PathReport {
+        override fun ask(answer: (SoundPath?) -> Unit) {
+            questions++
+            val says = whereSoundGoes().takeIf { reports }
+            answers += nowMs + ANSWER_MS to { answer(says) }
+        }
+    }
+
+    private fun whereSoundGoes() = when {
+        soundDb == null -> null
+        bypasses || tunnelled -> SoundPath.PAST
+        effectOn == null || effectDead -> null
+        else -> if (effectOn == mixer) SoundPath.GUARDED else SoundPath.OTHER_MIXER
+    }
+
     lateinit var engine: GuardEngine
         private set
     var settings = Settings()
@@ -173,7 +202,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         val media = AndroidVolume().also { media = it }
         val silence = { _: Long -> duringSilence.also { duringSilence = {} }() }
         volume = CarefulVolume(media, owed, { if (media.alive) owed = it }, silence)
-        engine = GuardEngine(effect, meter, volume, tone, saved, { loudMoments += it }) { if (media.alive) saved = it }
+        engine = GuardEngine(effect, meter, volume, tone, report, saved, { loudMoments += it }) { if (media.alive) saved = it }
     }
 
     /** The guard dies, and everything of it that was in the audio path goes with it. The volume stays as it is. */
@@ -196,8 +225,11 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     fun run(seconds: Double, each: () -> Unit = {}) {
         repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) {
             nowMs += GuardController.TICK_MS
+            val due = answers.filter { it.first <= nowMs }
+            answers -= due.toSet()
+            due.forEach { it.second() }
             each()
-            val tv = TvState(soundDb != null, tunnelled, app, output)
+            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output)
             try {
                 volume.startTick(tv.output)
                 status = engine.tick(nowMs, tv, settings)
@@ -245,6 +277,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     }
 
     companion object {
+        const val ANSWER_MS = 80L
         const val LOUDEST_STEP = 20
         const val NOTHING_DB = -96.0
     }

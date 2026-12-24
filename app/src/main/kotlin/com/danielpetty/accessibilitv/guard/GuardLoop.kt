@@ -49,8 +49,9 @@ class GuardLoop(
     private val effect = AndroidEffect()
     private val meter = AndroidMeter()
     private val tone = QuietTone()
+    private val report = AndroidPathReport(context, handler)
     private var engine = engineWith(files.guardMemory.read())
-    private val players = Players(audio, handler, ::playerStarted)
+    private val players = Players(audio, handler, ::playerStarted, onChange = { engine.playersChanged(now()) })
     private val sessions = MediaSessions(
         context, handler,
         onSession = { engine.ads.onSession(it, now()) },
@@ -193,7 +194,7 @@ class GuardLoop(
     }
 
     private fun engineWith(memory: GuardMemory) = GuardEngine(
-        effect, meter, volume, tone, memory,
+        effect, meter, volume, tone, report, memory,
         loudMoment = { onLoud(it.copy(at = System.currentTimeMillis() - now() + it.at)) },
         remember = { write(files.guardMemory, it) },
     )

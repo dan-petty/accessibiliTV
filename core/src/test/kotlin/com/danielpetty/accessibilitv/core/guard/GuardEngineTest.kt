@@ -98,6 +98,96 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `Android says within a second that an app goes past the guard`() {
+        for (past in listOf<FakeTv.() -> Unit>({ bypasses = true }, { tunnelled = true })) {
+            val tv = playing(change = past).apply { reports = true }
+            tv.run(1.0)
+            assertEquals(Coverage.BYPASSED, tv.status.coverage)
+            assertEquals(1, tv.builds, "there is no point in looking for the sound")
+            assertEquals(-6.0, tv.dbOfStep(tv.step) - tv.dbOfStep(tv.chosen), 0.1)
+            assertEquals(false, tv.saved.goesThrough("film", "HDMI"))
+        }
+    }
+
+    @Test
+    fun `a silent film is just silent when Android says that it goes through the guard`() {
+        val tv = playing { reports = true }
+        tv.soundDb = FakeTv.NOTHING_DB
+        tv.run(1.0)
+        tv.run(600.0) { assertEquals(Coverage.READY, tv.status.coverage) }
+        assertEquals(1, tv.builds)
+        assertEquals(tv.chosen, tv.step)
+        assertTrue(tv.questions in 10..16, "asked ${tv.questions} times in ten minutes")
+    }
+
+    @Test
+    fun `an effect that Android left behind is replaced without a detour`() {
+        val tv = playing { reports = true }
+        tv.run(3.0)
+        tv.mixer = 1
+        tv.run(1.2) { assertEquals(tv.chosen, tv.step) }
+        assertTrue(tv.effectInPlace)
+        assertEquals(2, tv.builds)
+        tv.run(1.0) { assertEquals(Coverage.PROTECTED, tv.status.coverage) }
+        assertNull(tv.saved.goesThrough("film", "HDMI"), "it was the effect that was in the wrong place")
+    }
+
+    @Test
+    fun `sound on a mixer that the effect never reaches is not looked for again and again`() {
+        val tv = playing {
+            reports = true
+            keepsEffectOnFirstMixer = true
+            mixer = 1
+        }
+        tv.run(3.0)
+        assertEquals(Coverage.BYPASSED, tv.status.coverage)
+        assertEquals(false, tv.saved.goesThrough("film", "HDMI"))
+        tv.run(300.0) { assertEquals(Coverage.BYPASSED, tv.status.coverage) }
+        assertTrue(tv.builds <= 7, "built ${tv.builds} times in five minutes")
+    }
+
+    @Test
+    fun `an app that asks for sound tied to the picture and does not get it is protected`() {
+        val tv = playing { wantsTunnel = true }
+        tv.run(5.0)
+        assertEquals(Coverage.BYPASSED, tv.status.coverage, "nobody says otherwise")
+        tv.reports = true
+        tv.run(70.0)
+        assertEquals(Coverage.PROTECTED, tv.status.coverage)
+        assertEquals(tv.chosen, tv.step)
+    }
+
+    @Test
+    fun `what Android says is kept for the list of apps`() {
+        val tv = playing { reports = true }
+        fun goesThrough() = tv.saved.goesThrough("film", "HDMI")
+        tv.run(60.0)
+        assertNull(goesThrough(), "the previews in a menu prove nothing")
+        tv.run(70.0)
+        assertEquals(true, goesThrough())
+        tv.bypasses = true
+        tv.engine.playersChanged(tv.nowMs)
+        tv.run(4.0)
+        assertEquals(false, goesThrough())
+        tv.bypasses = false
+        tv.engine.playersChanged(tv.nowMs)
+        tv.run(60.0)
+        assertEquals(false, goesThrough(), "that was one bad finding, and it holds for a while")
+        tv.run(130.0)
+        assertEquals(true, goesThrough())
+
+        // What the person has heard counts more than what Android says.
+        tv.engine.startSoundCheck("film", tv.nowMs)
+        tv.run(12.0)
+        tv.engine.answerSoundCheck(wentQuiet = false)
+        tv.run(1.0)
+        assertEquals(false, goesThrough())
+        assertEquals(Coverage.BYPASSED, tv.status.coverage)
+        tv.engine.forgetApp("film")
+        assertNull(goesThrough())
+    }
+
+    @Test
     fun `quiet scenes at a very low volume are not taken for an app that goes its own way`() {
         val tv = playing { dbOfStep = { 4.0 * (it - 20) } }
         tv.choose(8)
@@ -345,7 +435,7 @@ class GuardEngineTest {
         tv.run(0.1)
         assertNull(tv.status.check)
         assertEquals(Coverage.BYPASSED, tv.status.coverage)
-        assertEquals(false, tv.status.soundCheckPassed)
+        assertEquals(false, tv.saved.goesThrough("film", "HDMI"))
         assertEquals(mapOf("film@HDMI" to false), tv.saved.soundChecks)
     }
 
@@ -482,8 +572,9 @@ class GuardEngineTest {
             tv.volumePlace = VolumePlace.entries.random(random)
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
+            tv.reports = random.nextBoolean()
             repeat(25) {
-                when (random.nextInt(16)) {
+                when (random.nextInt(20)) {
                     0 -> tv.soundDb = null
                     1, 2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4 -> tv.choose(random.nextInt(0, 21))
@@ -501,6 +592,10 @@ class GuardEngineTest {
                     13 -> tv.diesWhileBuilding = true
                     14 -> tv.duringSilence = { tv.output = listOf("HDMI", "Bluetooth").random(random) }
                     15 -> tv.restartGuard { tv.turnDownWithoutGuard() }
+                    16 -> tv.reports = !tv.reports
+                    17 -> tv.tunnelled = !tv.tunnelled
+                    18 -> tv.mixer = random.nextInt(3)
+                    19 -> tv.engine.playersChanged(tv.nowMs)
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
             }
@@ -508,6 +603,7 @@ class GuardEngineTest {
             tv.diesWhileBuilding = false
             tv.duringSilence = {}
             tv.bypasses = false
+            tv.tunnelled = false
             tv.app = "calm"
             tv.soundDb = speechDb
             for (output in listOf("Bluetooth", "HDMI")) {

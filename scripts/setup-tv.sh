@@ -115,6 +115,8 @@ allow() {
     quietly "cmd appops write-settings"
     quietly "pm grant $app android.permission.RECORD_AUDIO"
     quietly "pm grant $app android.permission.WRITE_SECURE_SETTINGS"
+    # Lets it read where Android sends the sound of each app. Without this, every app has to be checked by hand.
+    quietly "pm grant $app android.permission.DUMP"
     quietly "cmd notification allow_listener $app/$SESSIONS"
     # Surround sound would go past the protection. The first line is for Android 13 and later, the second for the rest.
     quietly "cmd audio set-encoded-surround-mode 1"
@@ -159,6 +161,14 @@ check() {
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
     line "$(is has "$permissions" "android.permission.WRITE_SECURE_SETTINGS: granted=true")" "May switch itself back on"
     line "$(is test "$(setting global encoded_surround_output)" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
+    local apps
+    if has "$permissions" "android.permission.DUMP: granted=true"; then
+        say "  [ok]      Sees by itself which apps go past the protection"
+        apps="Now play something in each app that you use. The page \"Apps\" in accessibiliTV shows which ones are protected."
+    else
+        say "  [note]    It cannot see by itself which apps go past the protection"
+        apps="Now open the app on the TV, choose \"Apps\" and check the sound of each app that you use."
+    fi
     if has "$(tv "appops get $app PROJECT_MEDIA")" "PROJECT_MEDIA: allow"; then
         say "  [ok]      Subtitles stay allowed"
     else
@@ -173,7 +183,7 @@ check() {
         say "Something is missing, see above."
         return 1
     fi
-    say "All set. Now open the app on the TV, choose \"Apps\" and check the sound of each app that you use."
+    say "All set. $apps"
     say "Restart the TV once, also by pulling the plug, and run this with --check afterwards. Some TVs forget."
 }
 

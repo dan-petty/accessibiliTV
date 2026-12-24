@@ -43,7 +43,7 @@ case "$1 $2" in
     "pidof "*) [[ $(get secure/enabled_accessibility_services) == *"$APP$(get suffix)/"* ]] && [ "$(get secure/accessibility_enabled)" = 1 ] && echo 4711 ;;
     "dumpsys package")
         echo "    versionName=1.2.3"
-        for name in RECORD_AUDIO WRITE_SECURE_SETTINGS; do
+        for name in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do
             echo "      android.permission.$name: granted=$([ -e "$TV/granted/android.permission.$name" ] && echo true || echo false)"
         done ;;
     "dumpsys media.audio_policy") get audio_policy ;;
@@ -79,6 +79,8 @@ holds secure/accessibility_enabled 1
 holds global/encoded_surround_output 1
 holds appops/PROJECT_MEDIA allow
 says "[ok]      Subtitles stay allowed"
+says "[ok]      Sees by itself which apps go past the protection"
+says "Now play something in each app"
 grep -q "^connect 192.168.1.50:5555" "$TV/log" || wrong "did not connect"
 
 begin "other services stay, ours is there once"
@@ -96,6 +98,13 @@ run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "asks for permission after every restart"
 holds global/encoded_surround_output 1
+
+begin "a TV that keeps the reports of Android to itself"
+printf 'pm grant com.danielpetty.accessibilitv android.permission.DUMP\n' >"$TV/refuses"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+says "[note]    It cannot see by itself"
+says "check the sound of each app"
 
 begin "a test build"
 printf .debug >"$TV/suffix"

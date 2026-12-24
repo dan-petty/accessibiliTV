@@ -12,15 +12,24 @@ data class GuardMemory(
     val outputs: Map<String, OutputTraits> = emptyMap(),
     /** Results of the sound check: true when the sound of an app went off on an output. See [checkKey]. */
     val soundChecks: Map<String, Boolean> = emptyMap(),
+    /** What Android says about the same: false when sound of the app went past the guard. */
+    val paths: Map<String, Boolean> = emptyMap(),
     val adPatterns: Map<String, AdPattern> = emptyMap(),
     /** Apps that cannot be protected and in which the person turned the volume back up themselves. */
     val leaveVolumeAlone: Set<String> = emptySet(),
     /** Outputs on which the guard holds the volume of the TV down right now, so that a restart can bring it back. */
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
 ) {
+    /** Whether the sound of [app] goes through the guard on [output], or null when nobody knows. One bad sign is enough for a no. */
+    fun goesThrough(app: String, output: String): Boolean? {
+        val signs = checkKey(app, output).let { listOfNotNull(soundChecks[it], paths[it]) }
+        return if (signs.isEmpty()) null else signs.all { it }
+    }
+
     fun without(app: String) = copy(
         gains = gains - app,
         soundChecks = soundChecks.filterKeys { !it.startsWith("$app@") },
+        paths = paths.filterKeys { !it.startsWith("$app@") },
         adPatterns = adPatterns - app,
         leaveVolumeAlone = leaveVolumeAlone - app,
     )

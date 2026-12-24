@@ -69,21 +69,32 @@ def press(*keys):
         time.sleep(0.7)
 
 
+def save_text(name, text):
+    (OUT / f"{name}.txt").write_text(text)
+
+
 def picture(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
 
-def mixer_log():
+def mixer_report():
+    return tv("dumpsys media.audio_flinger")
+
+
+def mixer_log(report):
     """When and how loud: a list of (seconds, decibels) for the last ten or twenty seconds."""
     steps = {}
-    for block in re.split(r"Signal power history(?: \(resolution: 50\.0 ms\))?:\n", tv("dumpsys media.audio_flinger"))[1:]:
-        for line in block.splitlines():
-            match = re.match(r"\s*(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d):[ \[]*([-\d. ]+)", line)
-            if not match:
-                break
-            start = datetime.datetime.strptime("2000-" + match[1], "%Y-%m-%d %H:%M:%S.%f").timestamp()
-            for i, level in enumerate(match[2].split()):
-                steps[start + i * STEP] = float(level)
+    for output in re.split(r"\n(?=(?:Output|Input) thread )", report):
+        now = output.partition("\n  Local log:")[0]
+        # While there are subtitles, another output carries a copy of the sound that nobody hears.
+        if not now.startswith("Output") or "AUDIO_DEVICE_OUT_SPEAKER" not in now:
+            continue
+        # Newer versions of Android keep a second log with one level for each second.
+        for log in re.findall(r"Signal power history(?: \(resolution: 50\.0 ms\))?:\n(.*?)(?=Signal power history|\Z)", now, re.S):
+            for time_of_day, levels in re.findall(r"^\s*(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d):[ \[]*([-\d. ]+)", log, re.M):
+                start = datetime.datetime.strptime("2000-" + time_of_day, "%Y-%m-%d %H:%M:%S.%f").timestamp()
+                for i, level in enumerate(levels.split()):
+                    steps[start + i * STEP] = float(level)
     return sorted(steps.items())
 
 
@@ -110,15 +121,19 @@ class Recorder:
     """Collects the log while something plays, because it only goes back a few seconds."""
 
     def __init__(self):
-        old = mixer_log()
+        self.report = mixer_report()
+        old = mixer_log(self.report)
         self.last = old[-1][0] if old else -math.inf
         self.steps = []
+        self.seconds = 0
 
     def run(self, seconds):
+        self.seconds += seconds
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             time.sleep(min(2.0, max(0.0, end - time.monotonic())))
-            for at, level in mixer_log():
+            self.report = mixer_report()
+            for at, level in mixer_log(self.report):
                 # Times are not exact to the millisecond, so half a step decides what is new.
                 if at > self.last + STEP / 2:
                     self.steps.append((at, level))
@@ -127,6 +142,9 @@ class Recorder:
     def take(self, name):
         take = Take(self.steps)
         takes[name] = [[round(at, 3), level] for at, level in take.steps]
+        if len(take.steps) * STEP < 0.8 * self.seconds - 3:
+            say(f"  only {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured, see report-{name}.txt")
+            save_text(f"report-{name}", self.report)
         return take
 
 
@@ -191,7 +209,31 @@ def set_up(app):
     # The guard first finds out how the TV handles sound, for which it plays something very quiet.
     time.sleep(8)
     picture("protection")
-    (OUT / "mixer.txt").write_text(tv("dumpsys media.audio_flinger"))
+
+
+def guard_says(what):
+    """The guard has written this into the log of the TV, and nothing newer about the same thing."""
+    lines = [line for line in tv("logcat -d -s Guard").splitlines() if "Android says that sound goes" in line]
+    if lines:
+        say(f"  {lines[-1].partition('Guard')[2].lstrip(' :')}")
+    return bool(lines) and what in lines[-1]
+
+
+def questions():
+    """The guard asks Android's sound system where sound goes. While that answers, it holds its mixers still."""
+    start_player(f"tone:16:{SPEECH}")
+    time.sleep(6)
+    check(guard_says(" GUARDED:"), "Android says that the sound goes through the guard")
+    save_text("mixer-playing", mixer_report())
+    recorder = Recorder()
+    tv("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do dumpsys media.audio_flinger >/dev/null; done")
+    recorder.run(4)
+    levels = recorder.take("questions").levels(0, 4)
+    jump = max((abs(a - b) for a, b in zip(levels, levels[1:])), default=math.inf)
+    say(f"  a steady tone while the report was read twenty times: {len(levels)} levels, the biggest step between two of them is {jump:.2f} dB")
+    # A gap of five milliseconds would show up as half a decibel.
+    check(jump < 0.5, "reading the report leaves no mark in the sound")
+    time.sleep(6)
 
 
 def with_protection(plain):
@@ -219,6 +261,31 @@ def advertisement():
     parts = ", ".join(f"{take.level(8 + at, 10 + at) - speech:+.1f}" for at in range(0, 14, 2))
     say(f"  an advertisement that is 10 dB louder than the film, every two seconds: {parts}. Speech afterwards {take.level(25, 29) - speech:+.1f}")
     check(take.level(12, 22) - speech < 4, "an advertisement comes down to the level of the film")
+
+
+def past_the_guard():
+    """On some TVs, sound in a hurry goes past all effects if it was there before them. The guard has to notice that."""
+    tv("settings delete secure enabled_accessibility_services")
+    time.sleep(3)
+    # The number is Android's name for the kind of effect that the guard uses.
+    check("7261676f-6d75-7369-6364-28e2fd3ac39e" not in mixer_report(), "nothing of the guard is left when it is switched off")
+    tv("logcat -c")
+    before = volume()[0]
+    start_player(f"speech:30:{SPEECH}", "--ez hurried true")
+    time.sleep(3)
+    tv(f"settings put secure enabled_accessibility_services {APP}/com.danielpetty.accessibilitv.guard.GuardService; settings put secure accessibility_enabled 1")
+    time.sleep(8)
+    picture("past-the-guard")
+    if "on the shortcut" in tv("logcat -d -s Player"):
+        check(guard_says(" PAST:"), "Android says that the sound goes past the guard")
+        check(volume()[0] < before, "the TV is turned down when sound goes past the guard")
+    else:
+        say("  this TV has no shortcut for sound")
+        check(guard_says(" GUARDED:"), "Android says that the sound goes through the guard")
+    start_player(f"speech:12:{SPEECH}")
+    time.sleep(8)
+    say(f"  volume {before} before, {volume()[0]} now")
+    check(guard_says(" GUARDED:") and volume()[0] == before, "the next film is protected, at the volume from before")
 
 
 def guard_dies():
@@ -253,6 +320,7 @@ def subtitles():
     for second in (20, 35, 50):
         time.sleep(15 if second > 20 else 20)
         picture(f"subtitles-{second}")
+    save_text("mixer-subtitles", mixer_report())
     check("accessibilitv" in tv("dumpsys media_projection"), "the app hears what others play")
     start_player(f"speech:25:{SPEECH}", "--ez private true")
     time.sleep(15)
@@ -284,14 +352,6 @@ def restart():
     picture("restarted")
 
 
-def dump_from_an_app():
-    """Android says exactly where the sound of an app goes. This finds out whether an app may read that, too."""
-    tv(f"pm grant {PLAYER} android.permission.DUMP")
-    start_player("silence:1:0", "--es dump media.audio_flinger")
-    time.sleep(5)
-    say("  " + tv("logcat -d -s Player | grep dump | tail -n 4").strip().replace("\n", "\n  "))
-
-
 def trial(title, run, *words):
     say(title)
     try:
@@ -310,7 +370,7 @@ def keep_log(name):
     words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
     noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
     lines = (line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line))
-    (OUT / f"{name}.txt").write_text("\n".join(lines))
+    save_text(name, "\n".join(lines))
 
 
 def main():
@@ -323,21 +383,22 @@ def main():
     set_volume(round(highest * 0.7))
     plain = trial("Without protection", lambda: {kind: bang("as it is", kind) for kind in ("tone", "noise")})
     check(plain and all(rises(take) > 15 for take in plain.values()), "the loud sounds stand out")
-    trial("What an app may read", dump_from_an_app)
 
     trial("Setting the TV up", set_up, app)
     if plain:
         trial("With protection", with_protection, plain)
+    trial("Questions to Android", questions)
     trial("Advertisement", advertisement)
     trial("An accident", guard_dies)
     trial("At a lower volume", lower_volume, round(highest * 0.4))
     trial("Subtitles", subtitles)
     keep_log("log")
+    trial("Past the guard", past_the_guard)
+    keep_log("log-past-the-guard")
     trial("After a restart", restart)
     keep_log("log-restarted")
 
-    (OUT / "mixer-playing.txt").write_text(tv("dumpsys media.audio_flinger"))
-    (OUT / "takes.txt").write_text(json.dumps(takes))
+    save_text("takes", json.dumps(takes))
     if failures:
         say("\nWent wrong: " + "; ".join(failures))
         sys.exit(1)

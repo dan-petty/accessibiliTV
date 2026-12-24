@@ -59,6 +59,12 @@ interface Tone {
     fun stop()
 }
 
+/** Android's own word on where sound goes. */
+interface PathReport {
+    /** Asks where the sound goes that plays now. The answer follows a moment later on the same thread, null when Android does not say. */
+    fun ask(answer: (SoundPath?) -> Unit)
+}
+
 /** What the TV says about itself right now. */
 data class TvState(
     /** Some app plays media. The [Tone] does not count. */

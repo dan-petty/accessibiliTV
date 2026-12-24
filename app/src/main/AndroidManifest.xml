@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Lets the app switch its own guard back on. Can only be granted with adb. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Lets the app read where Android sends the sound of other apps, and nothing else. Can only be granted with adb. -->
+    <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions" />
 
     <!-- The names of the apps on this TV, for the list of apps and for wishes such as "quieter adverts in YouTube". -->
     <queries>

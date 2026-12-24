@@ -10,14 +10,15 @@ import kotlin.math.abs
 /**
  * Runs the guard. It keeps the sound effect in place, tells it what to do, and notices when sound gets past it.
  *
- * Everything that touches the TV sits behind [Effect], [Meter], [Volume] and [Tone], so that lost effects, dead meters
- * and stubborn volumes can be tried out in tests. All calls come from one thread.
+ * Everything that touches the TV sits behind [Effect], [Meter], [Volume], [Tone] and [PathReport], so that lost effects,
+ * dead meters and stubborn volumes can be tried out in tests. All calls come from one thread.
  */
 class GuardEngine(
     private val effect: Effect,
     private val meter: Meter,
     private val volume: Volume,
     private val tone: Tone,
+    report: PathReport,
     memory: GuardMemory = GuardMemory(),
     /** Called after every loud moment, and again when somebody then turns the TV down. Its time is on the clock of [tick]. */
     private val loudMoment: (LoudMoment) -> Unit = {},
@@ -32,7 +33,7 @@ class GuardEngine(
 
     private val gains = memory.gains.toMutableMap()
     private val controller = GuardController(gains)
-    private val path = PathWatch()
+    private val watch = PathWatch()
     private var gainsSavedMs = 0L
     private var output: String? = null
     private var app: String? = null
@@ -51,6 +52,19 @@ class GuardEngine(
     /** Goes up whenever effect or meter are lost or built, because readings from before and after do not compare. */
     private var generation = 0
 
+    // The way that sound takes.
+    private val finder = PathFinder(report)
+
+    /** For how many steps sound has gone through the guard, by app and output. */
+    private val guardedSteps = mutableMapOf<String, Int>()
+
+    /** App and output for which effect and meter were built again last, because nothing was heard. */
+    private var lookedFor: String? = null
+    private var lookedAtMs = 0L
+
+    /** The same for sound that Android mixes elsewhere. Once is enough, because it can be meant to be that way. */
+    private val movedFor = mutableSetOf<String>()
+
     // The meter.
     private var meterWorks = false
     private var meterAtMs = 0L
@@ -59,10 +73,6 @@ class GuardEngine(
     /** How much quieter sound gets on its way to the meter, in dB. */
     private var aheadOfMeterDb = 0.0
     private var nothingSinceMs: Long? = null
-
-    /** App and output for which effect and meter were built again last, because nothing was heard. */
-    private var lookedFor: String? = null
-    private var lookedAtMs = 0L
     private var meterSinceMs = 0L
     private var meterFailures = 0
 
@@ -103,9 +113,13 @@ class GuardEngine(
         lookedFor = null
     }
 
+    /** Something has started, stopped or changed places. */
+    fun playersChanged(nowMs: Long) = finder.playersChanged(nowMs)
+
     /** Outputs came or went. Android may have moved or closed the effect in the process, so it is built again. */
     fun outputsChanged(nowMs: Long) {
         askedMs = 0
+        movedFor.clear()
         if (effectWorks) buildAgain(nowMs + SETTLE_MS)
     }
 
@@ -149,7 +163,7 @@ class GuardEngine(
         val traits = traitsOf(tv.output)
         val volumeDb = if (traits.volumePlace == VolumePlace.BEFORE_EFFECT) volume.dbOf(step) else 0.0
         readMeter(nowMs)
-        lookForSound(tv, nowMs)
+        val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
 
         val wanted = controller.tick(
             Moment(
@@ -170,9 +184,8 @@ class GuardEngine(
         val silenced = keepEffect(setting, step, tv, nowMs)
         aheadOfMeterDb = volumeDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
-        val key = GuardMemory.checkKey(tv.app, tv.output)
-        val signs = PathSigns(effectWorks, tv.playing, level, isFaint(), tv.tunnelled, memory.soundChecks[key] == false)
-        val coverage = path.update(signs, nowMs)
+        val failedSoundCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)] == false
+        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), path, failedSoundCheck), nowMs)
         // Sound may have moved to another output in a moment of silence, so the volume waits for the next step.
         if (!silenced) keepVolume(coverage, protection, traits, tv, nowMs)
         saveGains(nowMs)
@@ -183,7 +196,6 @@ class GuardEngine(
             app = tv.app,
             output = tv.output,
             traits = memory.outputs[tv.output],
-            soundCheckPassed = memory.soundChecks[key],
             strength = protection.strength,
             isAd = isAd,
             meterWorks = meterWorks,
@@ -224,6 +236,7 @@ class GuardEngine(
         if (tv.app != app) {
             app = tv.app
             settledFor = null
+            finder.startOver()
         }
         idleSinceMs = if (tv.playing) null else idleSinceMs ?: nowMs
     }
@@ -250,6 +263,7 @@ class GuardEngine(
 
     private fun build(setting: EffectSetting, nowMs: Long) {
         generation++
+        finder.startOver()
         meter.release()
         effectWorks = effect.build(setting)
         wasGuarded = effectWorks
@@ -305,24 +319,56 @@ class GuardEngine(
     /** The volume is so low that quiet sound disappears on its way to the meter. */
     private fun isFaint() = aheadOfMeterDb <= FAINT_DB
 
-    /**
-     * An app plays and the meter shows nothing at all. When Android closes an output it can leave effect and meter
-     * behind on another one, where they look healthy and do nothing. So this builds them again, but not at every silence
-     * in a film.
-     */
-    private fun lookForSound(tv: TvState, nowMs: Long) {
-        if (!hearsNothing() || !tv.playing || tv.tunnelled || !effectWorks) {
-            nothingSinceMs = null
-            return
+    // ---- The way that sound takes
+
+    /** Where the sound goes according to Android, or null when that is not certain. */
+    private fun findPath(tv: TvState, nowMs: Long): SoundPath? {
+        if (!tv.playing || !effectWorks) {
+            finder.startOver()
+            return SoundPath.PAST.takeIf { tv.playing && tv.tunnelled }
         }
-        val since = nothingSinceMs ?: nowMs.also { nothingSinceMs = it }
-        val key = GuardMemory.checkKey(tv.app, tv.output)
-        if (nowMs - since >= SUSPICIOUS_MS && (lookedFor != key || nowMs - lookedAtMs >= LOOK_AGAIN_MS)) {
-            lookedFor = key
-            lookedAtMs = nowMs
-            buildAgain(nowMs)
-        }
+        val heard = if (level == null || isFaint()) null else !hearsNothing()
+        // A player that wants its sound tied to the picture does not always get it. What Android says counts more.
+        val path = finder.find(nowMs, heard) ?: SoundPath.PAST.takeIf { tv.tunnelled }
+        if (tv.app != null) rememberPath(path, heard == true, GuardMemory.checkKey(tv.app, tv.output))
+        return path
     }
+
+    /** One bad finding is enough. A good one takes a while, because the previews in a menu prove nothing about the films. */
+    private fun rememberPath(path: SoundPath?, heard: Boolean, key: String) {
+        val goesThrough = when (path) {
+            SoundPath.GUARDED -> true
+            SoundPath.PAST -> false
+            // This may well be over once the effect has been built again.
+            SoundPath.OTHER_MIXER -> if (key in movedFor) false else return
+            null -> return
+        }
+        if (goesThrough && heard) guardedSteps.merge(key, 1, Int::plus)
+        if (!goesThrough) guardedSteps -= key
+        if (memory.paths[key] == goesThrough || goesThrough && guardedSteps.getOrDefault(key, 0) < TRUSTED_STEPS) return
+        keep { it.copy(paths = it.paths + (key to goesThrough)) }
+    }
+
+    /**
+     * When Android closes an output it can leave effect and meter behind on another one, where they look healthy and do
+     * nothing. So this builds them again when Android says so, or when it says nothing and an app plays while the meter
+     * shows nothing at all. But not at every silence in a film. Returns true when it does, because then nobody knows yet
+     * where the sound will go.
+     */
+    private fun looksForSound(path: SoundPath?, tv: TvState, nowMs: Long): Boolean {
+        nothingSinceMs = if (hearsNothing() && tv.playing && effectWorks) nothingSinceMs ?: nowMs else null
+        if (!tv.playing || !effectWorks || path == SoundPath.GUARDED || path == SoundPath.PAST) return false
+        val key = GuardMemory.checkKey(tv.app, tv.output)
+        val missing = nothingSinceMs.let { it != null && nowMs - it >= SUSPICIOUS_MS } && (lookedFor != key || nowMs - lookedAtMs >= LOOK_AGAIN_MS)
+        val moved = path == SoundPath.OTHER_MIXER && movedFor.add(key)
+        if (!missing && !moved) return false
+        lookedFor = key
+        lookedAtMs = nowMs
+        buildAgain(nowMs)
+        return true
+    }
+
+    // ---- Loud moments
 
     private fun noticeLoudness(tv: TvState, isAd: Boolean, nowMs: Long) {
         // The test tone and the silence of the checks are no part of any programme.
@@ -519,6 +565,7 @@ class GuardEngine(
         const val METER_LASTED_MS = 60_000L
         const val SUSPICIOUS_MS = 1_500L
         const val LOOK_AGAIN_MS = 60_000L
+        const val TRUSTED_STEPS = (120_000 / GuardController.TICK_MS).toInt()
         const val REGRET_MS = 120_000L
         const val IDLE_MS = 5_000L
         const val OUTPUT_CHECK_TRIES = 3

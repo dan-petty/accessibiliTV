@@ -27,12 +27,13 @@ data class PathSigns(
     val effectWorks: Boolean,
     /** Some app plays media right now. */
     val playing: Boolean,
-    /** Level at the effect in dB relative to full scale, or null when the meter gives no fresh reading. */
+    val meterWorks: Boolean,
+    /** Level at the effect in dB relative to full scale. Null when the meter does not work or has just been built. */
     val levelDb: Double?,
     /** The volume is so low that quiet sound disappears on its way to the meter. */
     val faint: Boolean = false,
-    /** A player says that its sound goes straight to the hardware together with the picture. */
-    val tunnelled: Boolean = false,
+    /** Where the sound goes according to Android, or null when that is not certain. */
+    val path: SoundPath? = null,
     /** The result of the sound check for this app on this output: true when the person still heard sound that was switched off. */
     val failedSoundCheck: Boolean = false,
 )
@@ -45,17 +46,24 @@ data class PathSigns(
  */
 class PathWatch {
     private var silentSinceMs: Long? = null
+    private var last = Coverage.READY
 
-    fun update(signs: PathSigns, nowMs: Long): Coverage {
+    fun update(signs: PathSigns, nowMs: Long) = coverage(signs, nowMs).also { last = it }
+
+    private fun coverage(signs: PathSigns, nowMs: Long): Coverage {
+        // Effect and meter are replaced now and then. That alone changes nothing.
+        val isNew = signs.effectWorks && signs.meterWorks && signs.levelDb == null
+        if (isNew) return if (last == Coverage.PROTECTED || last == Coverage.BYPASSED) last else Coverage.READY
         val silent = signs.levelDb != null && signs.levelDb <= NOTHING_DB
         silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
         val missingFor = silentSinceMs?.let { nowMs - it } ?: 0
         return when {
             !signs.effectWorks -> Coverage.NOT_WORKING
-            signs.playing && (signs.tunnelled || signs.failedSoundCheck) -> Coverage.BYPASSED
+            // The ears of a person count more than what Android says.
+            signs.playing && (signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER) -> Coverage.BYPASSED
             signs.levelDb == null -> Coverage.LIMITER_ONLY
             !silent -> Coverage.PROTECTED
-            missingFor >= MISSING_MS -> Coverage.BYPASSED
+            missingFor >= MISSING_MS && signs.path != SoundPath.GUARDED -> Coverage.BYPASSED
             else -> Coverage.READY
         }
     }

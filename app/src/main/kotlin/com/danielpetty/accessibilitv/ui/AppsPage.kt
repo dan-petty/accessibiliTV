@@ -18,10 +18,21 @@ import com.danielpetty.accessibilitv.core.settings.Strength
 import kotlin.math.roundToInt
 
 @Composable
-fun AppsPage(apps: List<KnownApp>, settings: Settings, findings: GuardMemory, output: String?, onOpen: (KnownApp) -> Unit) {
+fun AppsPage(
+    apps: List<KnownApp>,
+    settings: Settings,
+    findings: GuardMemory,
+    output: String?,
+    /** The guard finds out by itself where the sound of an app goes. */
+    asksAndroid: Boolean,
+    onOpen: (KnownApp) -> Unit,
+) {
     val leftAt = rememberSaveable { mutableStateOf<String?>(null) }
     Page("Apps") {
-        item { Remark("Some apps hand their sound straight to the TV or soundbar, where nothing can hold it down. A sound check shows which ones do.") }
+        item {
+            val how = if (asksAndroid) "Play something in an app for a few minutes, and this list shows how it is there." else "A sound check shows which ones do."
+            Remark("Some apps hand their sound straight to the TV or soundbar, where nothing can hold it down. $how")
+        }
         items(apps, key = { it.packageName }) { app ->
             val rule = settings.apps[app.packageName]
             ActionRow(
@@ -89,11 +100,11 @@ fun AppPage(
                 onChoose = onAdBreaks,
             )
         }
-        item { ActionRow("Start over with this app", "Forgets the result of the sound check and everything else that was found out. Your settings stay.") { onForget() } }
+        item { ActionRow("Start over with this app", "Forgets where its sound goes and everything else that was found out. Your settings stay.") { onForget() } }
     }
 }
 
-private fun checkResult(findings: GuardMemory, app: String, output: String?): String = when (output?.let { findings.soundChecks[GuardMemory.checkKey(app, it)] }) {
+private fun checkResult(findings: GuardMemory, app: String, output: String?): String = when (output?.let { findings.goesThrough(app, it) }) {
     true -> "Goes through the protection"
     false -> "Goes past the protection"
     null -> "Not checked yet"

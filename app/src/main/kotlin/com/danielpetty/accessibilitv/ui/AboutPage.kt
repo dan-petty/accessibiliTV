@@ -59,7 +59,8 @@ private val PARTS = listOf(
     "It holds loud sounds down, but it is no hearing protection" to
         "Loudness is compared with the speech in the same programme. How loud that is in your room depends on the volume of the TV, and the app cannot measure it. The first instant of a sudden sound still stands out a little.",
     "Some sound goes past it" to
-        "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long.",
+        "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
+            "To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
     "On some TVs the volume is not Android's business" to
         "When the remote control changes the volume of a soundbar or receiver directly, this app cannot turn that down.",
     "Advertisements are recognised by a sign, not by listening" to

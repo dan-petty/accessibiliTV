@@ -53,7 +53,15 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
         }
         item {
             Step(
-                "7. Keep subtitles allowed",
+                "7. Let it find out where sound goes",
+                "It then notices within a second when an app goes past the protection, and there is no need to check each app. Only a computer can allow this. The script does it, and so does\n" +
+                    "adb shell pm grant ${LocalContext.current.packageName} android.permission.DUMP",
+                state.paths,
+            ) {}
+        }
+        item {
+            Step(
+                "8. Keep subtitles allowed",
                 "Otherwise Android asks again after every restart of the TV. Only a computer can allow this for good. The script does it, and so does\n" +
                     "adb shell appops set ${LocalContext.current.packageName} PROJECT_MEDIA allow",
                 state.sound,

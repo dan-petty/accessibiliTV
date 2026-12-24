@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import com.danielpetty.accessibilitv.guard.AndroidPathReport
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.guard.SessionListener
 import com.danielpetty.accessibilitv.listening.Listening
@@ -27,6 +28,8 @@ data class SetupState(
     val surroundOff: Boolean = false,
     /** This app can switch the guard back on by itself. */
     val revival: Boolean = false,
+    /** The guard may ask Android where the sound of an app goes. */
+    val paths: Boolean = false,
     /** Android hands out the sound of other apps without asking each time. */
     val sound: Boolean = false,
 ) {
@@ -46,6 +49,7 @@ class Setup(private val context: Context) {
         sessions = ComponentName(context, SessionListener::class.java) in listeners(),
         surroundOff = outputs.isSurroundOff(),
         revival = switch.canBeMoved,
+        paths = AndroidPathReport.isAllowed(context),
         sound = Listening.isAllowedForGood(context),
     )
 

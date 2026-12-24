@@ -4,13 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -31,7 +30,7 @@ import kotlin.random.Random
  *
  * Each part has a kind, a length in seconds and a level in dB relative to full scale. During a part whose kind starts
  * with "ad-", nobody may wind forward, as in real apps during advertisements. With "--ez private true" the app keeps its
- * sound to itself.
+ * sound to itself. With "--ez hurried true" it asks for the shortcut that games use, which leads past all sound effects.
  */
 class PlayerActivity : Activity() {
     private val session by lazy { MediaSession(this, "player").apply { isActive = true } }
@@ -65,29 +64,13 @@ class PlayerActivity : Activity() {
 
     private fun play(intent: Intent) {
         stop()
-        intent.getStringExtra("dump")?.let { service -> thread { repeat(3) { dump(service) } } }
         val parts = intent.getStringExtra("play")?.split(',')?.map(::Part) ?: return
         val capture = if (intent.getBooleanExtra("private", false)) AudioAttributes.ALLOW_CAPTURE_BY_NONE else AudioAttributes.ALLOW_CAPTURE_BY_ALL
-        player = thread(name = "player") { play(parts, capture) }
+        val hurried = intent.getBooleanExtra("hurried", false)
+        player = thread(name = "player") { play(parts, capture, hurried) }
     }
 
-    /** Finds out whether an app may read what a service of Android tells about itself, and how long that takes. */
-    private fun dump(service: String) {
-        fun report(way: String, read: () -> String) {
-            val began = System.nanoTime()
-            val outcome = runCatching(read).fold({ "${it.length} characters, with levels: ${"Signal power history" in it}" }, { it.toString() })
-            Log.i(TAG, "dump $way: $outcome, after ${(System.nanoTime() - began) / 1_000_000} ms")
-        }
-        report("as a program") { ProcessBuilder("dumpsys", service).start().inputStream.bufferedReader().readText() }
-        report("through Binder") {
-            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, service) as IBinder
-            val (read, write) = ParcelFileDescriptor.createPipe()
-            thread { write.use { binder.dump(it.fileDescriptor, emptyArray()) } }
-            ParcelFileDescriptor.AutoCloseInputStream(read).bufferedReader().readText()
-        }
-    }
-
-    private fun play(parts: List<Part>, capture: Int) {
+    private fun play(parts: List<Part>, capture: Int, hurried: Boolean) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -98,15 +81,17 @@ class PlayerActivity : Activity() {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setSampleRate(RATE)
+                    // Only sound that the TV need not convert may take the shortcut.
+                    .setSampleRate(if (hurried) AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) else RATE)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build(),
             )
             .setBufferSizeInBytes(BUFFER_MS * RATE / 1000 * 4)
+            .setPerformanceMode(if (hurried) AudioTrack.PERFORMANCE_MODE_LOW_LATENCY else AudioTrack.PERFORMANCE_MODE_NONE)
             .build()
         track.play()
-        Log.i(TAG, "started")
+        Log.i(TAG, if (track.performanceMode == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) "started on the shortcut" else "started")
         for (part in parts) {
             say(PlaybackState.STATE_PLAYING, canSeek = !part.isAd)
             runOnUiThread { screen.text = part.kind }

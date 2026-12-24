@@ -88,7 +88,8 @@ class KeeperService : Service() {
             nowMs = SystemClock.elapsedRealtime(),
             missing = missing,
             allowedForGood = missing && Listening.isAllowedForGood(this),
-            onHomeScreen = status.app == homeScreen,
+            // Until something else opens, the guard does not know what is in front. After a restart that is the home screen.
+            onHomeScreen = status.app == null || status.app == homeScreen,
             playing = status.playing,
         )
         if (step != CaptionRevival.Step.NONE) Log.i("Keeper", "Subtitles lack the sound of other apps: $step. In front is ${status.app}, home is $homeScreen")

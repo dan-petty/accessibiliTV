@@ -112,16 +112,17 @@ class ScreensTest : RemoteControl() {
     }
 
     @Test
-    fun `apps show what the sound check found`() {
+    fun `apps show where their sound goes`() {
         val films = KnownApp("Films", "tv.example.films")
         val apps = listOf(KnownApp("Clips", "tv.example.clips"), films, KnownApp("News", "tv.example.news"))
         val findings = GuardMemory(
-            soundChecks = mapOf("tv.example.clips@HDMI ARC" to true, "tv.example.films@HDMI ARC" to false),
+            soundChecks = mapOf("tv.example.clips@HDMI ARC" to true),
+            paths = mapOf("tv.example.films@HDMI ARC" to false),
             adPatterns = mapOf("tv.example.clips" to AdPattern(confirmed = true)),
         )
         val settings = Settings(apps = mapOf(films.packageName to AppRule(softenDb = 6.0)))
         var opened: KnownApp? = null
-        show { AppsPage(apps, settings, findings, "HDMI ARC") { opened = it } }
+        show { AppsPage(apps, settings, findings, "HDMI ARC", asksAndroid = true) { opened = it } }
         rule.onNodeWithText("Goes past the protection").assertExists()
         rule.onNodeWithText("Not checked yet").assertExists()
         focus("Films")

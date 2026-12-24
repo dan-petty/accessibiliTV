@@ -13,8 +13,6 @@ data class GuardStatus(
     val app: String? = null,
     val output: String = "",
     val traits: OutputTraits? = null,
-    /** The result of the sound check for this app on this output, or null when there was none. */
-    val soundCheckPassed: Boolean? = null,
     val strength: Strength = Strength.STANDARD,
     val isAd: Boolean = false,
     val meterWorks: Boolean = false,
