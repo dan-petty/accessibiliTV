@@ -20,6 +20,8 @@ import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.SpeechServer
 import com.danielpetty.accessibilitv.core.subtitle.SpeechState
+import com.danielpetty.accessibilitv.core.subtitle.languageName
+import com.danielpetty.accessibilitv.core.subtitle.tvUnderstands
 
 /** The computer in the home that helps the TV: where it is, how well it does, and what it may do. */
 @Composable
@@ -62,7 +64,13 @@ fun ComputerPage(
         }
         item {
             val servers = SpeechServer.entries.map { Choice(it, it.label) }
-            ChoiceRow("What makes the subtitles", "The set-up of this project installs Nemotron. Whisper stands for WhisperLiveKit.", servers, hub.speechServer) { server ->
+            // Like the TV itself, the smaller model knows only English.
+            val about = if (hub.speechServer == SpeechServer.NEMO_SPEECH && !settings.subtitles.tvUnderstands()) {
+                "Nemotron needs its larger model for ${languageName(settings.subtitles.speechLanguage)}. The instructions for the computer say how to choose it."
+            } else {
+                "The set-up of this project installs Nemotron. Whisper stands for WhisperLiveKit."
+            }
+            ChoiceRow("What makes the subtitles", about, servers, hub.speechServer) { server ->
                 change { it.copy(hub = it.hub.copy(speechServer = server, speechPort = server.usualPort)) }
             }
         }

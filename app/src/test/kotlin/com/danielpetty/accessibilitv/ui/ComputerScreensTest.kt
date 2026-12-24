@@ -14,6 +14,7 @@ import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.SpeechServer
+import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.home.home
 import kotlinx.coroutines.runBlocking
@@ -91,17 +92,19 @@ class ComputerScreensTest : RemoteControl() {
 
     @Test
     fun `what the computer does is chosen with the remote control`() {
-        var settings by mutableStateOf(Settings(hub = Hub("192.168.1.20")))
+        var settings by mutableStateOf(Settings(hub = Hub("192.168.1.20"), subtitles = Subtitles(speechLanguage = "de-DE")))
         var isPaired by mutableStateOf(false)
         val opened = mutableListOf<String>()
         val trouble = SpeechCheck(SpeechState.NOT_REACHABLE, "", 0.0)
         show {
             ComputerPage(settings, isPaired, now = null, trouble, SoundCheck(Trouble.KEY_REFUSED), onOpen = { opened += it }, onCheck = {}, onForget = {}) { settings = it(settings) }
         }
+        assertTrue(isThere(hasText("needs its larger model for German", substring = true)))
         focus("Nemotron")
         press(Key.DirectionRight)
         press(Key.DirectionCenter)
         assertEquals(Hub("192.168.1.20", SpeechServer.WHISPER_LIVE_KIT, speechPort = 8000), settings.hub)
+        assertFalse(isThere(hasText("needs its larger model", substring = true)))
         picture("computer-trouble")
         focus("Let it say what loud sounds were")
         press(Key.DirectionCenter)
