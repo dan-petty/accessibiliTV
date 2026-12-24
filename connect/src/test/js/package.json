@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "description": "Rebuilds the encryption inside the phone page and checks the page in a real browser. See README.md.",
+  "devDependencies": {
+    "@noble/ciphers": "2.5.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0"
+  }
+}

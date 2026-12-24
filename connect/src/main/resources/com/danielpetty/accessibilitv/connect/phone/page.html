@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>accessibiliTV</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ground: #fafafa;
+    --text: #1c1c1e;
+    --edge: #6b7075;
+    --accent: #0b57d0;
+    --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #141416;
+      --text: #f0f0f2;
+      --edge: #8e9399;
+      --accent: #a8c7fa;
+      --on-accent: #0a2a5e;
+    }
+  }
+  * { box-sizing: border-box; }
+  html {
+    background: var(--ground);
+    color: var(--text);
+    font: 125%/1.5 system-ui, -apple-system, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0 auto;
+    max-width: 30rem;
+    padding: 1.25rem;
+    overflow-wrap: break-word;
+  }
+  h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+  p { margin: 0; }
+  label { display: block; font-weight: 600; margin-top: 1.5rem; }
+  small { display: inline-block; font-size: inherit; font-weight: 400; }
+  input, button {
+    width: 100%;
+    min-height: 3rem;
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 2px solid var(--edge);
+    border-radius: 0.5rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  /* These fonts tell 0 from O, and 1 from l and I. */
+  input { font-family: ui-monospace, Menlo, monospace; }
+  button { font-weight: 600; margin-top: 1rem; }
+  #send { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  :focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #message { font-size: 1.2rem; white-space: pre-line; }
+  #message:focus { outline: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>accessibiliTV</h1>
+
+<!-- Shows one of these texts at a time. The one at the end stays when the script cannot run. -->
+<p id="message" role="status" tabindex="-1"
+  data-ready="Type or paste here what the TV asks for. It goes straight to your TV."
+  data-sending="Sending…"
+  data-sent="Sent. You can close this page."
+  data-incomplete="The address of this page is not complete. Scan the code on the TV again."
+  data-refused="This page does not belong to the code on the TV. Scan the code again."
+  data-gone="The TV is no longer waiting. Start again on the TV.
+
+Does the TV still show the code? Then check that this phone uses your home Wi&#8209;Fi, and send again."
+>This page does not work in this browser. Try another browser or another phone.</p>
+
+<form autocomplete="off" hidden>
+<template>
+<label><span></span> <small>(can stay empty)</small></label>
+<p></p>
+<input required maxlength="4000" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+</template>
+<button id="show" type="button" data-show="Show what I typed" data-hide="Hide what I typed">Show what I typed</button>
+<button id="send">Send to the TV</button>
+</form>
+</main>
+
+<script id="fields" type="application/json">{{fields}}</script>
+<script>{{encryption}}</script>
+<script>
+'use strict';
+(() => {
+  const form = document.querySelector('form')
+  const template = document.querySelector('template')
+  const message = document.getElementById('message')
+  const show = document.getElementById('show')
+  const send = document.getElementById('send')
+  const fields = JSON.parse(document.getElementById('fields').textContent)
+
+  const say = (text, formStays) => {
+    message.textContent = message.dataset[text]
+    form.hidden = !formStays
+    // This closes the keyboard, brings the message into view and makes a screen reader read it.
+    message.focus()
+  }
+
+  // Somebody who completes the address by hand gets a new page.
+  addEventListener('hashchange', () => location.reload())
+  if (!/^#[\w-]{43}$/.test(location.hash)) return say('incomplete', false)
+  const base64 = location.hash.slice(1).replace(/-/g, '+').replace(/_/g, '/')
+  const key = Uint8Array.from(atob(base64), character => character.charCodeAt(0))
+
+  const inputs = fields.map((field, index) => {
+    const part = document.importNode(template.content, true)
+    const label = part.querySelector('label')
+    const hint = part.querySelector('p')
+    const input = part.querySelector('input')
+    // The input gets no name. Without one, a browser cannot send it unencrypted even if this script fails.
+    input.id = label.htmlFor = 'field' + index
+    input.type = field.secret ? 'password' : 'text'
+    // Chrome asks whether to save a password even when autocomplete is off, but not for a code that is used only once.
+    if (field.secret) input.autocomplete = 'one-time-code'
+    input.required = !field.optional
+    label.querySelector('span').textContent = field.label
+    if (!field.optional) label.querySelector('small').remove()
+    if (field.hint) {
+      hint.textContent = field.hint
+      hint.id = 'hint' + index
+      input.setAttribute('aria-describedby', hint.id)
+    } else {
+      hint.remove()
+    }
+    form.insertBefore(part, show)
+    return input
+  })
+
+  const secrets = inputs.filter((input, index) => fields[index].secret)
+  show.hidden = secrets.length === 0
+  show.addEventListener('click', () => {
+    const wereHidden = secrets[0].type === 'password'
+    for (const input of secrets) input.type = wereHidden ? 'text' : 'password'
+    show.textContent = wereHidden ? show.dataset.hide : show.dataset.show
+  })
+
+  // This comes before the browser checks that nothing is missing, so a lone space does not count as filled in.
+  send.addEventListener('click', () => {
+    for (const input of inputs) input.value = input.value.trim()
+  })
+
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const utf8 = text => new TextEncoder().encode(text)
+    const typed = Object.fromEntries(fields.map((field, index) => [field.name, inputs[index].value]))
+    const nonce = crypto.getRandomValues(new Uint8Array(12))
+    const sealed = encryptAesGcm(key, nonce, utf8('accessibiliTV phone entry ' + location.host), utf8(JSON.stringify(typed)))
+
+    const request = new XMLHttpRequest()
+    request.open('POST', '/secret')
+    request.timeout = 10000
+    request.onloadend = () => {
+      if (request.status === 200) {
+        say('sent', false)
+        form.remove()
+      } else {
+        say(request.status === 403 ? 'refused' : 'gone', true)
+      }
+    }
+    request.send(new Blob([nonce, sealed]))
+    say('sending', false)
+  })
+
+  message.textContent = message.dataset.ready
+  form.hidden = false
+})()
+</script>
+</body>
+</html>
