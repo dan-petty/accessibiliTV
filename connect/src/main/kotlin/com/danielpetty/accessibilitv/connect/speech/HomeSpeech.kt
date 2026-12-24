@@ -59,7 +59,7 @@ private class LiveSpeech(private val engine: HomeSpeech, events: SpeechEvents) :
     /** A pause must not get lost with the sound around it, or the phrase before it would never end. */
     @Volatile
     private var hasDroppedPause = false
-    private var zeros = 0
+    private var zeros = 0L
 
     private val listening = CoroutineScope(Dispatchers.Default).launch { stayConnected() }
 
