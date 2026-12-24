@@ -110,6 +110,8 @@ allow() {
     quietly "appops set $app APP_AUTO_START allow"
     # Android 14 refuses the guard if the app was first installed from a file on the TV.
     quietly "appops set $app ACCESS_RESTRICTED_SETTINGS allow"
+    # For subtitles, Android would otherwise ask for the sound of other apps after every restart.
+    quietly "appops set $app PROJECT_MEDIA allow"
     quietly "cmd appops write-settings"
     quietly "pm grant $app android.permission.RECORD_AUDIO"
     quietly "pm grant $app android.permission.WRITE_SECURE_SETTINGS"
@@ -157,6 +159,11 @@ check() {
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
     line "$(is has "$permissions" "android.permission.WRITE_SECURE_SETTINGS: granted=true")" "May switch itself back on"
     line "$(is test "$(setting global encoded_surround_output)" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
+    if has "$(tv "appops get $app PROJECT_MEDIA")" "PROJECT_MEDIA: allow"; then
+        say "  [ok]      Subtitles stay allowed"
+    else
+        say "  [note]    If you switch subtitles on, the TV asks for permission after every restart"
+    fi
     if tv "dumpsys media.audio_policy" | grep -qiE 'msd|ms12'; then
         say ""
         say "This device processes Dolby sound itself, and then nothing can hold it down. If its sound settings have \"Dolby audio processing\", switch that off."

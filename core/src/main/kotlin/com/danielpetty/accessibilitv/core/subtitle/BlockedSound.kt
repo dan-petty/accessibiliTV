@@ -1,0 +1,44 @@
+package com.danielpetty.accessibilitv.core.subtitle
+
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
+
+/**
+ * Notices when an app keeps its sound to itself. Android then hands out silence and says nothing about it, so the only sign
+ * is that the guard hears something at the same time.
+ */
+class BlockedSound {
+    private var app: String? = null
+    private var silentSinceMs: Long? = null
+
+    /** May be read from any thread. */
+    @Volatile
+    var isBlocked = false
+        private set
+
+    /** Takes a piece of what Android has handed out, and what the guard says about the same time. */
+    fun sound(samples: ShortArray, guard: GuardStatus?, nowMs: Long) {
+        if (PauseFinder.rms(samples) >= PauseFinder.SILENT) return start(guard?.app)
+        if (guard?.app != app) start(guard?.app)
+        val loudness = guard?.loudnessDb
+        if (guard == null || !guard.playing || loudness != null && loudness < AUDIBLE_DB) {
+            silentSinceMs = null
+            return
+        }
+        val since = silentSinceMs ?: nowMs.also { silentSinceMs = it }
+        // Without a reading of the loudness it could also be a quiet scene.
+        if (nowMs - since >= if (loudness != null) CERTAIN_MS else UNMEASURED_MS) isBlocked = true
+    }
+
+    private fun start(app: String?) {
+        this.app = app
+        silentSinceMs = null
+        isBlocked = false
+    }
+
+    private companion object {
+        /** Relative to normal speech. Even this would be far above what counts as silence here. */
+        const val AUDIBLE_DB = -20.0
+        const val CERTAIN_MS = 8_000L
+        const val UNMEASURED_MS = 30_000L
+    }
+}

@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.guard.SessionListener
+import com.danielpetty.accessibilitv.listening.Listening
 
 /** What the TV has already allowed. */
 data class SetupState(
@@ -26,6 +27,8 @@ data class SetupState(
     val surroundOff: Boolean = false,
     /** This app can switch the guard back on by itself. */
     val revival: Boolean = false,
+    /** Android hands out the sound of other apps without asking each time. */
+    val sound: Boolean = false,
 ) {
     /** The steps that decide how well the protection works. */
     val isComplete: Boolean get() = guard && loudness && sessions && surroundOff
@@ -43,6 +46,7 @@ class Setup(private val context: Context) {
         sessions = ComponentName(context, SessionListener::class.java) in listeners(),
         surroundOff = outputs.isSurroundOff(),
         revival = switch.canBeMoved,
+        sound = Listening.isAllowedForGood(context),
     )
 
     /** Switches the guard on without leaving the app, if a computer has allowed that before. */

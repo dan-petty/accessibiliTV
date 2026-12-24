@@ -18,6 +18,7 @@ class MessagesTest {
         val toGuard = listOf(
             ToGuard.CheckSound("com.example"),
             ToGuard.ShowSubtitles(CaptionFrame(listOf(CaptionLine("Where is", "she"), CaptionLine("[door slams]", isSound = true))), Subtitles(atTop = true)),
+            ToGuard.ShowNotice("Subtitles are waiting."),
             ToGuard.HasAdBreaks("com.example", null),
             ToGuard.ForgetApp("com.example"),
             ToGuard.TakeOver(mapOf("HDMI" to LoweredVolume(15, 12))),

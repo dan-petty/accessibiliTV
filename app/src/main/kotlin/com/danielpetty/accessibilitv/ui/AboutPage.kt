@@ -1,19 +1,59 @@
 package com.danielpetty.accessibilitv.ui
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 
 /** Says plainly what this app cannot do. Each part takes the focus, because a TV only scrolls to things that do. */
 @Composable
-fun AboutPage() {
+fun AboutPage(version: String, onNotices: () -> Unit) {
+    val leftAt = rememberSaveable { mutableStateOf<Boolean?>(null) }
     Page("What to expect") {
         PARTS.forEach { (title, text) ->
             item { Heading(title) }
             item { Remark(text, Modifier.focusable()) }
         }
+        item {
+            ActionRow("Licences", "This app is open source, and so is everything in it that others have made.", "Version $version", modifier = Modifier.wayBack(leftAt, true)) {
+                leftAt.value = true
+                onNotices()
+            }
+        }
     }
 }
+
+/** The licences of everything that others have made. */
+@Composable
+fun NoticesPage() {
+    val context = LocalContext.current
+    val parts = remember { plainText(context.assets.open("THIRD_PARTY_NOTICES.md").bufferedReader().use { it.readText() }) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocus() }
+    Page("Licences") {
+        itemsIndexed(parts) { i, part -> Remark(part, (if (i == 0) Modifier.focusRequester(first) else Modifier).focusable()) }
+    }
+}
+
+/** Markdown without its marks, in pieces that fit on the screen. */
+internal fun plainText(markdown: String): List<String> = markdown.lines()
+    .filterNot { line -> listOf("```", "# ", "| What ", "|---").any { line.startsWith(it) } }
+    .joinToString("\n") { line ->
+        if (!line.startsWith("|")) return@joinToString line.removePrefix("## ")
+        val (what, _, who, licence) = line.trim('|', ' ').split(" | ")
+        "$what: $who, $licence"
+    }
+    .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")
+    .split(Regex("\n\\s*\n"))
+    .filter { it.isNotBlank() }
+    .flatMap { paragraph -> paragraph.trim('\n').lines().chunked(8) { it.joinToString("\n") } }
 
 private val PARTS = listOf(
     "It holds loud sounds down, but it is no hearing protection" to
@@ -24,6 +64,8 @@ private val PARTS = listOf(
         "When the remote control changes the volume of a soundbar or receiver directly, this app cannot turn that down.",
     "Advertisements are recognised by a sign, not by listening" to
         "Some apps do not let you wind forward during advertisements, and that is what gives them away. Netflix, Pluto TV and Tubi show no such sign.",
+    "Subtitles are not for every app" to
+        "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong.",
     "What leaves the TV" to
-        "Nothing, unless you set up an assistant or a computer in your home.",
+        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while subtitles are on, and nobody else does. This sound is not encrypted in your network. The assistant gets your wishes and the lines that it repairs or translates, but never any sound.",
 )

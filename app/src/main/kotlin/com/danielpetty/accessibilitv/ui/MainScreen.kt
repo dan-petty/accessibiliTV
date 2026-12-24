@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,35 +36,44 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.danielpetty.accessibilitv.connect.Helpers
+import com.danielpetty.accessibilitv.connect.Keys
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.Home
+import com.danielpetty.accessibilitv.listening.Listening
 
 enum class Place(val title: String) {
     PROTECTION("Protection"),
     LOUD("Loud moments"),
     APPS("Apps"),
+    SUBTITLES("Subtitles"),
     SETUP("Set-up"),
     ABOUT("What to expect"),
 }
+
+/** No package has this name, because those have a dot in them. */
+private const val NOTICES = "notices"
 
 /** The places on the left, and the one that has been chosen on the right. */
 @Composable
 fun MainScreen(home: Home) {
     val setup by home.setupState.collectAsStateWithLifecycle()
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val listening by Listening.status.collectAsStateWithLifecycle()
     var place by rememberSaveable { mutableStateOf(Place.PROTECTION) }
-    /** Package name of the app whose own page is open. */
-    var openApp by rememberSaveable { mutableStateOf<String?>(null) }
+    /** A page that belongs to a row of another one: that of the app with this package name, or [NOTICES]. */
+    var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var insidePage by remember { mutableStateOf(false) }
     val chosen = remember { FocusRequester() }
     val page = remember { FocusRequester() }
     val pages = rememberSaveableStateHolder()
 
-    fun open(app: String?) {
+    fun open(page: String?) {
         // The focus waits outside while one page takes the place of another.
         chosen.requestFocus()
-        openApp = app
+        detail = page
     }
 
     // Back leads from a page to the list, and from there out of the app.
@@ -71,11 +81,12 @@ fun MainScreen(home: Home) {
     LaunchedEffect(Unit) { chosen.requestFocus() }
 
     Row(Modifier.fillMaxSize()) {
-        Places(place, chosen, needsCare = if (setup.isComplete) null else Place.SETUP) {
-            if (it != place && openApp != null) {
+        val needCare = setOfNotNull(Place.SETUP.takeUnless { setup.isComplete }, Place.SUBTITLES.takeIf { settings.subtitles.enabled && !listening.isRunning })
+        Places(place, chosen, needCare) {
+            if (it != place && detail != null) {
                 // Whoever walks away from an app does not want to land on its row later.
                 pages.removeState(place)
-                openApp = null
+                detail = null
             }
             place = it
         }
@@ -89,9 +100,9 @@ fun MainScreen(home: Home) {
                 .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Right) page.requestFocus() } }
                 .focusGroup(),
         ) {
-            val app = openApp
-            if (app != null) {
-                AppPlace(home, app)
+            val opened = detail
+            if (opened != null) {
+                if (opened == NOTICES) NoticesPage() else AppPlace(home, opened)
                 BackHandler { open(null) }
             } else {
                 pages.SaveableStateProvider(place) {
@@ -99,8 +110,9 @@ fun MainScreen(home: Home) {
                         Place.PROTECTION -> ProtectionPlace(home)
                         Place.LOUD -> LoudPlace(home, ::open)
                         Place.APPS -> AppsPlace(home, ::open)
+                        Place.SUBTITLES -> SubtitlesPlace(home)
                         Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
-                        Place.ABOUT -> AboutPage()
+                        Place.ABOUT -> AboutPage(home.version, onNotices = { open(NOTICES) })
                     }
                 }
             }
@@ -109,7 +121,7 @@ fun MainScreen(home: Home) {
 }
 
 @Composable
-private fun Places(place: Place, chosen: FocusRequester, needsCare: Place?, onChoose: (Place) -> Unit) {
+private fun Places(place: Place, chosen: FocusRequester, needCare: Set<Place>, onChoose: (Place) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.width(232.dp).fillMaxHeight().padding(start = 40.dp, top = 28.dp).focusRestorer(chosen).focusGroup(),
@@ -143,7 +155,7 @@ private fun Places(place: Place, chosen: FocusRequester, needsCare: Place?, onCh
                 ),
                 scale = SelectableSurfaceDefaults.scale(focusedScale = 1f, focusedSelectedScale = 1f),
             ) {
-                val title = if (it == needsCare) "${it.title} \u2022" else it.title
+                val title = if (it in needCare) "${it.title} \u2022" else it.title
                 Text(title, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -171,6 +183,17 @@ private fun AppsPlace(home: Home, onOpen: (String) -> Unit) {
     val findings by home.findings.collectAsStateWithLifecycle()
     val status by Guard.status.collectAsStateWithLifecycle()
     AppsPage(apps, settings, findings, output = status?.output) { onOpen(it.packageName) }
+}
+
+@Composable
+private fun SubtitlesPlace(home: Home) {
+    val status by Listening.status.collectAsStateWithLifecycle()
+    val guard by Guard.status.collectAsStateWithLifecycle()
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val keys by home.keys.collectAsStateWithLifecycle()
+    val hasAssistant = remember(settings.assistant, settings.hub, keys) { Helpers(settings, keys ?: Keys()).hasAssistant }
+    val context = LocalContext.current
+    SubtitlesPage(status, guardRuns = guard != null, hasAssistant, settings, home::label, onAsk = { Listening.ask(context) }, home::change)
 }
 
 @Composable

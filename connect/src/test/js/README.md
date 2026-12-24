@@ -24,7 +24,7 @@ git diff --exit-code ../../main
 
 The second command shows nothing when the file in the repository is what these sources produce. To move to another
 version, change `package.json`, run `npm install --ignore-scripts`, rebuild, check the page as described below, and
-update `THIRD_PARTY_NOTICES.md`.
+update `app/src/main/assets/THIRD_PARTY_NOTICES.md`.
 
 ## Check the page
 

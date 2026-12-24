@@ -4,7 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
-import kotlinx.serialization.Serializable
+import com.danielpetty.accessibilitv.connect.Keys
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -15,22 +15,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-
-/** Keys and passwords. This is not a data class, because its text would then carry them into every log. */
-@Serializable
-class Keys(
-    /** For Claude. */
-    val claude: String = "",
-    /** For the home server that turns speech into words. */
-    val speech: String = "",
-    /** From pairing with LocalAI, which says what a loud sound was. */
-    val listening: String = "",
-    /** For the language model on the home server. Blank means that [listening] is used. */
-    val model: String = "",
-) {
-    fun with(claude: String = this.claude, speech: String = this.speech, listening: String = this.listening, model: String = this.model) =
-        Keys(claude, speech, listening, model)
-}
 
 /**
  * Keeps [Keys] encrypted with a key that never leaves the TV's own key store. If that key is lost, which happens on

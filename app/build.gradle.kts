@@ -18,11 +18,17 @@ android {
         targetSdk = 34
         versionCode = providers.environmentVariable("VERSION_CODE").getOrElse("1").toInt()
         versionName = providers.environmentVariable("VERSION_NAME").getOrElse("0.0.0-dev")
+        // What TVs are made of.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
-        // Can be installed next to a release.
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            // Can be installed next to a release.
+            applicationIdSuffix = ".debug"
+            // What emulators are made of.
+            ndk { abiFilters += listOf("x86_64", "x86") }
+        }
     }
 
     compileOptions {
@@ -62,6 +68,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.tv.material)
+    implementation(libs.vosk.android)
+    implementation(libs.vosk.model.en)
     debugImplementation(platform(libs.compose.bom))
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))

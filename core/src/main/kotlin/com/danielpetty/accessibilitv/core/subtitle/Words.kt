@@ -55,3 +55,9 @@ internal fun endsSentence(word: String): Boolean {
 
 private val ABBREVIATIONS = setOf("mr", "mrs", "ms", "dr", "st", "prof", "sr", "jr", "vs", "no", "gen", "col", "sgt", "lt", "capt", "rev", "sen", "rep", "gov")
 private val WHITESPACE = Regex("\\s+")
+
+/** Some recognisers write everything small. This puts the first word and "I" right, as far as that goes without punctuation. */
+fun inSentenceCase(phrase: String): String {
+    val words = wordsOf(phrase).map { if (it == "i" || it.startsWith("i'")) "I" + it.drop(1) else it }
+    return words.joinToString(" ").replaceFirstChar { it.uppercaseChar() }
+}

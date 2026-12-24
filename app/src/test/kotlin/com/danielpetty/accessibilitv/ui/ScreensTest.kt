@@ -1,7 +1,5 @@
 package com.danielpetty.accessibilitv.ui
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -31,11 +29,16 @@ import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.settings.AppRule
+import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
+import com.danielpetty.accessibilitv.core.settings.Subtitles
+import com.danielpetty.accessibilitv.core.subtitle.CaptionStatus
+import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.SetupState
 import com.danielpetty.accessibilitv.home.home
+import com.danielpetty.accessibilitv.savePicture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,7 +48,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** Goes through the screens with the keys of a remote control, and leaves a picture of each in build/pictures. */
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
@@ -213,6 +215,76 @@ class ScreensTest {
     }
 
     @Test
+    fun `subtitles are switched on, allowed and set with the remote control`() {
+        var settings by mutableStateOf(Settings())
+        var status by mutableStateOf(CaptionStatus())
+        var asked = 0
+        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, settings, app = { "Films" }, onAsk = { asked++ }) { settings = it(settings) } }
+        focus("Show what is said")
+        picture("subtitles-off")
+        press(Key.DirectionCenter)
+        assertTrue(settings.subtitles.enabled)
+        press(Key.DirectionDown)
+        focused().assertTextContains("Give the permission", substring = true)
+        picture("subtitles-permission")
+        press(Key.DirectionCenter)
+        assertEquals(1, asked)
+        press(Key.DirectionUp)
+        rule.runOnUiThread { status = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Give the permission").assertDoesNotExist()
+        picture("subtitles-on")
+
+        focus("At once")
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertEquals(CaptionPace.CALM, settings.subtitles.pace)
+        rule.onNodeWithText("Repair misheard words").assertExists()
+
+        focus("Spoken language: previous")
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertEquals("et-EE", settings.subtitles.speechLanguage)
+        press(Key.DirectionLeft)
+        press(Key.DirectionCenter)
+        assertEquals("en-US", settings.subtitles.speechLanguage)
+
+        focus("Translate into: previous")
+        press(Key.DirectionCenter)
+        assertEquals("the last one comes before the first", "vi-VN", settings.subtitles.translateTo)
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertEquals(null, settings.subtitles.translateTo)
+
+        focus("Size: less")
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter, times = 9)
+        assertEquals(2.0, settings.subtitles.textScale, 0.0)
+        picture("subtitles-look")
+        focus("At the bottom")
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertTrue(settings.subtitles.atTop)
+        picture("subtitles-end")
+    }
+
+    @Test
+    fun `every state of the subtitles fits its card`() {
+        val settings = Settings(subtitles = Subtitles(enabled = true, translateTo = "de-DE"))
+        var status by mutableStateOf(CaptionStatus())
+        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, settings, app = { "A film service with a rather long name" }, onAsk = {}) {} }
+        val running = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING)
+        for ((name, state) in listOf(
+            "blocked" to running.copy(blockedApp = "tv.example.films"),
+            "instead" to running.copy(homeTrouble = SpeechState.KEY_REFUSED),
+            "too-slow" to running.copy(speech = SpeechState.NOT_USABLE),
+        )) {
+            rule.runOnUiThread { status = state }
+            picture("subtitles-$name")
+        }
+    }
+
+    @Test
     fun `the steps say what is done`() {
         show { SetupSteps(SetupState(guard = true, loudness = true), {}, {}, {}, {}, {}) }
         focus("3. Let it recognise advertisements")
@@ -220,11 +292,25 @@ class ScreensTest {
     }
 
     @Test
+    fun `the licences can be read, and Back leads to where they were opened`() {
+        show { MainScreen(rule.activity.home) }
+        focus("What to expect")
+        press(Key.DirectionRight)
+        focus("Licences")
+        press(Key.DirectionCenter)
+        focused().assertTextContains("accessibiliTV contains work of others", substring = true)
+        press(Key.DirectionDown, times = 2)
+        picture("licences")
+        back()
+        focused().assertTextContains("Licences", substring = true)
+    }
+
+    @Test
     fun `everything that can go wrong can be read to the end`() {
-        show { AboutPage() }
+        show { AboutPage("1.0", onNotices = {}) }
         press(Key.Tab)
         picture("about")
-        press(Key.DirectionDown, times = 6)
+        press(Key.DirectionDown, times = 7)
         picture("about-end")
     }
 
@@ -256,11 +342,6 @@ class ScreensTest {
 
     private fun picture(name: String) {
         rule.waitForIdle()
-        rule.runOnUiThread {
-            val screen = view.rootView
-            val bitmap = Bitmap.createBitmap(screen.width, screen.height, Bitmap.Config.ARGB_8888)
-            screen.draw(Canvas(bitmap))
-            File("build/pictures").apply { mkdirs() }.resolve("$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
+        rule.runOnUiThread { view.rootView.let { savePicture(name, it.width, it.height, it::draw) } }
     }
 }

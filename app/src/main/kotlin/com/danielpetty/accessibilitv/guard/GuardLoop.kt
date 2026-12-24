@@ -132,9 +132,11 @@ class GuardLoop(
                 is ToGuard.HasAdBreaks -> engine.ads.confirm(message.app, message.answer)
                 is ToGuard.ForgetApp -> engine.forgetApp(message.app)
                 is ToGuard.TakeOver -> engine.takeOver(message.lowered)
-                is ToGuard.ShowSubtitles -> if (message.frame.lines.any { !it.isSound }) speechMs = now()
+                // Whoever hands on what the overlay shows has no wish for the guard itself.
+                is ToGuard.ShowSubtitles -> return@post run { if (message.frame.lines.any { !it.isSound }) speechMs = now() }
+                is ToGuard.ShowNotice -> return@post
             }
-            if (message !is ToGuard.ShowSubtitles) hurry()
+            hurry()
         }
     }
 

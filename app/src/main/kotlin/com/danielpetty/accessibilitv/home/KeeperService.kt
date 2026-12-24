@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Handler
 import android.os.HandlerThread
@@ -12,14 +13,19 @@ import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
+import android.os.SystemClock
 import android.util.Log
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.core.subtitle.CaptionRevival
+import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.guard.AndroidVolume
 import com.danielpetty.accessibilitv.guard.GuardService
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.link.text
+import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import java.io.IOException
@@ -34,6 +40,10 @@ class KeeperService : Service() {
     private val incoming = Messenger(Handler(thread.looper) { receive(it); true })
     private lateinit var files: AppFiles
     private var note = KeeperNote()
+    private val revival = CaptionRevival()
+    private val homeScreen by lazy {
+        packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -57,13 +67,36 @@ class KeeperService : Service() {
         handler.removeCallbacks(guardSilent)
         handler.postDelayed(guardSilent, SILENT_MS)
         when (val said = message.text?.let(FromGuard::decode)) {
-            is FromGuard.Status -> Guard.heard(said.status)
+            is FromGuard.Status -> {
+                Guard.heard(said.status)
+                bringSubtitlesBack(said.status)
+            }
             is FromGuard.Loud -> home.noteLoud(said.moment)
             is FromGuard.Goodbye -> {
                 keep(note.copy(guardWanted = false))
                 disconnect()
             }
             null -> Unit
+        }
+    }
+
+    /** After a restart, Android has forgotten that this app may hear the others. */
+    private fun bringSubtitlesBack(status: GuardStatus) {
+        val settings = home.settings.value
+        val missing = settings.needsSound && !Listening.status.value.isRunning
+        val step = revival.next(
+            nowMs = SystemClock.elapsedRealtime(),
+            missing = missing,
+            allowedForGood = missing && Listening.isAllowedForGood(this),
+            onHomeScreen = status.app == homeScreen,
+            playing = status.playing,
+        )
+        when (step) {
+            CaptionRevival.Step.ASK -> Listening.ask(this)
+            CaptionRevival.Step.REMIND -> if (settings.subtitles.enabled) {
+                Guard.tell(ToGuard.ShowNotice("Subtitles need your permission again. Open accessibiliTV to give it."))
+            }
+            CaptionRevival.Step.NONE -> Unit
         }
     }
 

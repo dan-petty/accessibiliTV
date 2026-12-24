@@ -51,6 +51,14 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
                 state.revival,
             ) {}
         }
+        item {
+            Step(
+                "7. Keep subtitles allowed",
+                "Otherwise Android asks again after every restart of the TV. Only a computer can allow this for good. The script does it, and so does\n" +
+                    "adb shell appops set ${LocalContext.current.packageName} PROJECT_MEDIA allow",
+                state.sound,
+            ) {}
+        }
     }
 }
 

@@ -36,6 +36,9 @@ class LocalSpeech(
         @Volatile
         private var isListening = false
 
+        /** Length of the silence up to now, in samples. */
+        private var silence = 0
+
         // These belong to the thread.
         private var phrase = ""
         private val timesBehind = ArrayDeque<Long>()
@@ -46,7 +49,9 @@ class LocalSpeech(
         }
 
         override fun hear(samples: ShortArray) {
-            if (isListening) waiting += samples
+            // Silence is as much work as speech.
+            silence = if (PauseFinder.rms(samples) < PauseFinder.SILENT) silence + samples.size else 0
+            if (isListening && silence <= LONG_SILENCE) waiting += samples
         }
 
         override fun pause() {
@@ -126,6 +131,7 @@ class LocalSpeech(
         const val AT_ONCE = RATE / 5
         const val MOST_WAITING = 2 * RATE
         const val KEPT_WAITING = RATE / 2
+        const val LONG_SILENCE = 3 * RATE
         const val MINUTE_MS = 60_000L
         const val OFTEN = 4
     }

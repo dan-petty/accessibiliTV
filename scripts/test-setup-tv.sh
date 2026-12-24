@@ -32,7 +32,9 @@ case "$1 $2" in
     "getprop "*) echo "pretend"$'\r' ;;
     "pm list") [ -e "$TV/app" ] && printf 'package:%s\r\n' "$APP$(get suffix)" ;;
     "pm grant") put "granted/$4" yes ;;
-    "appops set" | "cmd appops" | "am start") ;;
+    "appops set") put "appops/$4" "$5" ;;
+    "appops get") if [ -e "$TV/appops/$4" ]; then printf '%s: %s\r\n' "$4" "$(get "appops/$4")"; else printf 'No operations.\r\n'; fi ;;
+    "cmd appops" | "am start") ;;
     "cmd notification") put secure/enabled_notification_listeners "$(get secure/enabled_notification_listeners):$4" ;;
     "cmd audio") put global/encoded_surround_output "$4" ;;
     "settings get") if [ -e "$TV/$3/$4" ]; then get "$3/$4"; else printf null; fi && printf '\r\n' ;;
@@ -75,6 +77,8 @@ says "All set."
 holds secure/enabled_accessibility_services "$guard"
 holds secure/accessibility_enabled 1
 holds global/encoded_surround_output 1
+holds appops/PROJECT_MEDIA allow
+says "[ok]      Subtitles stay allowed"
 grep -q "^connect 192.168.1.50:5555" "$TV/log" || wrong "did not connect"
 
 begin "other services stay, ours is there once"
@@ -87,9 +91,10 @@ ends_with 0
 holds secure/enabled_accessibility_services 'org.example/.Reader$Inner:org.other/.Keys:'"$guard"
 
 begin "an old Android without the newer commands"
-printf 'cmd audio\ncmd appops\nappops set\n' >"$TV/refuses"
+printf 'cmd audio\ncmd appops\nappops\n' >"$TV/refuses"
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
+says "asks for permission after every restart"
 holds global/encoded_surround_output 1
 
 begin "a test build"
@@ -110,7 +115,7 @@ touch "$TV/app"
 run 192.168.1.50 --check
 ends_with 1
 says "[missing] Surround sound off"
-if grep -qE "settings (put|delete)|grant|install|am start|appops|allow_listener|set-encoded" "$TV/log"; then wrong "changed something"; fi
+if grep -qE "settings (put|delete)|grant|install|am start|appops set|allow_listener|set-encoded" "$TV/log"; then wrong "changed something"; fi
 
 begin "nothing installed yet"
 run 192.168.1.50 --check

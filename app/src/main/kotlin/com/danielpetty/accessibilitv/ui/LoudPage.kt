@@ -42,4 +42,4 @@ private fun LoudMoment.title(label: (String?) -> String): String {
 
 /** Nobody walks through more than this with a remote control. */
 private const val SHOWN = 50
-private const val TIME = DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL
+private const val TIME = DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY

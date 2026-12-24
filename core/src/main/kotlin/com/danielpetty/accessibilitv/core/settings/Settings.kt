@@ -117,6 +117,8 @@ data class Learning(
     /** Remember loud sounds and turn them down before they start the next time. */
     val enabled: Boolean = true,
     val keepDays: Int = 60,
+    /** Let the computer in the home listen to loud moments and say what they were. */
+    val nameSounds: Boolean = false,
 ) {
     fun sane() = copy(keepDays = keepDays.coerceIn(1, 365))
 }

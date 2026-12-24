@@ -50,3 +50,17 @@ enum class SpeechState {
     /** The engine cannot work with these settings, for example because the model is missing. Trying again makes no sense. */
     NOT_USABLE,
 }
+
+/** Stands in when nobody understands the language. */
+object NoSpeech : SpeechEngine {
+    override val revises = false
+
+    override fun open(events: SpeechEvents): SpeechSession {
+        events.stateChanged(SpeechState.NOT_USABLE)
+        return object : SpeechSession {
+            override fun hear(samples: ShortArray) = Unit
+            override fun pause() = Unit
+            override fun close() = Unit
+        }
+    }
+}

@@ -180,16 +180,18 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         }
     }
 
-    private companion object {
-        /** Two lines of speech and the description of a sound. */
-        const val MOST_LINES = 3
-
-        /** Shares of the height of the screen, as in most players. */
+    companion object {
+        /** Size of the text of subtitles, as a share of the height of the screen, about the same as in most players. */
         const val TEXT_HEIGHT = 0.053f
-        const val MARGIN = 0.08f
-        const val SUBTITLE_MS = 8_000L
-        const val NOTICE_MS = 8_000L
-        const val FAINT = 0xB3FFFFFF.toInt()
-        const val CARD = 0xE6202124.toInt()
+
+        /** From the edge of the screen, as a share of its height. */
+        private const val MARGIN = 0.08f
+
+        /** Two lines of speech and the description of a sound. */
+        private const val MOST_LINES = 3
+        private const val SUBTITLE_MS = 8_000L
+        private const val NOTICE_MS = 8_000L
+        private const val FAINT = 0xB3FFFFFF.toInt()
+        private const val CARD = 0xE6202124.toInt()
     }
 }

@@ -24,6 +24,10 @@ sealed interface ToGuard {
     @Serializable
     data class ShowSubtitles(val frame: CaptionFrame, val style: Subtitles) : ToGuard
 
+    /** Show this in a corner of the screen for a few seconds. */
+    @Serializable
+    data class ShowNotice(val text: String) : ToGuard
+
     /** The person says whether [app] shows advertisements that cannot be skipped by seeking. Null means "not sure". */
     @Serializable
     data class HasAdBreaks(val app: String, val answer: Boolean?) : ToGuard

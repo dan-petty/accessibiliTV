@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -54,7 +55,7 @@ import androidx.tv.material3.Text
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Page(title: String, pinned: (@Composable () -> Unit)? = null, rows: LazyListScope.() -> Unit) {
-    val scrolling = with(LocalDensity.current) { remember(this) { InFullView(above = 72.dp.toPx(), below = 40.dp.toPx()) } }
+    val scrolling = with(LocalDensity.current) { remember(this) { InFullView(above = 100.dp.toPx(), below = 40.dp.toPx()) } }
     Column(Modifier.fillMaxSize().padding(top = 32.dp, start = 16.dp, end = 48.dp)) {
         Text(title, Modifier.padding(start = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineMedium)
         pinned?.invoke()
@@ -69,7 +70,7 @@ fun Page(title: String, pinned: (@Composable () -> Unit)? = null, rows: LazyList
     }
 }
 
-/** Scrolls no further than needed, but shows the title above a button, and stays clear of the edge that some TVs cut off. */
+/** Scrolls no further than needed, but shows what belongs to a row above it, and stays clear of the edge that some TVs cut off. */
 private class InFullView(private val above: Float, private val below: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val hiddenAbove = above - offset
@@ -147,7 +148,7 @@ fun SwitchRow(title: String, detail: String? = null, on: Boolean, modifier: Modi
     )
 }
 
-class Choice<T>(val value: T, val label: String)
+class Choice<out T>(val value: T, val label: String)
 
 /** A question with a few answers next to each other. */
 @Composable
@@ -184,6 +185,23 @@ fun StepRow(title: String, detail: String? = null, value: Int, range: IntRange, 
         Pill("\u2212", Modifier.semantics { contentDescription = "$title: less" }) { onChange((value - step).coerceIn(range)) }
         Text(show(value), Modifier.widthIn(min = 84.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
         Pill("+", Modifier.semantics { contentDescription = "$title: more" }) { onChange((value + step).coerceIn(range)) }
+    }
+}
+
+/** One of many, to go through with two buttons. After the last comes the first. */
+@Composable
+fun <T> PickRow(title: String, detail: String? = null, choices: List<Choice<T>>, chosen: T, onChoose: (T) -> Unit) {
+    val index = choices.indexOfFirst { it.value == chosen }
+    fun choose(by: Int) = onChoose(choices[(index + by).mod(choices.size)].value)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).focusGroup(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        RowText(title, detail, Modifier.weight(1f).padding(end = 16.dp))
+        Pill("\u2039", Modifier.semantics { contentDescription = "$title: previous" }) { choose(-1) }
+        Text(choices.getOrNull(index)?.label.orEmpty(), Modifier.width(184.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        Pill("\u203A", Modifier.semantics { contentDescription = "$title: next" }) { choose(1) }
     }
 }
 

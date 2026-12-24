@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LocalSpeechTest {
-    /** Understands one word for each piece of sound, whose first sample is its number. Phrases end after five words. */
+    /** Understands one word for each piece of sound, whose first sample is a hundred times its number. Phrases end after five words. */
     private class FakeRecogniser(private val eachTakesMs: Long = 0) : Recogniser {
         val isClosed = AtomicBoolean()
         val samples = AtomicInteger()
@@ -20,7 +20,7 @@ class LocalSpeechTest {
         override fun accept(samples: ShortArray): Boolean {
             Thread.sleep(eachTakesMs)
             this.samples.addAndGet(samples.size)
-            words += samples.toList().chunked(PIECE).map { "w${it.first()}" }
+            words += samples.toList().chunked(PIECE).map { "w${it.first() / 100}" }
             said = words.joinToString(" ")
             return (words.size >= 5).also { if (it) words = mutableListOf() }
         }
@@ -51,7 +51,7 @@ class LocalSpeechTest {
         }
     }
 
-    private fun piece(number: Int) = ShortArray(PIECE) { number.toShort() }
+    private fun piece(number: Int) = ShortArray(PIECE) { (number * 100).toShort() }
     private fun nowMs() = System.nanoTime() / 1_000_000
 
     @Test
@@ -115,6 +115,22 @@ class LocalSpeechTest {
             repeat(200) { session.hear(piece(it % 100)); Thread.sleep(1) }
             notes.waitFor("NOT_USABLE")
         }
+    }
+
+    @Test
+    fun `long silence is no work`() {
+        val notes = Notes()
+        val recogniser = FakeRecogniser()
+        LocalSpeech(::nowMs) { recogniser }.open(notes).use { session ->
+            notes.waitFor("LISTENING")
+            // Slowly enough that nothing is skipped for any other reason.
+            repeat(60) { session.hear(piece(0)); Thread.sleep(2) }
+            session.hear(piece(7))
+            val end = nowMs() + 5_000
+            while (notes.all.none { "w7" in it } && nowMs() < end) Thread.sleep(2)
+            assertTrue(notes.all.any { "w7" in it }, "${notes.all}")
+        }
+        assertEquals(16 * PIECE, recogniser.samples.get(), "three seconds of silence and what came after it")
     }
 
     @Test

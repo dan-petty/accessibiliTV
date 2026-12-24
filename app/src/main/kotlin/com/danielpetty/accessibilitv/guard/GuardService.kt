@@ -71,8 +71,14 @@ class GuardService : AccessibilityService() {
     }
 
     private fun receive(message: ToGuard) {
-        loop?.receive(message)
-        if (message is ToGuard.ShowSubtitles) overlay.showSubtitles(message.frame, message.style)
+        // Without the loop, the guard has just been switched off.
+        val loop = loop ?: return
+        when (message) {
+            is ToGuard.ShowNotice -> overlay.showNotice(message.text)
+            is ToGuard.ShowSubtitles -> overlay.showSubtitles(message.frame, message.style)
+            else -> Unit
+        }
+        loop.receive(message)
     }
 
     /** Runs on the thread of the guard, after each of its steps. */
