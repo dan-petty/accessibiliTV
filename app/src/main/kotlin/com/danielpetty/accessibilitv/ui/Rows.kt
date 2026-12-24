@@ -1,6 +1,10 @@
 package com.danielpetty.accessibilitv.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,18 +12,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -30,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
@@ -37,17 +49,34 @@ import androidx.tv.material3.Switch
 import androidx.tv.material3.Text
 
 /** One page: a title, something that stays in view, and rows that scroll. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Page(title: String, pinned: (@Composable () -> Unit)? = null, rows: LazyListScope.() -> Unit) {
+    val scrolling = with(LocalDensity.current) { remember(this) { InFullView(above = 72.dp.toPx(), below = 40.dp.toPx()) } }
     Column(Modifier.fillMaxSize().padding(top = 32.dp, start = 16.dp, end = 48.dp)) {
         Text(title, Modifier.padding(start = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineMedium)
         pinned?.invoke()
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().focusRestorer(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            content = rows,
-        )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides scrolling) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().focusRestorer(),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = rows,
+            )
+        }
+    }
+}
+
+/** Scrolls no further than needed, but shows the title above a button, and stays clear of the edge that some TVs cut off. */
+private class InFullView(private val above: Float, private val below: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val hiddenAbove = above - offset
+        val hiddenBelow = offset + size + below - containerSize
+        return when {
+            hiddenAbove > 0 -> -hiddenAbove
+            hiddenBelow > 0 -> hiddenBelow
+            else -> 0f
+        }
     }
 }
 
@@ -68,13 +97,20 @@ fun Heading(text: String) {
 }
 
 @Composable
-fun ActionRow(title: String, detail: String? = null, state: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun ActionRow(title: String, detail: String? = null, state: String? = null, done: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     ListItem(
         selected = false,
         onClick = onClick,
         headlineContent = { Text(title) },
         supportingContent = detail?.let { { Text(it) } },
-        trailingContent = state?.let { { Text(it) } },
+        trailingContent = state?.let {
+            {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (done) Tick()
+                    Text(it)
+                }
+            }
+        },
         scale = ListItemDefaults.scale(focusedScale = 1f),
         modifier = modifier,
     )
@@ -111,8 +147,7 @@ fun <T> ChoiceRow(title: String, detail: String? = null, choices: List<Choice<T>
             choices.forEach { choice ->
                 val isChosen = choice.value == chosen
                 Pill(
-                    // A colour alone would not tell everybody which one it is.
-                    text = if (isChosen) "\u2713 ${choice.label}" else choice.label,
+                    text = choice.label,
                     selected = isChosen,
                     modifier = if (isChosen) Modifier.focusRequester(current) else Modifier,
                     onClick = { onChoose(choice.value) },
@@ -169,6 +204,27 @@ fun Pill(text: String, modifier: Modifier = Modifier, selected: Boolean = false,
         ),
         scale = SelectableSurfaceDefaults.scale(focusedScale = 1f, focusedSelectedScale = 1f),
     ) {
-        Text(text, Modifier.padding(horizontal = 20.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // A colour alone would not tell everybody which one it is.
+            if (selected) Tick()
+            Text(text, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun Tick() {
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(width = 14.dp, height = 11.dp)) {
+        val line = Path().apply {
+            moveTo(0f, size.height * 0.55f)
+            lineTo(size.width * 0.35f, size.height)
+            lineTo(size.width, 0f)
+        }
+        drawPath(line, color, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }

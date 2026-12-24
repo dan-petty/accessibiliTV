@@ -38,7 +38,7 @@ fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, setti
     fun protect(edit: (Protection) -> Protection) = change { it.copy(protection = edit(it.protection)) }
     fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
 
-    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app), status?.loudnessInWords()) }) {
+    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app), status?.takeIf { switchedOn }?.loudnessInWords()) }) {
         item {
             SwitchRow("Hold loud sounds down", "In every app, as long as its sound goes through Android.", protection.enabled) { on -> protect { it.copy(enabled = on) } }
         }
@@ -96,14 +96,14 @@ fun StatusCard(headline: Headline, loudness: String?) {
             .padding(bottom = 8.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
             .height(118.dp)
-            .padding(horizontal = 20.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Box(Modifier.size(20.dp).background(headline.mood.color, CircleShape))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(headline.title, style = MaterialTheme.typography.titleLarge, color = headline.mood.color)
+            // Read out when it changes. The loudness changes all the time, so it is not.
+            Text(headline.title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, headline.mood.color, style = MaterialTheme.typography.titleLarge)
             Text(headline.detail, style = MaterialTheme.typography.bodyMedium)
             if (loudness != null) Text(loudness, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

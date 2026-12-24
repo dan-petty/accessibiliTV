@@ -14,7 +14,7 @@ data class Headline(val mood: Mood, val title: String, val detail: String)
  */
 fun headline(status: GuardStatus?, switchedOn: Boolean, app: String): Headline {
     if (!switchedOn) return Headline(Mood.BAD, "The protection is not switched on", "Open \"Set-up\" to switch it on.")
-    if (status == null) return Headline(Mood.BAD, "The protection is starting", "If it does not start within a minute, switch it off and on again in the accessibility settings of the TV.")
+    if (status == null) return Headline(Mood.CARE, "The protection is starting", "If it does not start within a minute, switch it off and on again in the accessibility settings of the TV.")
     if (!status.enabled) return Headline(Mood.OFF, "The protection is off", "Loud sounds are not held down.")
     val lowered = if (status.volumeLowered) " The TV is turned down for now." else ""
     val place = if (status.playing) "$app on ${status.output}." else "Nothing is playing right now."
@@ -31,10 +31,10 @@ fun headline(status: GuardStatus?, switchedOn: Boolean, app: String): Headline {
     }
 }
 
-/** What the protection makes of the sound right now, or null when there is nothing to say. */
+/** What the protection makes of the sound right now, or null when it does not get hold of it. */
 fun GuardStatus.loudnessInWords(): String? {
     val loudness = loudnessDb ?: return null
-    if (!playing || !enabled) return null
+    if (!playing || !enabled || coverage != Coverage.PROTECTED) return null
     val level = loudness.roundToInt()
     val now = when {
         level > 1 -> "$level dB louder than normal speech"

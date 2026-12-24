@@ -20,7 +20,7 @@ class HeadlineTest {
                 assertEquals(Mood.BAD, headline(status, switchedOn = false, app = "Films").mood)
             }
         }
-        assertEquals(Mood.BAD, headline(null, switchedOn = true, app = "Films").mood)
+        assertEquals(Mood.CARE, headline(null, switchedOn = true, app = "Films").mood)
     }
 
     @Test
@@ -40,5 +40,6 @@ class HeadlineTest {
         assertEquals("Almost silent", playing.copy(loudnessDb = -60.0, gainDb = 0.0).loudnessInWords())
         assertNull(playing.copy(loudnessDb = null).loudnessInWords())
         assertNull(playing.copy(playing = false).loudnessInWords())
+        assertNull(playing.copy(coverage = Coverage.BYPASSED).loudnessInWords(), "nothing is turned down there")
     }
 }

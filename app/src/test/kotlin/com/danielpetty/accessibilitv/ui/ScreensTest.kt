@@ -123,7 +123,8 @@ class ScreensTest {
         show { ProtectionPage(status, on, "A film service with a rather long name", Settings()) {} }
         picture("state-starting")
         for (coverage in Coverage.entries) {
-            rule.runOnUiThread { status = working.copy(coverage = coverage, volumeLowered = coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING) }
+            val pastIt = coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING
+            rule.runOnUiThread { status = working.copy(coverage = coverage, volumeLowered = pastIt) }
             picture("state-${coverage.name.lowercase()}")
         }
         rule.runOnUiThread { on = false }
@@ -132,8 +133,8 @@ class ScreensTest {
 
     @Test
     fun `apps show what the sound check found`() {
-        val films = KnownApp("tv.example.films", "Films")
-        val apps = listOf(KnownApp("tv.example.clips", "Clips"), films, KnownApp("tv.example.news", "News"))
+        val films = KnownApp("Films", "tv.example.films")
+        val apps = listOf(KnownApp("Clips", "tv.example.clips"), films, KnownApp("News", "tv.example.news"))
         val findings = GuardMemory(
             soundChecks = mapOf("tv.example.clips@HDMI ARC" to true, "tv.example.films@HDMI ARC" to false),
             adPatterns = mapOf("tv.example.clips" to AdPattern(confirmed = true)),
@@ -154,7 +155,7 @@ class ScreensTest {
         var chosen by mutableStateOf<AppRule?>(null)
         var forgotten = false
         show {
-            AppPage(KnownApp("tv.example.films", "Films"), chosen, GuardMemory(), "HDMI ARC", canCheck = true, onRule = { chosen = it }, onCheck = {}, onAdBreaks = {}, onForget = { forgotten = true })
+            AppPage(KnownApp("Films", "tv.example.films"), chosen, GuardMemory(), "HDMI ARC", canCheck = true, onRule = { chosen = it }, onCheck = {}, onAdBreaks = {}, onForget = { forgotten = true })
         }
         focused().assertTextContains("Check the sound", substring = true)
         picture("app")

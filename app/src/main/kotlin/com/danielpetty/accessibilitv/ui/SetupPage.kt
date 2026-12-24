@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import com.danielpetty.accessibilitv.home.Setup
 import com.danielpetty.accessibilitv.home.SetupState
 
@@ -29,35 +30,29 @@ fun SetupPage(state: SetupState, setup: Setup, onChange: () -> Unit, onCheckApps
 @Composable
 fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, onSessions: () -> Unit, onSurround: () -> Unit, onCheckApps: () -> Unit) {
     Page("Set-up") {
-        item { Remark("A computer can do steps 1 to 4 for you: run scripts/setup-tv.sh from the project page. Or go through them here.") }
+        item { Remark("A computer can do all of this except step 5: run scripts/setup-tv.sh from the project page. Or go through it here.") }
+        item { Step("1. Switch the protection on", "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on.", state.guard, onGuard) }
+        item { Step("2. Let it see how loud the TV is", "Android calls this \"record audio\". The app never listens to the room.", state.loudness, onLoudness) }
         item {
-            ActionRow("1. Switch the protection on", "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on.", done(state.guard), onClick = onGuard)
-        }
-        item {
-            ActionRow("2. Let it see how loud the TV is", "Android calls this \"record audio\". The app never listens to the room.", done(state.loudness), onClick = onLoudness)
-        }
-        item {
-            ActionRow(
+            Step(
                 "3. Let it recognise advertisements",
                 "Allow access to notifications. Only then does Android show what other apps say about the thing that they are playing. The notifications themselves are turned away.",
-                done(state.sessions),
-                onClick = onSessions,
+                state.sessions,
+                onSessions,
             )
         }
-        item {
-            ActionRow("4. Turn surround sound off", "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\".", done(state.surroundOff), onClick = onSurround)
-        }
+        item { Step("4. Turn surround sound off", "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\".", state.surroundOff, onSurround) }
         item { ActionRow("5. Check your apps", "Finds out which apps the protection reaches on this TV.", onClick = onCheckApps) }
         item {
-            Remark(
-                if (state.revival) {
-                    "This app can switch the protection back on by itself if the TV ever drops it."
-                } else {
-                    "Some TVs drop the protection after a restart or an update. The app can switch it back on by itself, but only a computer can allow that. The script does it."
-                },
-            )
+            Step(
+                "6. Let it switch itself back on",
+                "Some TVs drop the protection after a restart or an update. Only a computer can allow this. The script does it, and so does\n" +
+                    "adb shell pm grant ${LocalContext.current.packageName} android.permission.WRITE_SECURE_SETTINGS",
+                state.revival,
+            ) {}
         }
     }
 }
 
-private fun done(yes: Boolean) = if (yes) "\u2713 Done" else "To do"
+@Composable
+private fun Step(title: String, detail: String, done: Boolean, onClick: () -> Unit) = ActionRow(title, detail, if (done) "Done" else "To do", done, onClick = onClick)
