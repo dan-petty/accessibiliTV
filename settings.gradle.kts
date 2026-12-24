@@ -31,4 +31,4 @@ rootProject.name = "accessibiliTV"
 include(":core", ":connect")
 
 // The app needs Google's Android SDK. The other two can be built and tested without it.
-if (providers.environmentVariable("ANDROID_HOME").isPresent || file("local.properties").exists()) include(":app")
+if (providers.environmentVariable("ANDROID_HOME").isPresent) include(":app")
