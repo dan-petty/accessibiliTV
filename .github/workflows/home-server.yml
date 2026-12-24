@@ -1,0 +1,143 @@
+name: Try the home server
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TV: com.danielpetty.accessibilitv.connect.TryHomeServerKt
+  SPEECH: ../app/src/main/assets/speech.wav
+
+defaults:
+  run:
+    # With this, a step also fails when a command in front of "| tee" does.
+    shell: bash
+    working-directory: hub
+
+jobs:
+  # Enters what hub/README.md says, and then asks the servers for everything that the TV asks for.
+  hub:
+    name: Without a graphics card
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - name: Build what plays the TV
+        run: |
+          cd ..
+          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath)
+          echo "CLASSPATH=$classpath" >> "$GITHUB_ENV"
+      - name: Show the computer
+        run: |
+          lscpu | grep -E '^(Model name|CPU\(s\))'
+          grep -c avx2 /proc/cpuinfo
+          free -h
+          df -h /
+      - name: Start
+        run: |
+          time ./setup.sh | tee shown.txt
+          docker system df
+      - name: Check
+        run: |
+          docker compose ps
+          curl --fail --silent --show-error "http://$(sed -n 's/^ *Address *//p' shown.txt):8080/ready"
+          docker compose run --rm subtitles doctor
+          docker compose run --rm subtitles bench asr /opt/speech.wav --model nemotron-en --mode stream --concurrency 1
+      - name: Subtitles
+        run: java "$TV" subtitles shown.txt "$SPEECH"
+      - name: Names of sounds
+        if: ${{ !cancelled() }}
+        run: java "$TV" sounds shown.txt "$SPEECH"
+      - name: Add a language model
+        if: ${{ !cancelled() }}
+        run: |
+          time docker compose run --rm localai models install gemma-4-e2b-it-qat-q4_0
+          docker compose restart localai
+          docker compose up --detach --wait
+          ./pair.sh | tee shown.txt
+      - name: Assistant
+        if: ${{ !cancelled() }}
+        run: java "$TV" assistant shown.txt "$SPEECH"
+      - name: Show what it takes
+        if: ${{ !cancelled() }}
+        run: |
+          docker stats --no-stream
+          docker system df --verbose
+      - name: Start over, with the model for other languages
+        if: ${{ !cancelled() }}
+        run: |
+          docker compose logs --no-color > said.txt
+          docker compose down
+          docker volume rm accessibilitv-hub_localai-data
+          rm .env
+          echo "SUBTITLES_MODEL=nemotron-3.5" >> .env
+          echo "SUBTITLES_RIGHT_CONTEXT=3" >> .env
+          ./setup.sh | tee shown.txt
+          docker compose run --rm subtitles bench asr /opt/speech.wav --model nemotron-3.5 --mode stream --concurrency 1
+      - name: Subtitles from the model for other languages
+        if: ${{ !cancelled() }}
+        run: java "$TV" subtitles shown.txt "$SPEECH"
+      - name: Show what the servers said
+        if: ${{ !cancelled() }}
+        run: |
+          docker compose logs --no-color >> said.txt
+          tail -n 400 said.txt
+      - name: Remove
+        if: ${{ !cancelled() }}
+        run: |
+          docker compose down --volumes --rmi all
+          rm .env
+          docker system df --verbose
+
+  # The machines of GitHub have no graphics card, so a small model has to do. Everything else is as hub/README.md says.
+  whisper:
+    name: Whisper
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - name: Build what plays the TV
+        run: |
+          cd ..
+          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath)
+          echo "CLASSPATH=$classpath" >> "$GITHUB_ENV"
+      - name: Make room for the image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Start
+        run: |
+          echo "SUBTITLES_PASSWORD=only-for-this-trial" > .env
+          printf '  Address     %s\n  Subtitles   port 8080, password only-for-this-trial\n' "$(hostname -I | cut -d ' ' -f 1)" > shown.txt
+          sed -n '/^WLK_API_TOKEN=/,/[^\\]$/p' README.md | sed 's/ --gpus all//; s/--gpus all //; s/large-v3-turbo/base/' > start.sh
+          cat start.sh
+          time sh start.sh
+          timeout 600 sh -c 'until curl --fail --silent --output /dev/null http://127.0.0.1:8000/; do sleep 5; done'
+      - name: Subtitles
+        run: java "$TV" whisper shown.txt "$SPEECH"
+      - name: Show what the server said
+        if: ${{ !cancelled() }}
+        run: |
+          docker stats --no-stream
+          docker system df
+          docker logs whisper 2>&1 | tail -n 300

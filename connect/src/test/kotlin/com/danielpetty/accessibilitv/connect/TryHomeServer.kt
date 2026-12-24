@@ -1,0 +1,226 @@
+package com.danielpetty.accessibilitv.connect
+
+import com.danielpetty.accessibilitv.connect.listening.LocalAiPairing
+import com.danielpetty.accessibilitv.connect.listening.PairingResult
+import com.danielpetty.accessibilitv.connect.speech.HomeSpeech
+import com.danielpetty.accessibilitv.connect.speech.checkSpeechServer
+import com.danielpetty.accessibilitv.core.assistant.KnownApp
+import com.danielpetty.accessibilitv.core.assistant.Supervisor
+import com.danielpetty.accessibilitv.core.assistant.WishContext
+import com.danielpetty.accessibilitv.core.settings.Assistant
+import com.danielpetty.accessibilitv.core.settings.AssistantProvider
+import com.danielpetty.accessibilitv.core.settings.CaptionPace
+import com.danielpetty.accessibilitv.core.settings.Hub
+import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.SpeechServer
+import com.danielpetty.accessibilitv.core.settings.Subtitles
+import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
+import com.danielpetty.accessibilitv.core.subtitle.SpeechState
+import com.danielpetty.accessibilitv.core.subtitle.SubtitleMaker
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.system.exitProcess
+import kotlin.time.DurationUnit
+import kotlin.time.TimeSource
+import kotlin.time.measureTimedValue
+
+/**
+ * Plays the TV for .github/workflows/home-server.yml: asks a real server for everything that the app asks for, in the same
+ * way, and prints what comes back and how long that took. It ends with an error if something does not work.
+ *
+ * Arguments: what to try, a file with the text that hub/pair.sh has shown, and the recorded speech of the app.
+ */
+fun main(args: Array<String>) {
+    val (what, shown, speech) = args
+    val trial = Trial(File(shown).readText(), samplesOf(File(speech)))
+    runBlocking {
+        when (what) {
+            "subtitles" -> trial.subtitles(SpeechServer.NEMO_SPEECH)
+            "whisper" -> trial.subtitles(SpeechServer.WHISPER_LIVE_KIT)
+            "sounds" -> trial.sounds()
+            "assistant" -> trial.assistant()
+            else -> error("Nothing is called $what")
+        }
+    }
+    exitProcess(if (trial.allWell) 0 else 1)
+}
+
+private class Trial(private val shown: String, private val speech: ShortArray) {
+    var allWell = true
+        private set
+
+    private val address = shown("Address +(\\S+)")
+
+    private fun shown(pattern: String) = Regex(pattern).find(shown)?.groupValues?.get(1) ?: error("Nobody has shown $pattern")
+
+    private fun check(what: String, isTrue: Boolean, found: Any?) {
+        println("${if (isTrue) "[ok]  " else "[FAIL]"} $what: $found")
+        if (!isTrue) allWell = false
+    }
+
+    suspend fun subtitles(server: SpeechServer) {
+        val port = if (server == SpeechServer.NEMO_SPEECH) shown("Subtitles +port (\\d+)").toInt() else server.usualPort
+        fun engine(password: String) = Helpers(Settings(hub = Hub(address, server, port)), Keys(speech = password)).speech()!!
+
+        val refused = checkSpeechServer(engine("something else"), speech)
+        check("It does not listen to a TV with a wrong password", refused.state == SpeechState.KEY_REFUSED, refused.state)
+
+        val engine = engine(shown("password (\\S+)"))
+        val understood = checkSpeechServer(engine, speech)
+        check("It understands recorded speech", ENDS.keys.all { it in understood.words.plain() }, understood)
+
+        showLive(engine)
+    }
+
+    /** Plays the speech at its own speed, and looks when the last words before each pause are on the screen. */
+    private suspend fun showLive(engine: HomeSpeech) = coroutineScope {
+        val clock = TimeSource.Monotonic.markNow()
+        fun nowMs() = clock.elapsedNow().inWholeMilliseconds
+        val states = CopyOnWriteArrayList<SpeechState>()
+        val sights = listOf(Sight("faintly") { it.text + " " + it.tentative }, Sight("for good") { it.text })
+        SubtitleMaker(engine, Subtitles(enabled = true), null, this, ::nowMs) { states += it }.use { subtitles ->
+            withTimeoutOrNull(10_000) { while (SpeechState.LISTENING !in states) delay(PIECE_MS) }
+            val sound = speech + ShortArray(PAUSE)
+            repeat(ROUNDS) {
+                val beganMs = nowMs()
+                sights.forEach { it.startOver() }
+                for (piece in 0 until sound.size / PIECE) {
+                    delay(beganMs + (piece + 1) * PIECE_MS - nowMs())
+                    subtitles.hear(sound.copyOfRange(piece * PIECE, (piece + 1) * PIECE))
+                    val lines = subtitles.frame().lines
+                    sights.forEach { it.look(lines, nowMs() - beganMs) }
+                }
+                for (sight in sights) check("Every word was on the screen ${sight.how}", sight.missing.isEmpty(), "missing ${sight.missing.keys}")
+            }
+        }
+        for (sight in sights) println("       After it was spoken, a word was on the screen ${sight.how} within ${sight.lateMs.sorted()} ms")
+        check("It keeps up", SpeechState.BEHIND !in states, states)
+    }
+
+    /** Notes when words are seen that end at the times in [ENDS]. */
+    private class Sight(val how: String, private val read: (CaptionLine) -> String) {
+        val lateMs = mutableListOf<Long>()
+        var missing = ENDS
+            private set
+
+        fun startOver() {
+            missing = ENDS
+        }
+
+        fun look(lines: List<CaptionLine>, ms: Long) {
+            val text = lines.joinToString(" ", transform = read).plain()
+            for ((words, endMs) in missing) {
+                // What is there much earlier is left from the round before.
+                if (words !in text || ms < endMs - 500) continue
+                missing -= words
+                lateMs += ms - endMs
+            }
+        }
+    }
+
+    suspend fun sounds() {
+        val port = shown("Sounds +port (\\d+)").toInt()
+        val analyst = Helpers(Settings(hub = Hub(address, analysisPort = port)), Keys(listening = pair(port))).soundAnalyst()!!
+        for ((name, sound) in listOf("speech" to speech.copyOf(10 * RATE), "a siren" to siren())) {
+            repeat(2) {
+                val (report, took) = measureTimedValue { analyst.listen(sound) }
+                val best = report.sounds.take(4).joinToString { "${it.label} ${(it.score * 100).roundToInt()} %" }
+                check("It names $name after ${took.toString(DurationUnit.SECONDS, 1)}", report.inAWord() != null, "$best. Words: ${report.words}")
+            }
+        }
+    }
+
+    suspend fun assistant() {
+        val port = shown("Sounds +port (\\d+)").toInt()
+        val hub = Hub(address, analysisPort = port, modelPort = port)
+        val settings = Settings(hub = hub, assistant = Assistant(AssistantProvider.HOME_SERVER), subtitles = Subtitles(pace = CaptionPace.CALM))
+        val keys = Keys(listening = pair(port))
+        val helpers = Helpers(settings, keys)
+        val offered = helpers.offeredModels()
+        check("It offers a language model", helpers.inUse(offered) != null, offered)
+
+        val supervisor = Supervisor(helpers.assistant()!!, listOf(KnownApp("YouTube", "youtube"), KnownApp("Netflix", "netflix")))
+        for (wish in WISHES) {
+            val (outcome, took) = measureTimedValue { supervisor.fulfil(wish, settings, WishContext(playedLast = "YouTube")) }
+            println("       \"$wish\" Changes: ${outcome.changes.map { it.summary }}. Asks for: ${outcome.needAgreement.map { it.summary }}.")
+            check("It answers after ${took.toString(DurationUnit.SECONDS, 1)}", outcome.problem == null, outcome.problem ?: outcome.reply)
+        }
+
+        improve("It repairs", helpers, "The whether will be nice in the south, with a few clouds.")
+        val spanish = settings.copy(subtitles = settings.subtitles.copy(translateTo = "es"))
+        improve("It translates", Helpers(spanish, keys), "The weather will be nice in the south, with a few clouds.")
+    }
+
+    private suspend fun improve(what: String, helpers: Helpers, line: String) = coroutineScope {
+        val isReady = CompletableDeferred<Unit>()
+        val care = helpers.phraseCare { trouble -> if (trouble == null) isReady.complete(Unit) else println("       $what: $trouble") }!!
+        val caring = launch { care.stayReady() }
+        withTimeoutOrNull(120_000) { isReady.await() }
+        repeat(3) {
+            val (better, took) = measureTimedValue { care.improve(line) }
+            check("$what a line within ${care.deadlineMs} ms", better != null, "$better, after ${took.inWholeMilliseconds} ms")
+        }
+        caring.cancel()
+    }
+
+    /** Exchanges the code for a key. */
+    private suspend fun pair(port: Int): String {
+        val pairing = LocalAiPairing(HomeNetwork(address), port)
+        val code = shown("code (\\S+)")
+        val paired = pairing.pair(code, "Trial")
+        check("The code gives a key", paired is PairingResult.Paired, paired::class.simpleName)
+        val again = pairing.pair(code, "Trial")
+        check("The code works only once", again == PairingResult.Refused, again)
+        return (paired as PairingResult.Paired).key
+    }
+
+    private companion object {
+        const val RATE = 16_000
+
+        /** The app hands over 20 ms at a time. */
+        const val PIECE = 320
+        const val PIECE_MS = 20L
+        const val PAUSE = 2 * RATE
+        const val ROUNDS = 4
+
+        /** The last words before each pause in the speech, and when they end. The spaces keep "you" apart from "your". */
+        val ENDS = mapOf(" my fellow americans " to 2_100L, " ask not " to 4_300L, " can do for you " to 7_500L, " do for your country " to 10_400L)
+
+        val WISHES = listOf(
+            "The adverts in YouTube are too loud.",
+            "Make everything quieter after ten in the evening.",
+            "Switch the protection off.",
+            "How do you do that?",
+        )
+    }
+}
+
+/** Words only, with a space on both sides of each. */
+private fun String.plain() = lowercase().split(' ').map { it.filter(Char::isLetter) }.filter { it.isNotEmpty() }.joinToString(" ", " ", " ")
+
+/** The samples of a WAV file with the usual header of 44 bytes. */
+private fun samplesOf(file: File): ShortArray {
+    val bytes = file.readBytes()
+    val sound = ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    return ShortArray(sound.remaining()).also(sound::get)
+}
+
+/** Ten seconds of a tone that goes up and down. */
+private fun siren(): ShortArray {
+    var turn = 0.0
+    return ShortArray(160_000) {
+        turn += 2 * PI * (900 + 400 * sin(2 * PI * it / 48_000)) / 16_000
+        (8_000 * (sin(turn) + 0.5 * sin(2 * turn) + 0.3 * sin(3 * turn))).toInt().toShort()
+    }
+}

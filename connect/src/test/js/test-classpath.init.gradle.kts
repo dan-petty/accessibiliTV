@@ -1,4 +1,4 @@
-// Tells check-phone-page.js how to start a program from the tests of :connect.
+// Tells check-phone-page.js and .github/workflows/home-server.yml how to start a program from the tests of :connect.
 allprojects {
     if (path == ":connect") {
         afterEvaluate {
