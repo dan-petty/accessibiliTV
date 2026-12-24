@@ -10,9 +10,10 @@ import java.net.InetAddress
  */
 fun main(args: Array<String>): Unit = runBlocking {
     val fields = listOf(
-        PhoneField("server", "Address of the home server", hint = "For example http://192.168.1.20:8080"),
+        PhoneField("server", "Address of the home server", hint = "For example http://192.168.1.20:8080", value = "192.168.1.20"),
         PhoneField("token", "Token of the home server", secret = true, optional = true),
         PhoneField("key", "API key", hint = "It starts with sk-ant-", secret = true),
+        PhoneField("wish", "What should be different?", prose = true),
     )
     while (true) {
         PhoneEntry(fields, InetAddress.getByName(args.single())).use { entry ->

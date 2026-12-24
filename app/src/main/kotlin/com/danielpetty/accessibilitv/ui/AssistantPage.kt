@@ -1,14 +1,21 @@
 package com.danielpetty.accessibilitv.ui
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import com.danielpetty.accessibilitv.connect.Helpers
@@ -46,16 +53,7 @@ fun AssistantPage(
         if (helpers.hasAssistant) {
             item { ActionRow("Say what should be different", "In your own words, in any language.", modifier = Modifier.wayBack(leftAt, Extra.WRITE_WISH)) { open(Extra.WRITE_WISH) } }
             item { ActionRow("Write it on your phone", modifier = Modifier.wayBack(leftAt, Extra.PHONE_WISH)) { open(Extra.PHONE_WISH) } }
-            items(SUGGESTIONS.chunked(2)) { pair ->
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    pair.forEach {
-                        Pill("\u201C$it\u201D", Modifier.wayBack(leftAt, it)) {
-                            leftAt.value = it
-                            onWish(it)
-                        }
-                    }
-                }
-            }
+            item { Suggestions(leftAt, onWish) }
             if (wish != null) item {
                 val title = wish.headline(atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER).title
                 ActionRow("Your latest wish: \u201C${wish.wish}\u201D", title, modifier = Modifier.wayBack(leftAt, Extra.WISH)) { open(Extra.WISH) }
@@ -80,6 +78,39 @@ fun AssistantPage(
         }
         item {
             ActionRow("Choose who helps", "Claude, or a computer in your home.", settings.assistant.provider.label, modifier = Modifier.wayBack(leftAt, Extra.HELPER)) { open(Extra.HELPER) }
+        }
+    }
+}
+
+/** Ready-made wishes, side by side. The arrow keys lead to the left ones first, and not to those closest to the middle of the screen. */
+@Composable
+private fun Suggestions(leftAt: MutableState<String?>, onWish: (String) -> Unit) {
+    val rows = SUGGESTIONS.chunked(2)
+    val left = remember { rows.map { FocusRequester() } }
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .focusProperties {
+                onEnter = {
+                    when (requestedFocusDirection) {
+                        FocusDirection.Down -> left.first().requestFocus()
+                        FocusDirection.Up -> left.last().requestFocus()
+                    }
+                }
+            }
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        rows.forEachIndexed { index, row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (wish in row) {
+                    val place = if (wish == row.first()) Modifier.focusRequester(left[index]) else Modifier
+                    Pill("\u201C$wish\u201D", place.wayBack(leftAt, wish)) {
+                        leftAt.value = wish
+                        onWish(wish)
+                    }
+                }
+            }
         }
     }
 }

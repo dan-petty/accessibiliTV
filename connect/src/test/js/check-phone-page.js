@@ -14,11 +14,13 @@ const typed = {
   'Address of the home server': 'http://192.168.1.20:8080',
   'Token of the home server': 'Grüße, "日本語" \\ 🔑',
   'API key': 'sk-ant-api03-0OolI1' + 'x'.repeat(80),
+  'What should be different?': 'Advertisements are too loud',
 }
 const received = {
   server: typed['Address of the home server'],
   token: typed['Token of the home server'],
   key: typed['API key'],
+  wish: typed['What should be different?'],
 }
 
 // Browsers trust pages from this computer more than pages from the network, so the page comes from a network address.
@@ -64,6 +66,9 @@ async function check(browser, colorScheme) {
   const page = await open(url)
   assert.equal(await page.evaluate(() => isSecureContext), false)
   assert.equal(await page.title(), 'accessibiliTV')
+  assert.equal(await page.getByLabel('Address').inputValue(), '192.168.1.20', 'what is known already is there')
+  const helped = await page.locator('input').evaluateAll(inputs => inputs.map(input => input.spellcheck && input.autocapitalize === 'sentences'))
+  assert.deepEqual(helped, [false, false, false, true], 'the phone corrects sentences and nothing else')
   await picture(page, '1-empty')
 
   await page.getByLabel('Address').fill('  ')
@@ -73,14 +78,14 @@ async function check(browser, colorScheme) {
   await fillIn(page)
   await picture(page, '2-typed')
   const kinds = () => page.locator('input').evaluateAll(inputs => inputs.map(input => input.type))
-  assert.deepEqual(await kinds(), ['text', 'password', 'password'])
+  assert.deepEqual(await kinds(), ['text', 'password', 'password', 'text'])
   const hints = await page.locator('input').evaluateAll(inputs => inputs.map(input => input.autocomplete))
-  assert.deepEqual(hints, ['off', 'one-time-code', 'one-time-code'], 'the browser does not offer to save a secret')
+  assert.deepEqual(hints, ['off', 'one-time-code', 'one-time-code', 'off'], 'the browser does not offer to save a secret')
   await page.getByRole('button', { name: 'Show what I typed' }).tap()
-  assert.deepEqual(await kinds(), ['text', 'text', 'text'])
+  assert.deepEqual(await kinds(), ['text', 'text', 'text', 'text'])
   await picture(page, '3-shown')
   await page.getByRole('button', { name: 'Hide what I typed' }).tap()
-  assert.deepEqual(await kinds(), ['text', 'password', 'password'])
+  assert.deepEqual(await kinds(), ['text', 'password', 'password', 'text'])
 
   const stranger = await open(url.replace(/#.*/, '#' + 'A'.repeat(43)))
   await fillIn(stranger)

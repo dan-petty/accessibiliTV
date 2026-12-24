@@ -16,14 +16,19 @@ import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-/** One line to fill in on the phone. What was typed comes back under [name]. A [secret] is shown only on request. */
+/** One line to fill in on the phone. What was typed comes back under [name]. */
 @Serializable
 data class PhoneField(
     val name: String,
     val label: String,
     val hint: String = "",
+    /** Shown only on request. */
     val secret: Boolean = false,
     val optional: Boolean = false,
+    /** A sentence, for which the phone may offer words and corrections. */
+    val prose: Boolean = false,
+    /** What is there already. Every device in the home network can read it. */
+    val value: String = "",
 )
 
 /**

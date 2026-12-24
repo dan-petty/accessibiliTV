@@ -8,7 +8,7 @@ import com.danielpetty.accessibilitv.home.Home
 /** A wish, written on the phone. */
 @Composable
 fun PhoneWish(home: Home, onWish: (String) -> Unit) {
-    val field = PhoneField(WISH, "What should be different on the TV?", "Advertisements are too loud")
+    val field = PhoneField(WISH, "What should be different on the TV?", "For example: Advertisements are too loud", prose = true)
     PhonePage("Write it on your phone", "Say in your own words what should be different, in any language.", listOf(field), home::address) { typed ->
         val wish = typed.getValue(WISH).trim()
         if (wish.isEmpty()) return@PhonePage "There was nothing in it."

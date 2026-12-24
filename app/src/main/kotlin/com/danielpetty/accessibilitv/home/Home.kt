@@ -9,6 +9,7 @@ import com.danielpetty.accessibilitv.connect.Keys
 import com.danielpetty.accessibilitv.core.assistant.AssistantCheck
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
+import com.danielpetty.accessibilitv.core.assistant.LastAnswer
 import com.danielpetty.accessibilitv.core.assistant.LoudReview
 import com.danielpetty.accessibilitv.core.assistant.Supervisor
 import com.danielpetty.accessibilitv.core.assistant.WishContext
@@ -79,12 +80,9 @@ class Home(private val context: Context) {
     private val allowed = MutableStateFlow(SetupState())
     private val installed = MutableStateFlow(emptyList<KnownApp>())
     private val found = MutableStateFlow(GuardMemory())
-    private val checked = MutableStateFlow<AssistantCheck?>(null)
+    private val assistantAnswer = LastAnswer<AssistantCheck>()
     private var wishing: Job? = null
     private var nextReviewAt = 0L
-
-    @Volatile
-    private var checkedFor: Any? = null
 
     val settings: StateFlow<Settings> = chosen.asStateFlow()
 
@@ -103,7 +101,7 @@ class Home(private val context: Context) {
     val findings: StateFlow<GuardMemory> = found.asStateFlow()
 
     /** What the assistant said when it was last asked who it is. Null while nobody knows. */
-    val assistantCheck: StateFlow<AssistantCheck?> = checked.asStateFlow()
+    val assistantCheck: StateFlow<AssistantCheck?> = assistantAnswer.value
 
     /** The latest wish, and what has become of it. */
     val wishes = Wishes(::change)
@@ -127,25 +125,18 @@ class Home(private val context: Context) {
         secrets.write(changed).also { if (it) secret.value = changed }
     }
 
-    /**
-     * Finds out whether the assistant answers, and which models it has. What it said before counts until then, unless it
-     * [isInDoubt].
-     */
+    /** Finds out whether the assistant answers, and which models it has. With [isInDoubt], its last answer does not count any more. */
     suspend fun checkAssistant(isInDoubt: Boolean = false) = withContext(Dispatchers.Default) {
         val settings = chosen.value
         val keys = secret.filterNotNull().first()
-        val asked = Triple(settings.assistant.provider, settings.hub, keys)
-        // What somebody else has said does not count at all.
-        if (isInDoubt || asked != checkedFor) checked.value = null
-        checkedFor = asked
         val helpers = Helpers(settings, keys)
-        if (!helpers.hasAssistant) return@withContext
-        val answer = try {
-            AssistantCheck(helpers.offeredModels())
-        } catch (e: AssistantUnavailable) {
-            AssistantCheck(problem = e.trouble.asProblem)
+        assistantAnswer.renew(about = Triple(settings.assistant.provider, settings.hub, keys), isInDoubt) {
+            try {
+                if (helpers.hasAssistant) AssistantCheck(helpers.offeredModels()) else null
+            } catch (e: AssistantUnavailable) {
+                AssistantCheck(problem = e.trouble.asProblem)
+            }
         }
-        if (asked == checkedFor) checked.value = answer
     }
 
     /**

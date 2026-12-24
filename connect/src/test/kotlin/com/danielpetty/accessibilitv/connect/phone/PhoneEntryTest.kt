@@ -174,7 +174,7 @@ class PhoneEntryTest {
 
     @Test
     fun `labels and hints cannot break the page`() {
-        val field = PhoneField("key", "</script><script>alert(1)</script>", hint = "<!-- \" ' & {{encryption}}")
+        val field = PhoneField("key", "</script><script>alert(1)</script>", hint = "<!-- \" ' & {{encryption}}", value = "</script>")
         onTheTv(listOf(field)) { _, phone ->
             val list = phone.open().substringAfter("type=\"application/json\">").substringBefore("</script>")
             assertEquals(listOf(field), Json.decodeFromString<List<PhoneField>>(list))

@@ -52,6 +52,7 @@
   }
   /* These fonts tell 0 from O, and 1 from l and I. */
   input { font-family: ui-monospace, Menlo, monospace; }
+  .prose { font-family: inherit; }
   button { font-weight: 600; margin-top: 1rem; }
   #send { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   :focus { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -122,6 +123,13 @@ Does the TV still show the code? Then check that this phone uses your home Wi&#8
     // Chrome asks whether to save a password even when autocomplete is off, but not for a code that is used only once.
     if (field.secret) input.autocomplete = 'one-time-code'
     input.required = !field.optional
+    input.value = field.value || ''
+    if (field.prose) {
+      input.className = 'prose'
+      input.autocapitalize = 'sentences'
+      input.setAttribute('autocorrect', 'on')
+      input.spellcheck = true
+    }
     label.querySelector('span').textContent = field.label
     if (!field.optional) label.querySelector('small').remove()
     if (field.hint) {
