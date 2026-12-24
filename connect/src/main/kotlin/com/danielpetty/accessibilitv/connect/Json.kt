@@ -32,7 +32,16 @@ private fun Any?.toElement(): JsonElement = when (this) {
 
 /** Reads one JSON object from a model's answer, or null when it is anything else. */
 internal fun parseObject(text: String): JsonObject? = try {
-    Json.parseToJsonElement(text) as? JsonObject
+    (Json.parseToJsonElement(text) as? JsonObject)?.takeUnless { it.hasBareWords() }
 } catch (e: SerializationException) {
     null
 }
+
+/** The parser lets values such as True or 6dB pass, which are not JSON and which other programs refuse. */
+private fun JsonElement.hasBareWords(): Boolean = when (this) {
+    is JsonObject -> values.any { it.hasBareWords() }
+    is JsonArray -> any { it.hasBareWords() }
+    is JsonPrimitive -> !isString && !UNQUOTED.matches(content)
+}
+
+private val UNQUOTED = Regex("null|true|false|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")

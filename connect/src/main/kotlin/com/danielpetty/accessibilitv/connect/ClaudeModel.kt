@@ -8,10 +8,13 @@ import com.anthropic.models.beta.AnthropicBeta
 import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaJsonOutputFormat
 import com.anthropic.models.beta.messages.BetaMessage
+import com.anthropic.models.beta.messages.BetaMessageContentParam
+import com.anthropic.models.beta.messages.BetaMessageParam
 import com.anthropic.models.beta.messages.BetaOutputConfig
 import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.BetaTool
 import com.anthropic.models.beta.messages.BetaToolResultBlockParam
+import com.anthropic.models.beta.messages.BetaUserMessageParam
 import com.anthropic.models.beta.messages.MessageCreateParams
 import com.danielpetty.accessibilitv.core.assistant.AssistantModel
 import com.danielpetty.accessibilitv.core.assistant.AssistantTurn
@@ -21,43 +24,61 @@ import com.danielpetty.accessibilitv.core.assistant.ToolResult
 import com.danielpetty.accessibilitv.core.assistant.ToolSpec
 import com.danielpetty.accessibilitv.core.assistant.Trouble
 import com.danielpetty.accessibilitv.core.assistant.TurnEnd
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonPrimitive
 import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
-/** How much Claude thinks before it answers. Quick answers are for work that has a deadline of a second or two. */
+/** How long an answer may take, and how much thought goes into it. Quick answers are for work that has a deadline of a second or two. */
 enum class Care { QUICK, NORMAL }
 
-/** Claude, through Anthropic's own SDK. */
+/**
+ * Claude, through Anthropic's own SDK.
+ *
+ * Making the first one and asking the first question load the SDK, which keeps the calling thread busy long enough to
+ * freeze a screen. Neither belongs on the main thread. A model that is no longer needed can simply be dropped, because
+ * its idle connections and threads end by themselves.
+ */
 class ClaudeModel(
     apiKey: String,
     model: String = "",
     private val care: Care = Care.NORMAL,
     baseUrl: String = "https://api.anthropic.com",
-) : AssistantModel, AutoCloseable {
-    private val model = model.ifBlank { if (care == Care.QUICK) QUICK_MODEL else DEFAULT_MODEL }
+) : AssistantModel {
+    private val apiKey = apiKey.trim()
+    private val model = model.trim().ifEmpty { if (care == Care.QUICK) QUICK_MODEL else DEFAULT_MODEL }
+    private val waitsBetweenAttempts = if (care == Care.QUICK) emptyList() else listOf(1.seconds, 3.seconds)
     private val client = AnthropicOkHttpClient.builder()
-        .apiKey(apiKey)
+        .apiKey(this.apiKey)
         .baseUrl(baseUrl)
         .timeout(Duration.ofSeconds(if (care == Care.QUICK) 10 else 60))
-        .maxRetries(if (care == Care.QUICK) 0 else 2)
+        .maxRetries(0)
         .build()
 
     override fun startConversation(instructions: String, tools: List<ToolSpec>): AssistantModel.Conversation {
         val request = newRequest(instructions, format = null)
-        tools.forEach { request.addTool(it.toClaude()) }
+        var unions = 0
+        for (tool in tools) {
+            unions += tool.inputSchema.unions()
+            request.addTool(tool.toClaude(strict = unions <= MAX_STRICT_UNIONS))
+        }
         return object : AssistantModel.Conversation {
-            override suspend fun say(text: String): AssistantTurn = ask(request.addUserMessage(text))
+            private var messages = emptyList<BetaMessageParam>()
+
+            override suspend fun say(text: String): AssistantTurn = ask(BetaMessageContentParam.ofString(text))
 
             override suspend fun returnResults(results: List<ToolResult>): AssistantTurn =
-                ask(request.addUserMessageOfContentBlockParams(results.map { BetaContentBlockParam.ofToolResult(it.toClaude()) }))
+                ask(BetaMessageContentParam.ofContentBlockParams(results.map { BetaContentBlockParam.ofToolResult(it.toClaude()) }))
 
-            private suspend fun ask(request: MessageCreateParams.Builder): AssistantTurn {
-                val answer = send(request.build())
+            private suspend fun ask(content: BetaMessageContentParam): AssistantTurn {
+                val next = messages + BetaMessageParam.ofUser(BetaUserMessageParam.builder().content(content).build())
+                val answer = send(request.messages(next).build())
                 // The whole answer goes back next time, unchanged. Claude checks that its earlier thinking is intact.
-                request.addMessage(answer)
+                messages = next + answer.toParam()
                 return answer.toTurn()
             }
         }
@@ -66,10 +87,9 @@ class ClaudeModel(
     override suspend fun answerAsJson(instructions: String, question: String, schema: JsonObject): JsonObject? {
         val answer = send(newRequest(instructions, format = schema).addUserMessage(question).build())
         if (answer.stopReason().orElse(null) != BetaStopReason.END_TURN) return null
-        return parseObject(answer.text())
+        // A remark may come first, in a block of its own.
+        return answer.texts().lastOrNull()?.let(::parseObject)
     }
-
-    override fun close() = client.close()
 
     private fun newRequest(instructions: String, format: JsonObject?): MessageCreateParams.Builder {
         val output = BetaOutputConfig.builder().effort(if (care == Care.QUICK) BetaOutputConfig.Effort.LOW else BetaOutputConfig.Effort.MEDIUM)
@@ -78,21 +98,33 @@ class ClaudeModel(
             output.format(BetaJsonOutputFormat.builder().schema(schema).build())
         }
         val request = MessageCreateParams.builder().model(model).maxTokens(MAX_TOKENS).system(instructions).outputConfig(output.build())
-        // When a safety check turns a harmless request down by mistake, another Claude model answers it instead.
-        if (HAS_FALLBACK.any { model.startsWith(it) }) request.fallbacksDefault().addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
+        // When a safety check turns a harmless request down by mistake, another Claude model may answer it instead.
+        if (model in HAS_FALLBACK) request.fallbacksDefault().addBeta(AnthropicBeta.SERVER_SIDE_FALLBACK_2026_07_01)
         return request
     }
 
-    private suspend fun send(request: MessageCreateParams): BetaMessage = try {
-        client.async().beta().messages().create(request).await()
-    } catch (e: AnthropicServiceException) {
-        val trouble = when (e.statusCode()) {
-            401, 403 -> Trouble.KEY_REFUSED
-            402, 429, 529 -> Trouble.LIMIT_REACHED
-            in 400..499 -> Trouble.REQUEST_REFUSED
-            else -> Trouble.NOT_REACHABLE
+    /**
+     * Tries again when Claude is busy or out of reach. The SDK can do that too, but it waits for as long as the service
+     * tells it to, and nobody sits in front of a TV that long.
+     */
+    private suspend fun send(request: MessageCreateParams): BetaMessage {
+        checkKey(apiKey)
+        for (wait in waitsBetweenAttempts) {
+            try {
+                return sendOnce(request)
+            } catch (e: AssistantUnavailable) {
+                if (e.trouble == Trouble.KEY_REFUSED || e.trouble == Trouble.REQUEST_REFUSED) throw e
+                delay(wait)
+            }
         }
-        throw AssistantUnavailable(trouble, e.message ?: "Claude answered with status ${e.statusCode()}", e)
+        return sendOnce(request)
+    }
+
+    private suspend fun sendOnce(request: MessageCreateParams): BetaMessage = try {
+        // Reading the answer fails when something else sent it, for example the sign-in page of a hotel network.
+        client.async().beta().messages().create(request).await().also { it.toTurn() }
+    } catch (e: AnthropicServiceException) {
+        throw AssistantUnavailable(troubleBehind(e.statusCode()), e.message ?: "Claude answered with status ${e.statusCode()}", e)
     } catch (e: AnthropicException) {
         throw AssistantUnavailable(Trouble.NOT_REACHABLE, e.message ?: "Claude did not answer", e)
     }
@@ -104,11 +136,42 @@ class ClaudeModel(
         const val QUICK_MODEL = "claude-haiku-5-5"
 
         private const val MAX_TOKENS = 8_000L
-        private val HAS_FALLBACK = listOf("claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5")
+
+        /**
+         * How many fields may take more than one type, such as a number or null, in all strict functions of a request
+         * together. Claude 5.5 and earlier refuse a request with more, and one of them may have to step in for a newer
+         * model. The functions beyond that are offered without being strict, so whoever carries out a call still has to
+         * check its values. See https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models.
+         */
+        private const val MAX_STRICT_UNIONS = 16
+
+        /**
+         * Other models may refuse the setting.
+         * See https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback.
+         */
+        private val HAS_FALLBACK = setOf(
+            "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+            "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6",
+            "claude-sonnet-5-5", "claude-sonnet-5-6",
+        )
     }
 }
 
-private fun BetaMessage.text(): String = content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("\n").trim()
+/** What a refusal with this HTTP status means for the person. */
+internal fun troubleBehind(status: Int): Trouble = when (status) {
+    401, 403 -> Trouble.KEY_REFUSED
+    // Ollama answers 503 when it is busy, and llama.cpp while it still loads the model.
+    402, 429, 503, 529 -> Trouble.LIMIT_REACHED
+    in 400..499 -> Trouble.REQUEST_REFUSED
+    else -> Trouble.NOT_REACHABLE
+}
+
+/** Refuses a mistyped key that cannot be sent at all, because HTTP headers only carry plain characters. */
+internal fun checkKey(key: String) {
+    if (key.any { it !in '!'..'~' }) throw AssistantUnavailable(Trouble.KEY_REFUSED, "The key contains a character that no key has")
+}
+
+private fun BetaMessage.texts(): List<String> = content().mapNotNull { it.text().orElse(null)?.text() }
 
 private fun BetaMessage.toTurn(): AssistantTurn {
     val calls = content().mapNotNull { it.toolUse().orElse(null) }.map { use ->
@@ -121,28 +184,25 @@ private fun BetaMessage.toTurn(): AssistantTurn {
         BetaStopReason.REFUSAL -> TurnEnd.DECLINED
         else -> TurnEnd.CUT_SHORT
     }
-    return AssistantTurn(text(), calls, end)
+    return AssistantTurn(texts().joinToString("\n").trim(), calls, end)
 }
 
-private fun ToolSpec.toClaude(): BetaTool {
-    val schema = inputSchema.toClaude()
-    @Suppress("UNCHECKED_CAST")
-    val properties = (inputSchema["properties"] as? JsonObject).orEmpty().let(::JsonObject).toClaude()
-    return BetaTool.builder()
-        .name(name)
-        .description(description)
-        .strict(true)
-        .inputSchema(
-            BetaTool.InputSchema.builder()
-                .properties(BetaTool.InputSchema.Properties.builder().putAllAdditionalProperties(properties).build())
-                .required((inputSchema["required"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content })
-                .putAdditionalProperty("additionalProperties", schema["additionalProperties"] ?: JsonValue.from(false))
-                .build(),
-        )
-        .build()
+/** How many fields take more than one type, which a schema says with anyOf or with a list of types. */
+private fun JsonElement.unions(): Int = when (this) {
+    is JsonObject -> values.sumOf { it.unions() } + if ("anyOf" in this || get("type") is JsonArray) 1 else 0
+    is JsonArray -> sumOf { it.unions() }
+    is JsonPrimitive -> 0
 }
+
+private fun ToolSpec.toClaude(strict: Boolean): BetaTool = BetaTool.builder()
+    .name(name)
+    .description(description)
+    .strict(strict)
+    // The SDK writes the type itself, because it is always "object".
+    .inputSchema(BetaTool.InputSchema.builder().putAllAdditionalProperties((inputSchema - "type").toClaude()).build())
+    .build()
 
 private fun ToolResult.toClaude(): BetaToolResultBlockParam =
     BetaToolResultBlockParam.builder().toolUseId(callId).content(content).isError(isError).build()
 
-private fun JsonObject.toClaude(): Map<String, JsonValue> = mapValues { (_, value) -> JsonValue.from(value.toPlain()) }
+private fun Map<String, JsonElement>.toClaude(): Map<String, JsonValue> = mapValues { (_, value) -> JsonValue.from(value.toPlain()) }
