@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.assistant
 
+import com.danielpetty.accessibilitv.core.settings.Adjustment
 import com.danielpetty.accessibilitv.core.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -50,6 +51,14 @@ class SupervisorTest {
         assertTrue(outcome.changes.isEmpty())
         assertEquals(listOf("Protection: gentle"), outcome.needAgreement.map { it.summary })
         assertTrue(model.results.single().content.startsWith("Not done yet."))
+    }
+
+    @Test
+    fun `the model knows what the TV holds down further by itself`() = runTest {
+        val model = Script(says("You can take that back on the Assistant page."))
+        val settings = Settings(adjustments = listOf(Adjustment("com.google.android.youtube.tv", onlyAds = true, db = 3.0), Adjustment("gone", onlyAds = false, db = 2.0)))
+        Supervisor(model, apps).fulfil("why is YouTube so quiet?", settings)
+        assertTrue(""""held_down_further_by_itself":["YouTube, only advertisements: 3 dB","gone: 2 dB"]""" in model.said.single(), model.said.single())
     }
 
     @Test

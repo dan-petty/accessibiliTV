@@ -2,13 +2,27 @@ package com.danielpetty.accessibilitv.home
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
+import com.danielpetty.accessibilitv.connect.Helpers
 import com.danielpetty.accessibilitv.connect.Keys
+import com.danielpetty.accessibilitv.core.assistant.AssistantCheck
+import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
+import com.danielpetty.accessibilitv.core.assistant.LoudReview
+import com.danielpetty.accessibilitv.core.assistant.Supervisor
+import com.danielpetty.accessibilitv.core.assistant.WishContext
+import com.danielpetty.accessibilitv.core.assistant.WishOutcome
+import com.danielpetty.accessibilitv.core.assistant.WishProblem
+import com.danielpetty.accessibilitv.core.assistant.Wishes
+import com.danielpetty.accessibilitv.core.assistant.asLine
+import com.danielpetty.accessibilitv.core.assistant.asProblem
+import com.danielpetty.accessibilitv.core.assistant.needsReview
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.adjusted
 import com.danielpetty.accessibilitv.core.storage.JsonFile
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.listening.Listening
@@ -16,7 +30,9 @@ import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.Secrets
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,11 +43,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.InetAddress
+import java.time.ZoneId
 
 /** Both processes of the app start with this class. Only the main one ever asks for [home]. */
 class TvApp : Application() {
@@ -59,6 +79,12 @@ class Home(private val context: Context) {
     private val allowed = MutableStateFlow(SetupState())
     private val installed = MutableStateFlow(emptyList<KnownApp>())
     private val found = MutableStateFlow(GuardMemory())
+    private val checked = MutableStateFlow<AssistantCheck?>(null)
+    private var wishing: Job? = null
+    private var nextReviewAt = 0L
+
+    @Volatile
+    private var checkedFor: Any? = null
 
     val settings: StateFlow<Settings> = chosen.asStateFlow()
 
@@ -75,6 +101,12 @@ class Home(private val context: Context) {
 
     /** What the guard has found out about apps and outputs. */
     val findings: StateFlow<GuardMemory> = found.asStateFlow()
+
+    /** What the assistant said when it was last asked who it is. Null while nobody knows. */
+    val assistantCheck: StateFlow<AssistantCheck?> = checked.asStateFlow()
+
+    /** The latest wish, and what has become of it. */
+    val wishes = Wishes(::change)
 
     init {
         scope.launch(Dispatchers.IO) { secret.value = secrets.read() }
@@ -95,10 +127,72 @@ class Home(private val context: Context) {
         secrets.write(changed).also { if (it) secret.value = changed }
     }
 
+    /**
+     * Finds out whether the assistant answers, and which models it has. What it said before counts until then, unless it
+     * [isInDoubt].
+     */
+    suspend fun checkAssistant(isInDoubt: Boolean = false) = withContext(Dispatchers.Default) {
+        val settings = chosen.value
+        val keys = secret.filterNotNull().first()
+        val asked = Triple(settings.assistant.provider, settings.hub, keys)
+        // What somebody else has said does not count at all.
+        if (isInDoubt || asked != checkedFor) checked.value = null
+        checkedFor = asked
+        val helpers = Helpers(settings, keys)
+        if (!helpers.hasAssistant) return@withContext
+        val answer = try {
+            AssistantCheck(helpers.offeredModels())
+        } catch (e: AssistantUnavailable) {
+            AssistantCheck(problem = e.trouble.asProblem)
+        }
+        if (asked == checkedFor) checked.value = answer
+    }
+
+    /**
+     * Hands a wish to the assistant, who goes on with it even when nobody looks at the screen. An earlier one that is still
+     * being worked on is given up.
+     */
+    fun wish(text: String) {
+        wishing?.cancel()
+        // Whoever shows this wish next finds it there already.
+        wishing = scope.launch(Dispatchers.Main.immediate, CoroutineStart.UNDISPATCHED) {
+            wishes.fulfil(text) { withContext(Dispatchers.IO) { ask(text) } }
+        }
+    }
+
+    private suspend fun ask(wish: String): WishOutcome {
+        val settings = chosen.value
+        val model = Helpers(settings, secret.filterNotNull().first()).assistant()
+            ?: return WishOutcome("", emptyList(), emptyList(), WishProblem.KEY_REFUSED)
+        val recent = loud.value.moments.asReversed().map { it.asLine(::label, ZoneId.systemDefault()) }
+        return Supervisor(model, installed.value).fulfil(wish, settings, WishContext(Guard.playedLast?.let(::label), recent))
+    }
+
+    /** The guard has reported a loud moment. Later it may report the same one again, when it knows more about it. */
     fun noteLoud(moment: LoudMoment) {
+        val isNew = loud.value.moments.none(moment::isSameAs)
         loud.update { it.plus(moment, chosen.value.learning.keepDays) }
         keep(files.loudLog, loud)
-        justLoud.tryEmit(moment)
+        if (isNew) justLoud.tryEmit(moment)
+        if (chosen.value.learning.adjustItself && loud.value.needsReview(System.currentTimeMillis()) && SystemClock.elapsedRealtime() >= nextReviewAt) {
+            // Whoever cannot be asked now is asked again later, and not at every loud sound.
+            nextReviewAt = SystemClock.elapsedRealtime() + REVIEW_PAUSE_MS
+            scope.launch { review() }
+        }
+    }
+
+    /** Lets the assistant look at the loud moments, and holds down further what keeps getting through. */
+    private suspend fun review() {
+        val now = System.currentTimeMillis()
+        val model = Helpers(chosen.value, secret.filterNotNull().first()).assistant() ?: return
+        val further = try {
+            LoudReview(model, ::label).of(loud.value, chosen.value, now)
+        } catch (e: AssistantUnavailable) {
+            return Unit.also { Log.i("Home", "The assistant could not look at the loud moments: ${e.trouble}") }
+        }
+        change { if (it.learning.adjustItself) it.adjusted(further) else it }
+        loud.update { it.copy(reviewedAt = now) }
+        keep(files.loudLog, loud)
     }
 
     /** Somebody has found out what the moment that began then was. */
@@ -141,11 +235,18 @@ class Home(private val context: Context) {
 
     fun label(app: String?): String = installed.value.firstOrNull { it.packageName == app }?.label ?: context.appLabel(app)
 
+    /** Where a phone in the home finds this TV. */
+    fun address(): InetAddress? = context.homeAddress()
+
     /** Opens another app, as the home screen of the TV would. */
     fun open(app: String): Boolean {
         val packages = context.packageManager
         val start = packages.getLeanbackLaunchIntentForPackage(app) ?: packages.getLaunchIntentForPackage(app) ?: return false
         context.startActivity(start)
         return true
+    }
+
+    private companion object {
+        const val REVIEW_PAUSE_MS = 3_600_000L
     }
 }

@@ -43,7 +43,6 @@ android {
     lint {
         // See targetSdk.
         disable += listOf("OldTargetApi", "ExpiredTargetSdkVersion")
-        textReport = true
     }
 
     testOptions {
@@ -74,5 +73,7 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
+    testImplementation(libs.zxing.core)
 }

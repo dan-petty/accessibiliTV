@@ -15,6 +15,8 @@ data class Settings(
     val quietHours: QuietHours = QuietHours(),
     /** Extra care for single apps, by package name. */
     val apps: Map<String, AppRule> = emptyMap(),
+    /** What the assistant holds down further by itself. */
+    val adjustments: List<Adjustment> = emptyList(),
     val learning: Learning = Learning(),
     val subtitles: Subtitles = Subtitles(),
     val assistant: Assistant = Assistant(),
@@ -25,6 +27,7 @@ data class Settings(
         ads = ads.sane(),
         quietHours = quietHours.sane(),
         apps = apps.filterKeys { it.isNotBlank() }.mapValues { it.value.sane() },
+        adjustments = adjustments.map { it.sane() }.filter { it.app.isNotBlank() && it.db > 0 }.distinctBy { it.app to it.onlyAds },
         learning = learning.sane(),
         subtitles = subtitles.sane(),
         hub = hub.sane(),
@@ -112,6 +115,30 @@ data class AppRule(
     )
 }
 
+/**
+ * Something that the assistant holds down further, without having been asked. It is kept apart from what the person has
+ * chosen, so that they can see it and take it back.
+ */
+@Serializable
+data class Adjustment(
+    /** Package name. */
+    val app: String,
+    /** Turns the advertisements of [app] down further. Otherwise it lowers the loudness limit for everything in it. */
+    val onlyAds: Boolean,
+    val db: Double,
+    /** Why, in the words of the assistant. */
+    val reason: String = "",
+    /** When it was made, in milliseconds since 1970. */
+    val at: Long = 0,
+) {
+    fun sane() = copy(db = db.within(0.0, MAX_DB))
+
+    companion object {
+        /** Any more would press on ordinary speech too. */
+        const val MAX_DB = 8.0
+    }
+}
+
 @Serializable
 data class Learning(
     /** Remember loud sounds and turn them down before they start the next time. */
@@ -119,6 +146,8 @@ data class Learning(
     val keepDays: Int = 60,
     /** Let the computer in the home listen to loud moments and say what they were. */
     val nameSounds: Boolean = false,
+    /** Let the assistant look at the loud moments now and then, and hold down further what keeps getting through. */
+    val adjustItself: Boolean = false,
 ) {
     fun sane() = copy(keepDays = keepDays.coerceIn(1, 365))
 }
@@ -191,7 +220,7 @@ data class Hub(
     val configured: Boolean get() = host.isNotBlank()
 
     fun sane() = copy(
-        host = host.trim(),
+        host = hostIn(host),
         speechPort = speechPort.coerceIn(PORTS),
         analysisPort = analysisPort.coerceIn(PORTS),
         modelPort = modelPort.coerceIn(PORTS),
@@ -199,6 +228,13 @@ data class Hub(
 
     companion object {
         val PORTS = 1..65_535
+
+        /** Somebody may have copied a whole web address. */
+        private fun hostIn(text: String): String {
+            val place = text.trim().substringAfter("://").substringBefore('/')
+            // More than one colon belongs to an IPv6 address.
+            return if (place.count { it == ':' } == 1) place.substringBefore(':') else place
+        }
     }
 }
 

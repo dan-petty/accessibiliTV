@@ -37,6 +37,46 @@ class LoudMomentTest {
     }
 
     @Test
+    fun `turning the TV down during a loud moment or right after it is noted with it`() {
+        fun reports(pauseBeforeKey: Double, steps: Int): List<LoudMoment> {
+            val tv = FakeTv(known).apply { soundDb = speechDb }
+            tv.run(5.0)
+            tv.soundDb = speechDb + 18
+            tv.run(minOf(pauseBeforeKey, 2.0))
+            if (pauseBeforeKey > 2) {
+                tv.soundDb = speechDb
+                tv.run(pauseBeforeKey - 2)
+            }
+            tv.choose(tv.step + steps)
+            tv.run(2.0)
+            tv.soundDb = speechDb
+            tv.run(20.0)
+            return tv.loudMoments
+        }
+        assertEquals(listOf(true), reports(pauseBeforeKey = 1.0, steps = -3).map { it.turnedDown }, "during it")
+        val after = reports(pauseBeforeKey = 6.0, steps = -3)
+        assertEquals(listOf(false, true), after.map { it.turnedDown }, "after it, in a second report")
+        assertEquals(after[0].copy(turnedDown = true), after[1])
+        assertEquals(listOf(false, true), reports(pauseBeforeKey = 6.0, steps = -15).map { it.turnedDown }, "muted")
+        assertEquals(listOf(false), reports(pauseBeforeKey = 6.0, steps = 3).map { it.turnedDown }, "turned up")
+        assertEquals(listOf(false), reports(pauseBeforeKey = 16.0, steps = -3).map { it.turnedDown }, "much later")
+    }
+
+    @Test
+    fun `what the guard does to the volume by itself is nobody's reaction`() {
+        val tv = FakeTv(known).apply { soundDb = speechDb }
+        tv.run(5.0)
+        tv.soundDb = speechDb + 18
+        tv.run(2.0)
+        tv.soundDb = speechDb
+        tv.run(1.5)
+        tv.tunnelled = true
+        tv.run(30.0)
+        assertTrue(tv.status.volumeLowered, "the guard has turned the TV down")
+        assertEquals(listOf(false), tv.loudMoments.map { it.turnedDown })
+    }
+
+    @Test
     fun `the checks of the guard are no loud moments`() {
         val tv = FakeTv()
         tv.run(40.0)
@@ -68,6 +108,8 @@ class LoudMomentTest {
         assertEquals("14 dB louder than speech, about 3 dB left, siren", words(3.2))
         assertEquals("14 dB louder than speech, held down to the level of speech, siren", words(-1.0))
         assertEquals("14 dB louder than speech, not held down, siren", words(14.0))
+        val reaction = LoudMoment(0, "film", loudDb = 14.0, leftDb = 3.0, durationMs = 100, turnedDown = true).inWords()
+        assertEquals("14 dB louder than speech, about 3 dB left, then somebody turned the TV down", reaction)
     }
 
     @Test
@@ -76,7 +118,17 @@ class LoudMomentTest {
         fun moment(at: Long) = LoudMoment(at, "film", loudDb = 15.0, leftDb = 2.0, durationMs = 100)
         val log = LoudLog(listOf(moment(0), moment(5 * day))).plus(moment(12 * day), keepDays = 10)
         assertEquals(listOf(5 * day, 12 * day), log.moments.map { it.at })
-        assertEquals(300, (0L..400L).fold(LoudLog()) { all, at -> all.plus(moment(at), 60) }.moments.size)
+        assertEquals(300, (0L..400L).fold(LoudLog()) { all, i -> all.plus(moment(i * 1_000), 60) }.moments.size)
         assertEquals("siren", log.named(12 * day, "siren").moments.last().what)
+    }
+
+    @Test
+    fun `a second report takes the place of the first and keeps its time and its name`() {
+        val first = LoudMoment(1_000, "film", loudDb = 15.0, leftDb = 2.0, durationMs = 100)
+        val log = LoudLog().plus(first, 60).copy(reviewedAt = 7)
+        val second = first.copy(at = 1_002, turnedDown = true)
+        val expected = LoudLog(listOf(first.copy(what = "siren", turnedDown = true)), 7)
+        assertEquals(expected, log.named(1_000, "siren").plus(second, 60))
+        assertEquals(expected, log.plus(second, 60).named(1_000, "siren"), "the name may arrive after the second report")
     }
 }

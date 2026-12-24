@@ -19,7 +19,7 @@ class GuardEngine(
     private val volume: Volume,
     private val tone: Tone,
     memory: GuardMemory = GuardMemory(),
-    /** Called after every loud moment. Its time is on the clock of [tick]. */
+    /** Called after every loud moment, and again when somebody then turns the TV down. Its time is on the clock of [tick]. */
     private val loudMoment: (LoudMoment) -> Unit = {},
     /** Called whenever there is something new to keep. */
     private val remember: (GuardMemory) -> Unit = {},
@@ -83,6 +83,7 @@ class GuardEngine(
     // Loud moments.
     private val spikes = SpikeDetector()
     private var loud: LoudMoment? = null
+    private var lastLoud: LoudMoment? = null
 
     // The checks.
     private var soundCheck: SoundCheck? = null
@@ -331,7 +332,14 @@ class GuardEngine(
         val before = loud ?: LoudMoment(now.atMs, tv.app, isAd, now.peakDb, controller.leftDb, 0)
         val moment = before.copy(isAd = before.isAd || isAd, loudDb = now.peakDb, leftDb = maxOf(before.leftDb, controller.leftDb), durationMs = now.durationMs)
         loud = moment.takeIf { finished == null }
-        if (finished != null) loudMoment(moment)
+        if (finished != null) lastLoud = moment.also(loudMoment)
+    }
+
+    /** Somebody has turned the TV down. */
+    private fun noticeReaction(nowMs: Long) {
+        loud = loud?.copy(turnedDown = true)
+        val last = lastLoud?.takeIf { loud == null && !it.turnedDown && nowMs - it.at - it.durationMs < REACTION_MS } ?: return
+        lastLoud = last.copy(turnedDown = true).also(loudMoment)
     }
 
     // ---- Volume
@@ -346,6 +354,7 @@ class GuardEngine(
 
     private fun noticeVolume(step: Int, tv: TvState, nowMs: Long) {
         if (outputCheck != null) return
+        if (seenStep.let { it != null && it > step } && step != keeper.lowered?.to) noticeReaction(nowMs)
         if (seenStep.let { it != null && it != step } && traitsOf(tv.output).volumePlace == VolumePlace.ELSEWHERE) {
             // The volume moves after all. Believing otherwise would leave the limits too high.
             volumeTaken -= tv.output
@@ -516,6 +525,9 @@ class GuardEngine(
         const val CLEAR_DROP_DB = 4.0
         const val LOUDEST_TONE_DB = -12.0
         const val SMALL_RISE_DB = 3.0
+
+        /** Long enough to find the remote control. */
+        const val REACTION_MS = 10_000L
 
         /** A new setting has reached the sound after this long. */
         const val ARRIVE_MS = 150L

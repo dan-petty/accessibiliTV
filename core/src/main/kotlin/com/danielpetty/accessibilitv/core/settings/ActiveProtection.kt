@@ -47,13 +47,14 @@ data class ActiveProtection(
 fun Settings.protectionIn(situation: Situation): ActiveProtection {
     val rule = situation.app?.let { apps[it] }
     val adAction = if (situation.isAd) rule?.adAction ?: ads.action else AdAction.LEAVE
+    fun adjusted(onlyAds: Boolean) = adjustments.filter { it.app == situation.app && it.onlyAds == onlyAds }.sumOf { it.db }
     var soften = rule?.softenDb ?: 0.0
     if (quietHours.covers(situation.minuteOfDay)) soften += quietHours.softenDb
-    if (adAction != AdAction.LEAVE) soften += rule?.adSoftenDb ?: ads.softenDb
+    if (adAction != AdAction.LEAVE) soften += (rule?.adSoftenDb ?: ads.softenDb) + adjusted(onlyAds = true)
     return ActiveProtection(
         enabled = protection.enabled,
         strength = rule?.strength ?: protection.strength,
-        extraCareDb = protection.extraCareDb,
+        extraCareDb = (protection.extraCareDb + adjusted(onlyAds = false)).within(0.0, Protection.MAX_EXTRA_CARE_DB),
         softenDb = soften.within(0.0, MAX_REDUCTION_DB),
         liftDb = protection.liftQuietSpeechDb,
         mute = adAction == AdAction.MUTE,
@@ -70,7 +71,7 @@ fun Settings.protectionIn(situation: Situation): ActiveProtection {
  * of quiet hours, so looking once in each stretch between those edges covers the whole day.
  */
 fun Settings.weakerIn(proposed: Settings): List<Situation> {
-    val everyApp = apps.keys + proposed.apps.keys + null
+    val everyApp = (apps.keys + proposed.apps.keys + (adjustments + proposed.adjustments).map { it.app }) + null
     val everyStretch = setOf(
         quietHours.startMinute, quietHours.endMinute, proposed.quietHours.startMinute, proposed.quietHours.endMinute,
     )
@@ -84,3 +85,14 @@ fun Settings.weakerIn(proposed: Settings): List<Situation> {
 /** True when moving to [proposed] could let more sound through, now or later. */
 fun Settings.isWeakenedBy(proposed: Settings): Boolean =
     weakerIn(proposed).isNotEmpty() || (learning.enabled && !proposed.learning.enabled)
+
+/** Holds these things down further, on top of what has been adjusted before, and never beyond [Adjustment.MAX_DB]. */
+fun Settings.adjusted(further: List<Adjustment>): Settings {
+    val all = adjustments.associateBy { it.app to it.onlyAds }.toMutableMap()
+    for (adjustment in further) {
+        val key = adjustment.app to adjustment.onlyAds
+        val before = all[key]?.db ?: 0.0
+        if (adjustment.db > 0 && before < Adjustment.MAX_DB) all[key] = adjustment.copy(db = before + adjustment.db)
+    }
+    return copy(adjustments = all.values.toList()).sane()
+}

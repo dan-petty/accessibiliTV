@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.connect
 
+import com.danielpetty.accessibilitv.core.assistant.OfferedModel
 import com.danielpetty.accessibilitv.core.assistant.Trouble
 import com.danielpetty.accessibilitv.core.settings.Assistant
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
@@ -79,6 +80,29 @@ class HelpersTest {
                 staysReady.cancel()
             }
         }
+    }
+
+    @Test
+    fun `the models to choose from come from whoever has been chosen`() = runBlocking {
+        assertEquals(emptyList(), Helpers(Settings(), Keys("a", "b", "c", "d")).offeredModels())
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse(body = """{"data":[{"id":"gemma"}]}"""))
+            val settings = Settings(assistant = Assistant(AssistantProvider.HOME_SERVER, model = "gone"), hub = Hub("127.0.0.1", modelPort = server.port))
+            assertEquals(listOf(OfferedModel("gemma", "gemma")), Helpers(settings, Keys(model = "own")).offeredModels())
+            assertEquals("Bearer own", server.takeRequest().headers["Authorization"])
+        }
+    }
+
+    @Test
+    fun `the page shows the models that are really used`() {
+        val offered = listOf("claude-new", ClaudeModel.DEFAULT_MODEL, ClaudeModel.QUICK_MODEL).map { OfferedModel(it, it) }
+        fun inUse(assistant: Assistant) = Helpers(Settings(assistant = assistant), Keys("a")).let { it.inUse(offered)?.id to it.inUseForSubtitles(offered)?.id }
+        assertEquals(ClaudeModel.DEFAULT_MODEL to ClaudeModel.QUICK_MODEL, inUse(Assistant(AssistantProvider.CLAUDE)))
+        assertEquals("claude-new" to null, inUse(Assistant(AssistantProvider.CLAUDE, model = "claude-new", captionModel = "claude-gone")))
+        // Without a name, a server at home takes the first one that it has.
+        assertEquals("claude-new" to "claude-new", inUse(Assistant(AssistantProvider.HOME_SERVER)))
+        assertEquals(ClaudeModel.QUICK_MODEL to ClaudeModel.QUICK_MODEL, inUse(Assistant(AssistantProvider.HOME_SERVER, model = ClaudeModel.QUICK_MODEL)))
     }
 
     @Test

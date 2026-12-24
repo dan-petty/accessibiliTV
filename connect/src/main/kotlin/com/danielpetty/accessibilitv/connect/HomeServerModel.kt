@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.connect
 import com.danielpetty.accessibilitv.core.assistant.AssistantModel
 import com.danielpetty.accessibilitv.core.assistant.AssistantTurn
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
+import com.danielpetty.accessibilitv.core.assistant.OfferedModel
 import com.danielpetty.accessibilitv.core.assistant.ToolCall
 import com.danielpetty.accessibilitv.core.assistant.ToolResult
 import com.danielpetty.accessibilitv.core.assistant.ToolSpec
@@ -102,6 +103,14 @@ class HomeServerModel(
         return if (start in 0..<end) parseObject(answer.text.substring(start..end)) else null
     }
 
+    /** Everything on the server, in its own order. Some of it may be no language model. */
+    suspend fun offered(): List<OfferedModel> {
+        val answer = exchange("/v1/models")
+        if ("data" !in answer) throw notAnAnswer(answer.toString())
+        // Ollama says null when it has none.
+        return (answer["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.string("id") }.map { OfferedModel(it, it) }
+    }
+
     private suspend fun send(messages: List<JsonObject>, details: JsonObjectBuilder.() -> Unit): ChatAnswer {
         val model = chooseModel()
         val question = buildJsonObject {
@@ -114,9 +123,7 @@ class HomeServerModel(
 
     private suspend fun chooseModel(): String = choosingModel.withLock {
         if (chosenModel.isEmpty()) {
-            val offered = exchange("/v1/models")["data"] as? JsonArray
-            chosenModel = (offered?.firstOrNull() as? JsonObject)?.string("id")
-                ?: throw AssistantUnavailable(Trouble.REQUEST_REFUSED, "The home server has no language model")
+            chosenModel = offered().firstOrNull()?.id ?: throw AssistantUnavailable(Trouble.REQUEST_REFUSED, "The home server has no language model")
         }
         chosenModel
     }

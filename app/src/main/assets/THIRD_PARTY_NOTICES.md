@@ -23,6 +23,7 @@ accessibiliTV contains work of others. Thank you to everyone who made it.
 | [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks) | Same | Standard Webhooks | MIT, see below |
 | [SLF4J](https://www.slf4j.org) | Same | QOS.ch | MIT, see below |
 | [noble-ciphers](https://github.com/paulmillr/noble-ciphers) 2.5.0 | The encryption on the page that opens on the phone | Paul Miller, Thomas Pornin | MIT, see below |
+| [ZXing](https://github.com/zxing/zxing) | The code on the TV that the phone scans | The ZXing authors | Apache 2.0, see below for parts of it |
 
 ## noble-ciphers
 
@@ -603,6 +604,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+## ZXing
+
+```text
+--------------------------------------------------------------------------------
+NOTICES FOR BARCODE4J
+--------------------------------------------------------------------------------
+
+Barcode4J
+Copyright 2002-2010 Jeremias Märki
+Copyright 2005-2006 Dietmar Bürkle
+
+Portions of this software were contributed under section 5 of the
+Apache License. Contributors are listed under:
+http://barcode4j.sourceforge.net/contributors.html
+
+--------------------------------------------------------------------------------
+NOTICES FOR JCOMMANDER
+--------------------------------------------------------------------------------
+
+Copyright 2010 Cedric Beust cedric@beust.com
 ```
 
 ## SLF4J

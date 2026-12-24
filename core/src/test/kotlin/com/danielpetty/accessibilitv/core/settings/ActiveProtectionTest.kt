@@ -43,6 +43,37 @@ class ActiveProtectionTest {
     }
 
     @Test
+    fun `what the assistant adjusts comes on top, for one app only`() {
+        val settings = Settings(ads = AdHandling(AdAction.SOFTEN, 8.0), adjustments = listOf(Adjustment(player, onlyAds = true, db = 3.0), Adjustment(player, onlyAds = false, db = 2.0)))
+        val advert = settings.protectionIn(Situation(player, isAd = true))
+        assertEquals(11.0 to 2.0, advert.softenDb to advert.extraCareDb)
+        val programme = settings.protectionIn(Situation(player))
+        assertEquals(0.0 to 2.0, programme.softenDb to programme.extraCareDb)
+        assertEquals(Settings().protectionIn(Situation("com.other", isAd = true)), settings.protectionIn(Situation("com.other", isAd = true)))
+        val leftAlone = settings.copy(ads = AdHandling(AdAction.LEAVE))
+        assertEquals(0.0, leftAlone.protectionIn(Situation(player, isAd = true)).softenDb, "whoever wants adverts left alone gets that")
+    }
+
+    @Test
+    fun `adjustments add up to a limit, and only taking one back can make anything louder`() {
+        val further = listOf(Adjustment(player, onlyAds = true, db = 3.0, reason = "a", at = 1))
+        val once = Settings().adjusted(further)
+        assertEquals(further, once.adjustments)
+        val thrice = once.adjusted(further).adjusted(listOf(Adjustment(player, onlyAds = true, db = 3.0, reason = "b", at = 2)))
+        assertEquals(listOf(Adjustment(player, onlyAds = true, db = Adjustment.MAX_DB, reason = "b", at = 2)), thrice.adjustments)
+        assertEquals(thrice, thrice.adjusted(further), "there is no more to be had")
+        assertTrue(thrice.isWeakenedBy(once))
+        assertTrue(once.isWeakenedBy(Settings()))
+
+        val random = Random(4)
+        repeat(2_000) {
+            val before = random.settings()
+            val more = List(random.nextInt(4)) { Adjustment(listOf(player, "com.other").random(random), random.nextBoolean(), random.nextDouble(-2.0, 12.0)) }
+            assertFalse(before.isWeakenedBy(before.adjusted(more)), "$more on top of $before")
+        }
+    }
+
+    @Test
     fun `a quieter change is not flagged and a louder one is`() {
         val now = Settings()
         assertFalse(now.isWeakenedBy(now))
@@ -76,7 +107,7 @@ class ActiveProtectionTest {
         repeat(400) {
             val before = random.settings()
             val after = random.settings()
-            val slow = (before.apps.keys + after.apps.keys + null).any { app ->
+            val slow = listOf(player, "com.other", "com.third", null).any { app ->
                 (0 until MINUTES_PER_DAY).any { minute ->
                     listOf(true, false).any { ad ->
                         val s = Situation(app, minute, ad)
@@ -95,6 +126,7 @@ class ActiveProtectionTest {
             ads = AdHandling(softenDb = Double.NaN),
             quietHours = QuietHours(startMinute = -60, endMinute = 5000, softenDb = 400.0),
             apps = mapOf("" to AppRule(), player to AppRule(softenDb = -5.0, adSoftenDb = Double.POSITIVE_INFINITY)),
+            adjustments = listOf(Adjustment(player, true, 99.0), Adjustment(player, true, 1.0), Adjustment("", true, 1.0), Adjustment("com.other", false, -1.0)),
             subtitles = Subtitles(speechLanguage = " ", translateTo = "", textScale = 0.0, backgroundOpacity = 7.0),
             hub = Hub(host = " 192.168.1.20 ", speechPort = 0, analysisPort = 70_000),
         ).sane()
@@ -106,10 +138,18 @@ class ActiveProtectionTest {
         assertEquals(MAX_REDUCTION_DB, wild.quietHours.softenDb)
         assertEquals(setOf(player), wild.apps.keys)
         assertEquals(AppRule(softenDb = 0.0, adSoftenDb = MAX_REDUCTION_DB), wild.apps[player])
+        assertEquals(listOf(Adjustment(player, true, Adjustment.MAX_DB)), wild.adjustments)
         assertEquals("en-US", wild.subtitles.speechLanguage)
         assertEquals(null, wild.subtitles.translateTo)
         assertEquals(Hub(host = "192.168.1.20", speechPort = 1, analysisPort = 65_535), wild.hub)
         assertEquals(wild, wild.sane(), "cleaning twice changes nothing")
+    }
+
+    @Test
+    fun `an address may have been copied from anywhere`() {
+        for (text in listOf("192.168.1.20", "http://192.168.1.20:8080/v1", "192.168.1.20:8081", " https://192.168.1.20/ ")) assertEquals("192.168.1.20", Hub(text).sane().host)
+        assertEquals("tower.local", Hub("tower.local").sane().host)
+        assertEquals("fd00::1:2", Hub("fd00::1:2").sane().host)
     }
 
     @Test
@@ -139,5 +179,6 @@ class ActiveProtectionTest {
                 adSoftenDb = if (nextBoolean()) null else nextInt(4).toDouble(),
             )
         },
+        adjustments = listOf(player, "com.other", "com.third").filter { nextInt(3) == 0 }.map { Adjustment(it, onlyAds = nextBoolean(), db = nextInt(1, 9).toDouble()) },
     )
 }

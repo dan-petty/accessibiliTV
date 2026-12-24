@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import kotlin.math.roundToInt
 
 /** What the assistant is told about the moment a wish was made. */
 data class WishContext(
@@ -16,6 +17,14 @@ data class WishContext(
 )
 
 enum class WishProblem { DECLINED, INCOMPLETE_ANSWER, TOO_MANY_STEPS, NOT_REACHABLE, KEY_REFUSED, LIMIT_REACHED, REQUEST_REFUSED }
+
+val Trouble.asProblem: WishProblem
+    get() = when (this) {
+        Trouble.NOT_REACHABLE, Trouble.TOO_SLOW -> WishProblem.NOT_REACHABLE
+        Trouble.KEY_REFUSED -> WishProblem.KEY_REFUSED
+        Trouble.LIMIT_REACHED -> WishProblem.LIMIT_REACHED
+        Trouble.REQUEST_REFUSED -> WishProblem.REQUEST_REFUSED
+    }
 
 data class WishOutcome(
     /** What to show the person, in the assistant's words. May be blank when there was a [problem]. */
@@ -78,15 +87,11 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
             }
         } catch (e: AssistantUnavailable) {
             // What was decided before the connection failed is still valid, so it is reported and not lost.
-            val problem = when (e.trouble) {
-                Trouble.NOT_REACHABLE, Trouble.TOO_SLOW -> WishProblem.NOT_REACHABLE
-                Trouble.KEY_REFUSED -> WishProblem.KEY_REFUSED
-                Trouble.LIMIT_REACHED -> WishProblem.LIMIT_REACHED
-                Trouble.REQUEST_REFUSED -> WishProblem.REQUEST_REFUSED
-            }
-            outcome("", problem)
+            outcome("", e.trouble.asProblem)
         }
     }
+
+    private fun name(app: String) = apps.firstOrNull { it.packageName == app }?.label ?: app
 
     private fun describe(wish: String, settings: Settings, context: WishContext): String = buildJsonObject {
         put("wish", wish.trim().take(MAX_WISH_LENGTH))
@@ -106,13 +111,16 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
             }
             putJsonObject("single_apps") {
                 settings.apps.forEach { (packageName, rule) ->
-                    putJsonObject(apps.firstOrNull { it.packageName == packageName }?.label ?: packageName) {
+                    putJsonObject(name(packageName)) {
                         put("strength", rule.strength?.name?.lowercase())
                         put("soften_db", rule.softenDb)
                         put("advertisements", rule.adAction?.name?.lowercase())
                         put("advertisements_soften_db", rule.adSoftenDb)
                     }
                 }
+            }
+            putJsonArray("held_down_further_by_itself") {
+                settings.adjustments.forEach { add("${name(it.app)}${if (it.onlyAds) ", only advertisements" else ""}: ${it.db.roundToInt()} dB") }
             }
             put("subtitles_on", settings.subtitles.enabled)
         }
@@ -137,6 +145,7 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
             - Some changes could let more sound through. The TV holds those back and asks the person to agree. If that is what they asked for, call the function and let the TV ask.
             - When a function returns an error, correct the call once. If it still fails, say what could not be done.
             - When a wish cannot be met with these functions, say so plainly and name the closest thing that can be done.
+            - "held_down_further_by_itself" lists what the TV has turned down on its own after looking at loud moments. No function changes that. The person can take each of them back on the page "Assistant".
             - Questions about pain, hearing or treatment belong with a doctor or an audiologist. Say so kindly and still help with the settings.
 
             Your reply is shown on the TV. Use one or two short sentences in the language of the wish. Say what is different now, going only by what the functions returned. Do not mention functions, JSON or field names.

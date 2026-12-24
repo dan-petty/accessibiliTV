@@ -40,21 +40,37 @@ import com.danielpetty.accessibilitv.connect.Helpers
 import com.danielpetty.accessibilitv.connect.Keys
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.core.settings.AssistantProvider
+import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.Home
 import com.danielpetty.accessibilitv.listening.Listening
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class Place(val title: String) {
     PROTECTION("Protection"),
     LOUD("Loud moments"),
     APPS("Apps"),
     SUBTITLES("Subtitles"),
+    ASSISTANT("Assistant"),
     SETUP("Set-up"),
     ABOUT("What to expect"),
 }
 
-/** No package has this name, because those have a dot in them. */
-private const val NOTICES = "notices"
+/**
+ * Pages that belong to a row of another one. The package name of an app stands for the page of that app, and no package has
+ * one of these names, because those have a dot in them.
+ */
+object Extra {
+    const val NOTICES = "notices"
+    const val WRITE_WISH = "write-wish"
+    const val PHONE_WISH = "phone-wish"
+    const val WISH = "wish"
+    const val HELPER = "helper"
+    const val PHONE_KEY = "phone-key"
+    const val PHONE_MODEL = "phone-model"
+}
 
 /** The places on the left, and the one that has been chosen on the right. */
 @Composable
@@ -62,18 +78,26 @@ fun MainScreen(home: Home) {
     val setup by home.setupState.collectAsStateWithLifecycle()
     val settings by home.settings.collectAsStateWithLifecycle()
     val listening by Listening.status.collectAsStateWithLifecycle()
+    val wish by home.wishes.state.collectAsStateWithLifecycle()
     var place by rememberSaveable { mutableStateOf(Place.PROTECTION) }
-    /** A page that belongs to a row of another one: that of the app with this package name, or [NOTICES]. */
-    var detail by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The pages that lead from there to the one on the screen: package names, or names from [Extra]. */
+    var path by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var insidePage by remember { mutableStateOf(false) }
     val chosen = remember { FocusRequester() }
     val page = remember { FocusRequester() }
     val pages = rememberSaveableStateHolder()
 
-    fun open(page: String?) {
+    fun go(to: List<String>) {
         // The focus waits outside while one page takes the place of another.
         chosen.requestFocus()
-        detail = page
+        (path - to.toSet()).forEach(pages::removeState)
+        path = to
+    }
+    fun open(page: String) = go(path + page)
+    fun back() = go(path.dropLast(1))
+    fun make(text: String) {
+        home.wish(text)
+        go(listOf(Extra.WISH))
     }
 
     // Back leads from a page to the list, and from there out of the app.
@@ -81,12 +105,16 @@ fun MainScreen(home: Home) {
     LaunchedEffect(Unit) { chosen.requestFocus() }
 
     Row(Modifier.fillMaxSize()) {
-        val needCare = setOfNotNull(Place.SETUP.takeUnless { setup.isComplete }, Place.SUBTITLES.takeIf { settings.subtitles.enabled && !listening.isRunning })
+        val needCare = setOfNotNull(
+            Place.SETUP.takeUnless { setup.isComplete },
+            Place.SUBTITLES.takeIf { settings.subtitles.enabled && !listening.isRunning },
+            Place.ASSISTANT.takeIf { wish?.needAgreement.orEmpty().isNotEmpty() },
+        )
         Places(place, chosen, needCare) {
-            if (it != place && detail != null) {
+            if (it != place && path.isNotEmpty()) {
                 // Whoever walks away from an app does not want to land on its row later.
-                pages.removeState(place)
-                detail = null
+                (path + place).forEach(pages::removeState)
+                path = emptyList()
             }
             place = it
         }
@@ -100,20 +128,27 @@ fun MainScreen(home: Home) {
                 .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Right) page.requestFocus() } }
                 .focusGroup(),
         ) {
-            val opened = detail
-            if (opened != null) {
-                if (opened == NOTICES) NoticesPage() else AppPlace(home, opened)
-                BackHandler { open(null) }
-            } else {
-                pages.SaveableStateProvider(place) {
-                    when (place) {
+            val opened = path.lastOrNull()
+            if (opened != null) BackHandler { back() }
+            pages.SaveableStateProvider(opened ?: place) {
+                when (opened) {
+                    null -> when (place) {
                         Place.PROTECTION -> ProtectionPlace(home)
                         Place.LOUD -> LoudPlace(home, ::open)
                         Place.APPS -> AppsPlace(home, ::open)
                         Place.SUBTITLES -> SubtitlesPlace(home)
+                        Place.ASSISTANT -> AssistantPlace(home, ::make, ::open)
                         Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
-                        Place.ABOUT -> AboutPage(home.version, onNotices = { open(NOTICES) })
+                        Place.ABOUT -> AboutPage(home.version, onNotices = { open(Extra.NOTICES) })
                     }
+                    Extra.NOTICES -> NoticesPage()
+                    Extra.WRITE_WISH -> WritePage("What should be different?", "Advertisements are too loud", ::make)
+                    Extra.PHONE_WISH -> PhoneWish(home, ::make)
+                    Extra.WISH -> WishPlace(home, ::back)
+                    Extra.HELPER -> HelperPlace(home, ::open)
+                    Extra.PHONE_KEY -> PhoneKey(home, ::back)
+                    Extra.PHONE_MODEL -> PhoneModelPlace(home, ::back)
+                    else -> AppPlace(home, opened)
                 }
             }
         }
@@ -191,9 +226,55 @@ private fun SubtitlesPlace(home: Home) {
     val guard by Guard.status.collectAsStateWithLifecycle()
     val settings by home.settings.collectAsStateWithLifecycle()
     val keys by home.keys.collectAsStateWithLifecycle()
-    val hasAssistant = remember(settings.assistant, settings.hub, keys) { Helpers(settings, keys ?: Keys()).hasAssistant }
     val context = LocalContext.current
-    SubtitlesPage(status, guardRuns = guard != null, hasAssistant, settings, home::label, onAsk = { Listening.ask(context) }, home::change)
+    SubtitlesPage(status, guardRuns = guard != null, helpers(settings, keys).hasAssistant, settings, home::label, onAsk = { Listening.ask(context) }, home::change)
+}
+
+@Composable
+private fun AssistantPlace(home: Home, onWish: (String) -> Unit, onOpen: (String) -> Unit) {
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val keys by home.keys.collectAsStateWithLifecycle()
+    val check by home.assistantCheck.collectAsStateWithLifecycle()
+    val wish by home.wishes.state.collectAsStateWithLifecycle()
+    CheckAssistant(home, settings, keys)
+    AssistantPage(settings, helpers(settings, keys), check, wish, home::label, onWish, onOpen, home::change)
+}
+
+@Composable
+private fun HelperPlace(home: Home, onOpen: (String) -> Unit) {
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val keys by home.keys.collectAsStateWithLifecycle()
+    val check by home.assistantCheck.collectAsStateWithLifecycle()
+    CheckAssistant(home, settings, keys)
+    HelperPage(
+        settings,
+        helpers(settings, keys),
+        check,
+        hasClaudeKey = keys?.claude.orEmpty().isNotBlank(),
+        onOpen = onOpen,
+        onForgetKey = { home.scope.launch { home.changeKeys { it.with(claude = "") } } },
+        onCheck = { home.scope.launch { home.checkAssistant(isInDoubt = true) } },
+        change = home::change,
+    )
+}
+
+@Composable
+private fun helpers(settings: Settings, keys: Keys?) = remember(settings, keys) { Helpers(settings, keys ?: Keys()) }
+
+/** Asks once for everybody that is chosen, but not while somebody only walks past this page. */
+@Composable
+private fun CheckAssistant(home: Home, settings: Settings, keys: Keys?) = LaunchedEffect(settings.assistant.provider, settings.hub, keys) {
+    delay(300)
+    home.checkAssistant()
+}
+
+@Composable
+private fun WishPlace(home: Home, onBack: () -> Unit) {
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val wish by home.wishes.state.collectAsStateWithLifecycle()
+    // It is gone after it was taken back, and after Android has ended the app in the meantime.
+    val state = wish ?: return LaunchedEffect(Unit) { onBack() }
+    WishPage(state, atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER, settings, onAgree = home.wishes::agree, onUndo = home.wishes::undo)
 }
 
 @Composable

@@ -1,0 +1,138 @@
+package com.danielpetty.accessibilitv.core.assistant
+
+import com.danielpetty.accessibilitv.core.guard.Mood
+import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class WishesTest {
+    private val settings = MutableStateFlow(Settings())
+    private val wishes = Wishes { edit -> settings.update(edit) }
+    private val state get() = wishes.state.value!!
+
+    private val quieterAds = SettingsChange("Advertisements: turned down by 14 dB") { it.copy(ads = it.ads.copy(softenDb = 14.0)) }
+    private val mutedAds = SettingsChange("Advertisements: muted") { it.copy(ads = it.ads.copy(action = AdAction.MUTE)) }
+    private val gentle = SettingsChange("Protection: gentle") { it.copy(protection = it.protection.copy(strength = Strength.GENTLE)) }
+
+    private fun outcome(vararg changes: SettingsChange, ask: List<SettingsChange> = emptyList(), problem: WishProblem? = null) =
+        WishOutcome("Here you are.", changes.toList(), ask, problem)
+
+    @Test
+    fun `a wish changes what is safe, says so, and can be undone`() = runTest {
+        wishes.fulfil("adverts are too loud") { outcome(quieterAds, mutedAds) }
+        assertEquals(14.0 to AdAction.MUTE, settings.value.ads.softenDb to settings.value.ads.action)
+        assertEquals(listOf(quieterAds.summary, mutedAds.summary), state.done)
+        assertEquals("Here you are.", state.reply)
+        assertEquals(Mood.GOOD, state.headline(atHome = false).mood)
+        assertTrue(state.canBeUndone(settings.value))
+        wishes.undo()
+        assertEquals(Settings(), settings.value)
+        assertNull(wishes.state.value)
+    }
+
+    @Test
+    fun `what could let more sound through waits for the person`() = runTest {
+        wishes.fulfil("more drama, but quieter adverts") { outcome(quieterAds, ask = listOf(gentle)) }
+        assertEquals(Strength.STANDARD, settings.value.protection.strength)
+        assertEquals("Do you agree?", state.headline(atHome = false).title)
+        wishes.agree(state.needAgreement.single())
+        assertEquals(Strength.GENTLE, settings.value.protection.strength)
+        assertEquals(listOf(quieterAds.summary, gentle.summary), state.done)
+        assertTrue(state.needAgreement.isEmpty())
+        wishes.agree(gentle)
+        assertEquals(2, state.done.size, "agreeing twice does nothing more")
+        wishes.undo()
+        assertEquals(Settings(), settings.value, "one undo leads back to where the wish began")
+    }
+
+    @Test
+    fun `a change that has become a weakening in the meantime waits as well`() = runTest {
+        wishes.fulfil("quieter adverts") {
+            settings.update { it.copy(ads = it.ads.copy(softenDb = 20.0)) }
+            outcome(quieterAds)
+        }
+        assertEquals(20.0, settings.value.ads.softenDb)
+        assertEquals(listOf(quieterAds), state.needAgreement)
+        assertTrue(state.done.isEmpty())
+        assertFalse(state.canBeUndone(Settings()))
+    }
+
+    @Test
+    fun `nothing is undone once something else has been changed`() = runTest {
+        wishes.fulfil("quieter adverts") { outcome(quieterAds) }
+        settings.update { it.copy(subtitles = it.subtitles.copy(enabled = true)) }
+        val now = settings.value
+        assertFalse(state.canBeUndone(now))
+        wishes.undo()
+        assertEquals(now, settings.value)
+    }
+
+    @Test
+    fun `an agreement given after other changes can be taken back by itself`() = runTest {
+        wishes.fulfil("more drama, but quieter adverts") { outcome(quieterAds, ask = listOf(gentle)) }
+        settings.update { it.copy(subtitles = it.subtitles.copy(enabled = true)) }
+        val before = settings.value
+        wishes.agree(gentle)
+        assertTrue(state.canBeUndone(settings.value))
+        wishes.undo()
+        assertEquals(before, settings.value)
+    }
+
+    @Test
+    fun `another wish takes the place of one that is still being worked on`() = runTest {
+        val first = CompletableDeferred<WishOutcome>()
+        val second = CompletableDeferred<WishOutcome>()
+        launch { wishes.fulfil("quieter adverts") { first.await() } }
+        runCurrent()
+        assertEquals("One moment", state.headline(atHome = false).title)
+        // Somebody has lost patience and says the same again.
+        launch { wishes.fulfil("quieter adverts") { second.await() } }
+        runCurrent()
+        first.complete(outcome(quieterAds))
+        runCurrent()
+        assertTrue(state.isBusy)
+        assertEquals(Settings(), settings.value)
+        second.complete(outcome(mutedAds))
+        runCurrent()
+        assertEquals(listOf(mutedAds.summary), state.done)
+    }
+
+    @Test
+    fun `whatever goes wrong, the next wish can be made`() = runTest {
+        assertFailsWith<IllegalStateException> { wishes.fulfil("first") { error("a bug") } }
+        assertFalse(state.isBusy)
+        assertEquals(WishProblem.INCOMPLETE_ANSWER, state.problem)
+        val job = launch { wishes.fulfil("second") { CompletableDeferred<WishOutcome>().await() } }
+        runCurrent()
+        job.cancel()
+        runCurrent()
+        assertFalse(state.isBusy)
+    }
+
+    @Test
+    fun `every problem is explained, whoever was asked, and what was done before it stays visible`() = runTest {
+        for (problem in WishProblem.entries) {
+            settings.value = Settings()
+            wishes.fulfil("quieter adverts") { outcome(quieterAds, problem = problem) }
+            assertEquals(listOf(quieterAds.summary), state.done)
+            for (atHome in listOf(true, false)) {
+                val headline = state.headline(atHome)
+                assertEquals(Mood.CARE, headline.mood)
+                assertFalse(atHome && "Claude" in headline.title + headline.detail, "$headline")
+                assertFalse(!atHome && "computer" in headline.title + headline.detail, "$headline")
+            }
+        }
+    }
+}

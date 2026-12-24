@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.connect
 
 import com.danielpetty.accessibilitv.core.assistant.AssistantTurn
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
+import com.danielpetty.accessibilitv.core.assistant.OfferedModel
 import com.danielpetty.accessibilitv.core.assistant.ToolCall
 import com.danielpetty.accessibilitv.core.assistant.ToolResult
 import com.danielpetty.accessibilitv.core.assistant.ToolSpec
@@ -403,6 +404,39 @@ class ClaudeModelTest {
         repeat(3) { server.enqueue(failure(429, "Retry-After", "86400")) }
         assertEquals(Trouble.LIMIT_REACHED, troubleOf(claude()))
         assertEquals(4_000, currentTime, "milliseconds between the three attempts")
+    }
+
+    @Test
+    fun `the models to choose from are those that can do what is asked here`() = runTest {
+        fun support(yes: Boolean) = """{"supported": $yes}"""
+        fun model(name: String, effort: Boolean = true, json: Boolean = true, lifecycle: String = "active") = """
+            {
+              "type": "model", "id": "claude-$name", "display_name": "Claude $name", "created_at": "2026-12-01T00:00:00Z", "lifecycle": "$lifecycle",
+              "capabilities": {
+                "structured_outputs": ${support(json)},
+                "effort": {"supported": $effort, "low": ${support(effort)}, "medium": ${support(effort)}, "high": ${support(effort)}, "max": ${support(effort)}}
+              }
+            }
+        """
+        val models = listOf(model("new"), model("old", effort = false), model("plain", json = false), model("leaving", lifecycle = "deprecated"), model("small"))
+        val unknown = """{"type": "model", "id": "claude-next", "display_name": "Claude next", "created_at": "2027-01-01T00:00:00Z", "capabilities": null}"""
+        server.enqueue(MockResponse(headers = headersOf("Content-Type", "application/json"), body = """{"data": [${(models + unknown).joinToString()}], "has_more": false, "first_id": "claude-new", "last_id": "claude-next"}"""))
+
+        assertEquals(listOf(OfferedModel("claude-new", "Claude new"), OfferedModel("claude-small", "Claude small"), OfferedModel("claude-next", "Claude next")), claude().offered())
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/v1/models", request.target.substringBefore('?'))
+    }
+
+    @Test
+    fun `asking for the models shows whether the key works`() = runTest {
+        server.enqueue(failure(401))
+        assertEquals(Trouble.KEY_REFUSED, assertFailsWith<AssistantUnavailable> { claude().offered() }.trouble)
+        assertEquals(Trouble.KEY_REFUSED, assertFailsWith<AssistantUnavailable> { claude(key = "kéy").offered() }.trouble)
+        server.enqueue(MockResponse(headers = headersOf("Content-Type", "text/html"), body = "<html>Sign in to the hotel</html>"))
+        assertEquals(Trouble.NOT_REACHABLE, assertFailsWith<AssistantUnavailable> { claude().offered() }.trouble)
+        server.close()
+        assertEquals(Trouble.NOT_REACHABLE, assertFailsWith<AssistantUnavailable> { claude().offered() }.trouble)
     }
 
     @Test

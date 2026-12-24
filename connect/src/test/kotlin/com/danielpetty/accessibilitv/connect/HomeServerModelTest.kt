@@ -434,6 +434,16 @@ class HomeServerModelTest {
     }
 
     @Test
+    fun `everything on the server can be chosen`() = runTest {
+        server.enqueue(MockResponse(body = """{"object": "list", "data": [{"id": "gemma"}, {"object": "model"}, {"id": "whisper"}]}"""))
+        assertEquals(listOf("gemma", "whisper"), homeModel(token = "secret").offered().map { it.id })
+        val request = server.takeRequest()
+        assertEquals("/v1/models" to "Bearer secret", request.target to request.headers["Authorization"])
+        server.enqueue(MockResponse(body = """{"error": "this is a printer"}"""))
+        assertEquals(Trouble.NOT_REACHABLE, assertFailsWith<AssistantUnavailable> { homeModel().offered() }.trouble)
+    }
+
+    @Test
     fun `a server without any model cannot be asked`() = runTest {
         for (list in listOf("""{"object": "list", "data": []}""", """{"object": "list", "data": null}""")) {
             server.enqueue(MockResponse(body = list))

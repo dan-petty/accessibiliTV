@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
@@ -188,11 +189,11 @@ fun StepRow(title: String, detail: String? = null, value: Int, range: IntRange, 
     }
 }
 
-/** One of many, to go through with two buttons. After the last comes the first. */
+/** One of many, to go through with two buttons. After the last comes the first. The [width] is that of the longest label. */
 @Composable
-fun <T> PickRow(title: String, detail: String? = null, choices: List<Choice<T>>, chosen: T, onChoose: (T) -> Unit) {
+fun <T> PickRow(title: String, detail: String? = null, choices: List<Choice<T>>, chosen: T, width: Dp = 184.dp, onChoose: (T) -> Unit) {
     val index = choices.indexOfFirst { it.value == chosen }
-    fun choose(by: Int) = onChoose(choices[(index + by).mod(choices.size)].value)
+    fun choose(by: Int) = onChoose(choices[if (index < 0) 0 else (index + by).mod(choices.size)].value)
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +201,7 @@ fun <T> PickRow(title: String, detail: String? = null, choices: List<Choice<T>>,
     ) {
         RowText(title, detail, Modifier.weight(1f).padding(end = 16.dp))
         Pill("\u2039", Modifier.semantics { contentDescription = "$title: previous" }) { choose(-1) }
-        Text(choices.getOrNull(index)?.label.orEmpty(), Modifier.width(184.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        Text(choices.getOrNull(index)?.label.orEmpty(), Modifier.width(width), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
         Pill("\u203A", Modifier.semantics { contentDescription = "$title: next" }) { choose(1) }
     }
 }
@@ -250,7 +251,7 @@ fun Pill(text: String, modifier: Modifier = Modifier, selected: Boolean = false,
 }
 
 @Composable
-private fun Tick() {
+fun Tick() {
     val color = LocalContentColor.current
     Canvas(Modifier.size(width = 14.dp, height = 11.dp)) {
         val line = Path().apply {

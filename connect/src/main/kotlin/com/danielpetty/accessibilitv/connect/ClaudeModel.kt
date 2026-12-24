@@ -16,9 +16,12 @@ import com.anthropic.models.beta.messages.BetaTool
 import com.anthropic.models.beta.messages.BetaToolResultBlockParam
 import com.anthropic.models.beta.messages.BetaUserMessageParam
 import com.anthropic.models.beta.messages.MessageCreateParams
+import com.anthropic.models.models.ModelInfo
+import com.anthropic.models.models.ModelListParams
 import com.danielpetty.accessibilitv.core.assistant.AssistantModel
 import com.danielpetty.accessibilitv.core.assistant.AssistantTurn
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
+import com.danielpetty.accessibilitv.core.assistant.OfferedModel
 import com.danielpetty.accessibilitv.core.assistant.ToolCall
 import com.danielpetty.accessibilitv.core.assistant.ToolResult
 import com.danielpetty.accessibilitv.core.assistant.ToolSpec
@@ -91,6 +94,18 @@ class ClaudeModel(
         return answer.texts().lastOrNull()?.let(::parseObject)
     }
 
+    /**
+     * The models that this key may use and that can do what is asked of them here, newest first. The question costs nothing,
+     * so it also shows whether the key works.
+     */
+    suspend fun offered(): List<OfferedModel> {
+        checkKey(apiKey)
+        return translated {
+            val page = client.async().models().list(ModelListParams.builder().limit(MOST_MODELS).build()).await()
+            page.items().filter { it.canHelp() }.map { OfferedModel(it.id(), it.displayName()) }
+        }
+    }
+
     private fun newRequest(instructions: String, format: JsonObject?): MessageCreateParams.Builder {
         val output = BetaOutputConfig.builder().effort(if (care == Care.QUICK) BetaOutputConfig.Effort.LOW else BetaOutputConfig.Effort.MEDIUM)
         if (format != null) {
@@ -120,9 +135,12 @@ class ClaudeModel(
         return sendOnce(request)
     }
 
-    private suspend fun sendOnce(request: MessageCreateParams): BetaMessage = try {
-        // Reading the answer fails when something else sent it, for example the sign-in page of a hotel network.
-        client.async().beta().messages().create(request).await().also { it.toTurn() }
+    private suspend fun sendOnce(request: MessageCreateParams): BetaMessage =
+        translated { client.async().beta().messages().create(request).await().also { it.toTurn() } }
+
+    /** The answer has to be read inside of [ask]. That fails when something else sent it, for example the sign-in page of a hotel network. */
+    private inline fun <T> translated(ask: () -> T): T = try {
+        ask()
     } catch (e: AnthropicServiceException) {
         throw AssistantUnavailable(troubleBehind(e.statusCode()), e.message ?: "Claude answered with status ${e.statusCode()}", e)
     } catch (e: AnthropicException) {
@@ -136,6 +154,7 @@ class ClaudeModel(
         const val QUICK_MODEL = "claude-haiku-5-5"
 
         private const val MAX_TOKENS = 8_000L
+        private const val MOST_MODELS = 100L
 
         /**
          * How many fields may take more than one type, such as a number or null, in all strict functions of a request
@@ -155,6 +174,13 @@ class ClaudeModel(
             "claude-sonnet-5-5", "claude-sonnet-5-6",
         )
     }
+}
+
+/** Older models refuse some of the settings that every request here has. */
+private fun ModelInfo.canHelp(): Boolean {
+    val known = _lifecycle().asKnown().orElse(ModelInfo.Lifecycle.ACTIVE)
+    val can = capabilities().orElse(null)
+    return known == ModelInfo.Lifecycle.ACTIVE && (can == null || can.effort().supported() && can.structuredOutputs().supported())
 }
 
 /** What a refusal with this HTTP status means for the person. */

@@ -13,6 +13,7 @@ tv-material = "1.1.0"
 vosk = "0.3.75"
 # Later versions of the model are empty.
 vosk-model = "0.3.45"
+zxing = "3.5.4"
 
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -32,6 +33,7 @@ robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectr
 tv-material = { module = "androidx.tv:tv-material", version.ref = "tv-material" }
 vosk-android = { module = "com.alphacephei:vosk-android", version.ref = "vosk" }
 vosk-model-en = { module = "com.alphacephei:vosk-model-en", version.ref = "vosk-model" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

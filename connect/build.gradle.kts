@@ -18,6 +18,7 @@ dependencies {
     api(project(":core"))
     api(libs.okhttp)
     implementation(libs.anthropic.java)
+    implementation(libs.zxing.core)
     testImplementation(kotlin("test-junit5"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)

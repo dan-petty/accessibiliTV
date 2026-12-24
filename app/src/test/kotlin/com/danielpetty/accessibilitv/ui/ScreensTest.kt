@@ -1,27 +1,13 @@
 package com.danielpetty.accessibilitv.ui
 
-import android.view.View
-import androidx.activity.ComponentActivity
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.test.ComposeUiTestConfig
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import com.danielpetty.accessibilitv.core.ads.AdPattern
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.Coverage
@@ -38,27 +24,12 @@ import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.SetupState
 import com.danielpetty.accessibilitv.home.home
-import com.danielpetty.accessibilitv.savePicture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
-/** Goes through the screens with the keys of a remote control, and leaves a picture of each in build/pictures. */
-@OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
-@RunWith(RobolectricTestRunner::class)
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w960dp-h540dp-xlarge-long-notround-television-xhdpi-keyshidden-dpad")
-class ScreensTest {
-    @get:Rule
-    val rule = createAndroidComposeRule<ComponentActivity>(ComposeUiTestConfig(inputMode = InputMode.Keyboard))
-
-    private lateinit var view: View
+class ScreensTest : RemoteControl() {
     private val working = GuardStatus(coverage = Coverage.PROTECTED, playing = true, app = "tv.example.films", output = "HDMI ARC", loudnessDb = 7.0, gainDb = -5.0)
 
     @Test
@@ -312,36 +283,5 @@ class ScreensTest {
         picture("about")
         press(Key.DirectionDown, times = 7)
         picture("about-end")
-    }
-
-    private fun show(content: @Composable () -> Unit) = rule.setContent {
-        view = LocalView.current
-        AppTheme(content)
-    }
-
-    private fun focused() = rule.onNode(isFocused())
-
-    private fun back() {
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.waitForIdle()
-    }
-
-    private fun press(key: Key, times: Int = 1) = repeat(times) {
-        rule.onRoot().performKeyInput { pressKey(key) }
-        rule.waitForIdle()
-    }
-
-    /** Walks down until the row or button with this text or description has the focus. */
-    private fun focus(name: String) {
-        repeat(20) {
-            if (rule.onAllNodes(isFocused() and (hasText(name, substring = true) or hasContentDescription(name))).fetchSemanticsNodes().isNotEmpty()) return
-            press(if (rule.onAllNodes(isFocused()).fetchSemanticsNodes().isEmpty()) Key.Tab else Key.DirectionDown)
-        }
-        rule.onNode(hasText(name, substring = true) or hasContentDescription(name)).assertIsFocused()
-    }
-
-    private fun picture(name: String) {
-        rule.waitForIdle()
-        rule.runOnUiThread { view.rootView.let { savePicture(name, it.width, it.height, it::draw) } }
     }
 }
