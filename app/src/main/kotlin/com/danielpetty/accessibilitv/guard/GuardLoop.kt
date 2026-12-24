@@ -15,6 +15,7 @@ import com.danielpetty.accessibilitv.core.guard.GuardController
 import com.danielpetty.accessibilitv.core.guard.GuardEngine
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.guard.TvState
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.storage.JsonFile
@@ -33,6 +34,8 @@ class GuardLoop(
     private val files: AppFiles,
     /** Called after every step, on the thread of the guard. */
     private val onStatus: (GuardStatus) -> Unit,
+    /** Called after every loud moment, on the thread of the guard. */
+    private val onLoud: (LoudMoment) -> Unit,
 ) {
     private val thread = HandlerThread("guard", Process.THREAD_PRIORITY_AUDIO).apply { start() }
     private val handler = Handler(thread.looper)
@@ -187,7 +190,11 @@ class GuardLoop(
         handler.post(ticker)
     }
 
-    private fun engineWith(memory: GuardMemory) = GuardEngine(effect, meter, volume, tone, memory) { write(files.guardMemory, it) }
+    private fun engineWith(memory: GuardMemory) = GuardEngine(
+        effect, meter, volume, tone, memory,
+        loudMoment = { onLoud(it.copy(at = System.currentTimeMillis() - now() + it.at)) },
+        remember = { write(files.guardMemory, it) },
+    )
 
     /** Storage can be slow while a film is being loaded, and the guard must not wait for it. */
     private fun <T> write(file: JsonFile<T>, value: T) = writer.execute {

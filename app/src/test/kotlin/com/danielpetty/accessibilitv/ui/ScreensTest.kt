@@ -29,6 +29,7 @@ import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
@@ -64,10 +65,8 @@ class ScreensTest {
         focused().assertTextContains("Protection", substring = true)
         picture("not-switched-on")
 
-        press(Key.DirectionDown)
-        focused().assertTextContains("Apps", substring = true)
-        press(Key.DirectionDown)
-        focused().assertTextContains("Set-up", substring = true)
+        focus("Apps")
+        focus("Set-up")
         rule.onNodeWithText("4. Turn surround sound off").assertExists()
 
         press(Key.DirectionRight)
@@ -148,6 +147,27 @@ class ScreensTest {
         picture("apps")
         press(Key.DirectionCenter)
         assertEquals(films, opened)
+    }
+
+    @Test
+    fun `a loud moment leads to its app and back to the same row`() {
+        val home = rule.activity.home
+        home.forgetLoud()
+        listOf("tv.example.films", "tv.example.clips", "tv.example.news").forEachIndexed { i, app ->
+            home.noteLoud(LoudMoment(1_800_000_000_000 + i * 60_000, app, isAd = i == 1, loudDb = 14.0 + i, leftDb = 1.0 + 2 * i, durationMs = 900, what = if (i == 1) "siren" else null))
+        }
+        show { MainScreen(home) }
+        focus("Loud moments")
+        press(Key.DirectionRight)
+        press(Key.DirectionDown)
+        focused().assertTextContains("15 dB louder than speech, about 3 dB left, siren", substring = true)
+        picture("loud")
+        press(Key.DirectionCenter)
+        focused().assertTextContains("Check the sound", substring = true)
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        focused().assertTextContains("siren", substring = true)
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        focused().assertTextContains("Loud moments", substring = true)
     }
 
     @Test

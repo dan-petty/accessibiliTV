@@ -21,22 +21,24 @@ data class LoudMoment(
 ) {
     /** For the screen and for the assistant, for example "17 dB louder than speech, about 4 dB left, siren". */
     fun inWords(): String {
-        val left = if (leftDb < 1) "held down to the level of speech" else "about ${leftDb.roundToInt()} dB left"
-        return listOfNotNull("${loudDb.roundToInt()} dB louder than speech", left.takeIf { loudDb - leftDb >= 1 }, what).joinToString()
+        val left = when {
+            loudDb - leftDb < 1 -> "not held down"
+            leftDb < 1 -> "held down to the level of speech"
+            else -> "about ${leftDb.roundToInt()} dB left"
+        }
+        return listOfNotNull("${loudDb.roundToInt()} dB louder than speech", left, what).joinToString()
     }
 }
 
-/** The latest loud moments, oldest first. */
+/** The latest loud moments, oldest first. No two began at the same time. */
 @Serializable
 data class LoudLog(val moments: List<LoudMoment> = emptyList()) {
     fun plus(moment: LoudMoment, keepDays: Int): LoudLog =
-        LoudLog((moments + moment).filter { moment.at - it.at <= keepDays * MS_PER_DAY }.takeLast(MOST))
+        LoudLog((moments.filter { it.at != moment.at && moment.at - it.at <= keepDays * MS_PER_DAY } + moment).takeLast(MOST))
 
     /** A computer in the home has listened to the moment that began then. */
     fun named(at: Long, what: String) = LoudLog(moments.map { if (it.at == at) it.copy(what = what) else it })
-
-    private companion object {
-        const val MOST = 300
-        const val MS_PER_DAY = 86_400_000L
-    }
 }
+
+private const val MOST = 300
+private const val MS_PER_DAY = 86_400_000L

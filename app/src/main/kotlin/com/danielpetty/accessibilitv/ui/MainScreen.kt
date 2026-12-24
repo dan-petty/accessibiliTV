@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -31,12 +33,14 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.SelectableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.home.Guard
 import com.danielpetty.accessibilitv.home.Home
 
 enum class Place(val title: String) {
     PROTECTION("Protection"),
+    LOUD("Loud moments"),
     APPS("Apps"),
     SETUP("Set-up"),
     ABOUT("What to expect"),
@@ -47,21 +51,39 @@ enum class Place(val title: String) {
 fun MainScreen(home: Home) {
     val setup by home.setupState.collectAsStateWithLifecycle()
     var place by rememberSaveable { mutableStateOf(Place.PROTECTION) }
+    /** Package name of the app whose own page is open. */
+    var openApp by rememberSaveable { mutableStateOf<String?>(null) }
     var insidePage by remember { mutableStateOf(false) }
     val chosen = remember { FocusRequester() }
+    val page = remember { FocusRequester() }
+    val pages = rememberSaveableStateHolder()
 
     // Back leads from a page to the list, and from there out of the app.
     BackHandler(enabled = insidePage) { chosen.requestFocus() }
     LaunchedEffect(Unit) { chosen.requestFocus() }
 
     Row(Modifier.fillMaxSize()) {
-        Places(place, chosen, needsCare = if (setup.isComplete) null else Place.SETUP, onChoose = { place = it })
-        Box(Modifier.weight(1f).fillMaxHeight().onFocusChanged { insidePage = it.hasFocus }) {
-            when (place) {
-                Place.PROTECTION -> ProtectionPlace(home)
-                Place.APPS -> AppsPlace(home)
-                Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { place = Place.APPS })
-                Place.ABOUT -> AboutPage()
+        Places(place, chosen, needsCare = if (setup.isComplete) null else Place.SETUP) {
+            if (it != place) openApp = null
+            place = it
+        }
+        Box(Modifier.weight(1f).fillMaxHeight().focusRequester(page).onFocusChanged { insidePage = it.hasFocus }) {
+            val app = openApp
+            if (app != null) {
+                AppPlace(home, app)
+                BackHandler { openApp = null }
+                // The page underneath knows which row was pressed.
+                DisposableEffect(Unit) { onDispose { if (openApp == null && insidePage) page.requestFocus() } }
+            } else {
+                pages.SaveableStateProvider(place) {
+                    when (place) {
+                        Place.PROTECTION -> ProtectionPlace(home)
+                        Place.LOUD -> LoudPlace(home) { openApp = it }
+                        Place.APPS -> AppsPlace(home) { openApp = it }
+                        Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { place = Place.APPS })
+                        Place.ABOUT -> AboutPage()
+                    }
+                }
             }
         }
     }
@@ -118,33 +140,40 @@ private fun ProtectionPlace(home: Home) {
 }
 
 @Composable
-private fun AppsPlace(home: Home) {
+private fun LoudPlace(home: Home, onOpen: (String) -> Unit) {
+    val log by home.loudLog.collectAsStateWithLifecycle()
+    LoudPage(log, home::label, onOpen, onForget = home::forgetLoud)
+}
+
+@Composable
+private fun AppsPlace(home: Home, onOpen: (String) -> Unit) {
     val apps by home.apps.collectAsStateWithLifecycle()
     val settings by home.settings.collectAsStateWithLifecycle()
     val findings by home.findings.collectAsStateWithLifecycle()
     val status by Guard.status.collectAsStateWithLifecycle()
-    var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val app = apps.firstOrNull { it.packageName == open }
-    if (app == null) {
-        AppsPage(apps, settings, findings, output = status?.output, onOpen = { open = it.packageName })
-    } else {
-        BackHandler { open = null }
-        AppPage(
-            app = app,
-            rule = settings.apps[app.packageName],
-            findings = findings,
-            output = status?.output,
-            canCheck = status != null,
-            onRule = { rule -> home.change { it.copy(apps = if (rule == null) it.apps - app.packageName else it.apps + (app.packageName to rule)) } },
-            onCheck = { if (Guard.tell(ToGuard.CheckSound(app.packageName))) home.open(app.packageName) },
-            onAdBreaks = {
-                Guard.tell(ToGuard.HasAdBreaks(app.packageName, it))
-                home.lookSoon()
-            },
-            onForget = {
-                Guard.tell(ToGuard.ForgetApp(app.packageName))
-                home.lookSoon()
-            },
-        )
-    }
+    AppsPage(apps, settings, findings, output = status?.output) { onOpen(it.packageName) }
+}
+
+@Composable
+private fun AppPlace(home: Home, app: String) {
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val findings by home.findings.collectAsStateWithLifecycle()
+    val status by Guard.status.collectAsStateWithLifecycle()
+    AppPage(
+        app = KnownApp(home.label(app), app),
+        rule = settings.apps[app],
+        findings = findings,
+        output = status?.output,
+        canCheck = status != null,
+        onRule = { rule -> home.change { it.copy(apps = if (rule == null) it.apps - app else it.apps + (app to rule)) } },
+        onCheck = { if (Guard.tell(ToGuard.CheckSound(app))) home.open(app) },
+        onAdBreaks = {
+            Guard.tell(ToGuard.HasAdBreaks(app, it))
+            home.lookSoon()
+        },
+        onForget = {
+            Guard.tell(ToGuard.ForgetApp(app))
+            home.lookSoon()
+        },
+    )
 }

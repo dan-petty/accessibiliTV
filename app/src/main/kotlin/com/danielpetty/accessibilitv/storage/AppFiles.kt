@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.storage
 
 import android.content.Context
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.OwedSound
 import com.danielpetty.accessibilitv.core.settings.Settings
@@ -15,6 +16,9 @@ class AppFiles(context: Context) {
 
     /** What the person has chosen. Written by the main process. */
     val settings = JsonFile(File(folder, "settings.json"), Settings.serializer()) { Settings() }
+
+    /** The latest loud moments. Written by the main process. */
+    val loudLog = JsonFile(File(folder, "loud.json"), LoudLog.serializer()) { LoudLog() }
 
     /** What the guard has found out. Written by the guard. */
     val guardMemory = JsonFile(File(folder, "guard.json"), GuardMemory.serializer()) { GuardMemory() }

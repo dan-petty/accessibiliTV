@@ -58,6 +58,7 @@ class KeeperService : Service() {
         handler.postDelayed(guardSilent, SILENT_MS)
         when (val said = message.text?.let(FromGuard::decode)) {
             is FromGuard.Status -> Guard.heard(said.status)
+            is FromGuard.Loud -> home.noteLoud(said.moment)
             is FromGuard.Goodbye -> {
                 keep(note.copy(guardWanted = false))
                 disconnect()

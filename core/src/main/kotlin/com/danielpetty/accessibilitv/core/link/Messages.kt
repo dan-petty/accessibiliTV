@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.link
 
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
@@ -47,6 +48,10 @@ sealed interface FromGuard {
     /** Comes at least once every few seconds. When it stops coming, the guard is gone. */
     @Serializable
     data class Status(val status: GuardStatus) : FromGuard
+
+    /** Something was loud and is over now. */
+    @Serializable
+    data class Loud(val moment: LoudMoment) : FromGuard
 
     /** The person has switched the guard off, so nobody needs to bring it back. */
     @Serializable

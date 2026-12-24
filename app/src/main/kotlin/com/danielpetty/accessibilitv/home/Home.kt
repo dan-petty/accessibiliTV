@@ -5,7 +5,10 @@ import android.content.Context
 import android.util.Log
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.LoudLog
+import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.storage.JsonFile
 import com.danielpetty.accessibilitv.storage.AppFiles
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -36,11 +39,13 @@ class Home(private val context: Context) {
     private val writer = Dispatchers.IO.limitedParallelism(1)
 
     private val chosen = MutableStateFlow(files.settings.read().sane())
+    private val loud = MutableStateFlow(files.loudLog.read())
     private val allowed = MutableStateFlow(SetupState())
     private val installed = MutableStateFlow(emptyList<KnownApp>())
     private val found = MutableStateFlow(GuardMemory())
 
     val settings: StateFlow<Settings> = chosen.asStateFlow()
+    val loudLog: StateFlow<LoudLog> = loud.asStateFlow()
 
     /** These three change outside of the app, so [look] has to be called now and then. */
     val setupState: StateFlow<SetupState> = allowed.asStateFlow()
@@ -50,13 +55,27 @@ class Home(private val context: Context) {
     val findings: StateFlow<GuardMemory> = found.asStateFlow()
 
     fun change(edit: (Settings) -> Settings) {
-        chosen.updateAndGet { edit(it).sane() }
+        chosen.update { edit(it).sane() }
+        keep(files.settings, chosen)
+    }
+
+    fun noteLoud(moment: LoudMoment) {
+        loud.update { it.plus(moment, chosen.value.learning.keepDays) }
+        keep(files.loudLog, loud)
+    }
+
+    fun forgetLoud() {
+        loud.value = LoudLog()
+        keep(files.loudLog, loud)
+    }
+
+    private fun <T> keep(file: JsonFile<T>, latest: StateFlow<T>) {
         scope.launch(writer) {
             try {
-                // The latest choice counts, even if several are waiting to be written.
-                files.settings.write(chosen.value)
+                // The latest value counts, even if several are waiting to be written.
+                file.write(latest.value)
             } catch (e: IOException) {
-                Log.w("Home", "Could not write the settings: $e")
+                Log.w("Home", "Could not write a file: $e")
             }
         }
     }

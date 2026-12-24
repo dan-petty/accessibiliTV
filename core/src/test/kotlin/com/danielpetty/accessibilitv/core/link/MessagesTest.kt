@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.core.link
 import com.danielpetty.accessibilitv.core.guard.CheckStep
 import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.OutputTraits
 import com.danielpetty.accessibilitv.core.settings.Subtitles
@@ -23,7 +24,7 @@ class MessagesTest {
         )
         assertEquals(toGuard, toGuard.map { ToGuard.decode(it.encode()) })
         val status = GuardStatus(coverage = Coverage.PROTECTED, app = "com.example", traits = OutputTraits(heard = true), loudnessDb = -3.5, check = CheckStep.ASK)
-        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Goodbye)
+        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Loud(LoudMoment(12, "com.example", true, 14.0, 2.5, 800, "siren")), FromGuard.Goodbye)
         assertEquals(fromGuard, fromGuard.map { FromGuard.decode(it.encode()) })
     }
 }

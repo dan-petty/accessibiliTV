@@ -63,6 +63,14 @@ class LoudMomentTest {
     }
 
     @Test
+    fun `the words say what happened`() {
+        fun words(left: Double) = LoudMoment(0, "film", loudDb = 14.0, leftDb = left, durationMs = 100, what = "siren").inWords()
+        assertEquals("14 dB louder than speech, about 3 dB left, siren", words(3.2))
+        assertEquals("14 dB louder than speech, held down to the level of speech, siren", words(-1.0))
+        assertEquals("14 dB louder than speech, not held down, siren", words(14.0))
+    }
+
+    @Test
     fun `the log forgets what is old and does not grow without end`() {
         val day = 86_400_000L
         fun moment(at: Long) = LoudMoment(at, "film", loudDb = 15.0, leftDb = 2.0, durationMs = 100)

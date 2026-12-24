@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.ui
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +32,7 @@ import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.QuietHours
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
+import java.util.GregorianCalendar
 import kotlin.math.roundToInt
 
 @Composable
@@ -37,6 +40,8 @@ fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, setti
     val protection = settings.protection
     fun protect(edit: (Protection) -> Protection) = change { it.copy(protection = edit(it.protection)) }
     fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
+    val clock = DateFormat.getTimeFormat(LocalContext.current)
+    fun time(minute: Int): String = clock.format(GregorianCalendar(2000, 0, 1, minute / 60, minute % 60).time)
 
     Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app), status?.takeIf { switchedOn }?.loudnessInWords()) }) {
         item {
@@ -73,8 +78,8 @@ fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, setti
             SwitchRow("Quieter at certain hours", "Turns everything down a little more, for example at night.", settings.quietHours.enabled) { on -> quiet { it.copy(enabled = on) } }
         }
         if (settings.quietHours.enabled) {
-            item { StepRow("From", null, settings.quietHours.startMinute, CLOCK, HALF_AN_HOUR, ::clock) { time -> quiet { it.copy(startMinute = time) } } }
-            item { StepRow("Until", null, settings.quietHours.endMinute, CLOCK, HALF_AN_HOUR, ::clock) { time -> quiet { it.copy(endMinute = time) } } }
+            item { StepRow("From", null, settings.quietHours.startMinute, MINUTES, HALF_AN_HOUR, ::time) { start -> quiet { it.copy(startMinute = start) } } }
+            item { StepRow("Until", null, settings.quietHours.endMinute, MINUTES, HALF_AN_HOUR, ::time) { end -> quiet { it.copy(endMinute = end) } } }
             item { StepRow("Turn everything down by", TEN_IS_HALF, settings.quietHours.softenDb.roundToInt(), REDUCTION, 2, ::decibels) { db -> quiet { it.copy(softenDb = db.toDouble()) } } }
         }
 
@@ -134,8 +139,6 @@ val AdAction.label: String
 internal val REDUCTION = 0..MAX_REDUCTION_DB.toInt()
 internal const val TEN_IS_HALF = "10 dB sounds about half as loud."
 private const val HALF_AN_HOUR = 30
-private val CLOCK = 0 until 24 * 60
+private val MINUTES = 0 until 24 * 60
 
 internal fun decibels(value: Int) = "$value dB"
-
-private fun clock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
