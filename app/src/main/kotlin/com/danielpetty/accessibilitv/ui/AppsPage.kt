@@ -3,7 +3,9 @@ package com.danielpetty.accessibilitv.ui
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -17,11 +19,20 @@ import kotlin.math.roundToInt
 
 @Composable
 fun AppsPage(apps: List<KnownApp>, settings: Settings, findings: GuardMemory, output: String?, onOpen: (KnownApp) -> Unit) {
+    val leftAt = rememberSaveable { mutableStateOf<String?>(null) }
     Page("Apps") {
         item { Remark("Some apps hand their sound straight to the TV or soundbar, where nothing can hold it down. A sound check shows which ones do.") }
         items(apps, key = { it.packageName }) { app ->
             val rule = settings.apps[app.packageName]
-            ActionRow(app.label, if (rule == null) null else "Has settings of its own", checkResult(findings, app.packageName, output)) { onOpen(app) }
+            ActionRow(
+                title = app.label,
+                detail = if (rule == null) null else "Has settings of its own",
+                state = checkResult(findings, app.packageName, output),
+                modifier = Modifier.wayBack(leftAt, app.packageName),
+            ) {
+                leftAt.value = app.packageName
+                onOpen(app)
+            }
         }
     }
 }

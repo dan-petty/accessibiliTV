@@ -56,15 +56,13 @@ fun MainScreen(home: Home) {
     /** Package name of the app whose own page is open. */
     var openApp by rememberSaveable { mutableStateOf<String?>(null) }
     var insidePage by remember { mutableStateOf(false) }
-    var comesBack by remember { mutableStateOf(false) }
     val chosen = remember { FocusRequester() }
     val page = remember { FocusRequester() }
     val pages = rememberSaveableStateHolder()
 
     fun open(app: String?) {
-        // The focus waits outside while one page takes the place of another. That also makes the first one remember its row.
+        // The focus waits outside while one page takes the place of another.
         chosen.requestFocus()
-        comesBack = app == null
         openApp = app
     }
 
@@ -74,7 +72,11 @@ fun MainScreen(home: Home) {
 
     Row(Modifier.fillMaxSize()) {
         Places(place, chosen, needsCare = if (setup.isComplete) null else Place.SETUP) {
-            if (it != place) openApp = null
+            if (it != place && openApp != null) {
+                // Whoever walks away from an app does not want to land on its row later.
+                pages.removeState(place)
+                openApp = null
+            }
             place = it
         }
         Box(
@@ -99,10 +101,6 @@ fun MainScreen(home: Home) {
                         Place.APPS -> AppsPlace(home, ::open)
                         Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
                         Place.ABOUT -> AboutPage()
-                    }
-                    LaunchedEffect(Unit) {
-                        if (comesBack) page.requestFocus()
-                        comesBack = false
                     }
                 }
             }

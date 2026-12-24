@@ -174,6 +174,16 @@ class ScreensTest {
         focused().assertTextContains("Check the sound", substring = true)
         back()
         focused().assertTextContains("siren", substring = true)
+
+        // Walking away from the app leads to another place, and later not back into the middle of this one.
+        press(Key.DirectionCenter)
+        press(Key.DirectionLeft)
+        press(Key.DirectionDown)
+        focused().assertTextContains("Apps", substring = true)
+        press(Key.DirectionUp)
+        focused().assertTextContains("Loud moments", substring = true)
+        press(Key.DirectionRight)
+        focused().assertTextContains("16 dB louder", substring = true)
         back()
         focused().assertTextContains("Loud moments", substring = true)
     }

@@ -20,6 +20,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +80,19 @@ private class InFullView(private val above: Float, private val below: Float) : B
             else -> 0f
         }
     }
+}
+
+/** Gives this row the focus once, when the page is shown again after the person left it from [here]. */
+@Composable
+fun <T> Modifier.wayBack(leftAt: MutableState<T?>, here: T): Modifier {
+    val row = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (leftAt.value == here) {
+            row.requestFocus()
+            leftAt.value = null
+        }
+    }
+    return focusRequester(row)
 }
 
 /** Text between rows. */
