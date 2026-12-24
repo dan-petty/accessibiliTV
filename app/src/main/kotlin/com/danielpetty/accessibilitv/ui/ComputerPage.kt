@@ -14,6 +14,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import com.danielpetty.accessibilitv.connect.speech.SpeechCheck
 import com.danielpetty.accessibilitv.connect.speech.homeHeadline
+import com.danielpetty.accessibilitv.connect.speech.speed
 import com.danielpetty.accessibilitv.core.learn.SoundCheck
 import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
