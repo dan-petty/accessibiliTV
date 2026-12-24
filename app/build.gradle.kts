@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -35,6 +37,7 @@ android {
     lint {
         // See targetSdk.
         disable += listOf("OldTargetApi", "ExpiredTargetSdkVersion")
+        textReport = true
     }
 
     testOptions {
@@ -42,6 +45,7 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "3g"
+                it.testLogging.exceptionFormat = TestExceptionFormat.FULL
                 // Robolectric fetches Android itself. See settings.gradle.kts for the address.
                 it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             }

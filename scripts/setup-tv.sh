@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Puts accessibiliTV on a TV and allows everything it needs, from a computer in the same network.
+#
+#   scripts/setup-tv.sh 192.168.1.50              install the newest release
+#   scripts/setup-tv.sh 192.168.1.50 my.apk       install this file instead
+#   scripts/setup-tv.sh 192.168.1.50 --check      change nothing, only say how things stand
+#
+# The address is in the network settings of the TV. Leave it out if the TV is already connected to adb.
+set -euo pipefail
+
+RELEASE=https://github.com/dan-petty/accessibiliTV/releases/latest/download/accessibilitv.apk
+APP=com.danielpetty.accessibilitv
+GUARD=$APP.guard.GuardService
+SESSIONS=$APP.guard.SessionListener
+
+say() { printf '%s\n' "$*"; }
+fail() {
+    printf '\n%s\n' "$*" >&2
+    exit 1
+}
+usage() { sed -n '2,8s/^# \{0,1\}//p' "$0" 2>/dev/null || say "Usage: setup-tv.sh [ADDRESS] [FILE.apk | --check]"; }
+
+# Runs one line on the TV. Without /dev/null, adb would swallow whatever is left of this script.
+tv() { adb -s "$tv" shell "$1" </dev/null 2>/dev/null | tr -d '\r'; }
+quietly() { tv "$1" >/dev/null || true; }
+setting() {
+    local value
+    value=$(tv "settings get $1 $2") || value=
+    [ "$value" = null ] || printf '%s' "$value"
+}
+
+find_adb() {
+    command -v adb >/dev/null || fail "This needs Google's \"adb\". Install it, then run this again:
+  macOS     brew install android-platform-tools
+  Ubuntu    sudo apt install adb
+  Windows   winget install Google.PlatformTools"
+}
+
+find_tv() {
+    if [ -n "$address" ]; then
+        case $address in *:*) tv=$address ;; *) tv=$address:5555 ;; esac
+        adb connect "$tv" </dev/null >/dev/null 2>&1 || true
+    else
+        local all
+        all=$(adb devices </dev/null | awk 'NR > 1 && NF >= 2 { print $1 }')
+        case $(printf '%s' "$all" | grep -c .) in
+            0) fail "No TV is connected. Give its address, for example: setup-tv.sh 192.168.1.50" ;;
+            1) tv=$all ;;
+            *) fail "Several devices are connected. Give the address of the TV." ;;
+        esac
+    fi
+    local state
+    state=$(adb -s "$tv" get-state </dev/null 2>&1 | tr -d '\r') || true
+    case $state in
+        device) ;;
+        *unauthorized*) fail "Look at the TV: it asks whether this computer may connect. Choose \"Always allow\", then run this again." ;;
+        *) fail "The TV does not answer at $tv.
+1. On the TV, open Settings > System > About and press OK seven times on \"Android TV OS build\".
+2. Go back, open Developer options and switch on \"USB debugging\" (or \"Network debugging\").
+3. If there is \"Wireless debugging\", open it, choose \"Pair device with pairing code\", and run
+     adb pair ADDRESS:PORT CODE
+   with what the TV shows. Then run this again with the address and port at the top of that page." ;;
+    esac
+    say "TV: $(tv 'getprop ro.product.manufacturer') $(tv 'getprop ro.product.model'), Android $(tv 'getprop ro.build.version.release')"
+}
+
+# A test build can be installed next to a release, but two guards would hold everything down twice.
+find_app() {
+    local all
+    all=$(tv "pm list packages $APP" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
+    case $(printf '%s' "$all" | grep -c .) in
+        0) app= ;;
+        1) app=$all ;;
+        *) fail "Both a release and a test build are installed. Remove one of them first:
+  adb -s $tv uninstall $APP.debug" ;;
+    esac
+}
+
+install_app() {
+    if [ -z "$apk" ]; then
+        folder=$(mktemp -d)
+        trap 'rm -rf "$folder"' EXIT
+        apk=$folder/accessibilitv.apk
+        say "Downloading the newest release ..."
+        curl -fsSL -o "$apk" "$RELEASE" || fail "There is no release to download. Give the file to install instead: setup-tv.sh ${address:-ADDRESS} accessibilitv.apk"
+    fi
+    say "Installing ..."
+    local result
+    result=$(adb -s "$tv" install -r "$apk" </dev/null 2>&1) || true
+    case $result in
+        *Success*) ;;
+        *UPDATE_INCOMPATIBLE* | *signatures*)
+            fail "The app on the TV was signed with another key, so this one cannot replace it. Removing it also removes its settings:
+  adb -s $tv uninstall ${app:-$APP}
+Then run this again." ;;
+        *VERSION_DOWNGRADE*) fail "The TV already has a newer version." ;;
+        *) fail "The TV did not install it: $(printf '%s' "$result" | tail -n 1)" ;;
+    esac
+    find_app
+    [ -n "$app" ] || fail "That file does not contain this app."
+}
+
+# Android puts all accessibility services into one setting, and the others have to stay in it.
+guards_of_others() { setting secure enabled_accessibility_services | tr ':' '\n' | grep -v "^$app/" | paste -s -d : - || true; }
+
+allow() {
+    say "Allowing what it needs ..."
+    # Some TCL sets do not start it otherwise. Every TV knows only one of the two names, or none.
+    quietly "appops set $app AUTO_START allow"
+    quietly "appops set $app APP_AUTO_START allow"
+    # Android 14 refuses the guard if the app was first installed from a file on the TV.
+    quietly "appops set $app ACCESS_RESTRICTED_SETTINGS allow"
+    quietly "cmd appops write-settings"
+    quietly "pm grant $app android.permission.RECORD_AUDIO"
+    quietly "pm grant $app android.permission.WRITE_SECURE_SETTINGS"
+    quietly "cmd notification allow_listener $app/$SESSIONS"
+    # Surround sound would go past the protection. The first line is for Android 13 and later, the second for the rest.
+    quietly "cmd audio set-encoded-surround-mode 1"
+    [ "$(setting global encoded_surround_output)" = 1 ] || quietly "settings put global encoded_surround_output 1"
+
+    say "Switching the protection on ..."
+    local others
+    others=$(guards_of_others)
+    if [ -n "$others" ]; then
+        quietly "settings put secure enabled_accessibility_services '$others'"
+    else
+        quietly "settings delete secure enabled_accessibility_services"
+    fi
+    sleep "$PAUSE"
+    quietly "settings put secure enabled_accessibility_services '${others:+$others:}$app/$GUARD'"
+    quietly "settings put secure accessibility_enabled 1"
+    sleep "$PAUSE"
+    quietly "am start -n $app/$APP.ui.MainActivity"
+    sleep "$PAUSE"
+}
+
+line() {
+    if [ "$1" = yes ]; then say "  [ok]      $2"; else
+        say "  [missing] $2${3:+. $3}"
+        missing=yes
+    fi
+}
+
+is() { if "$@"; then echo yes; else echo no; fi; }
+has() { [[ $1 == *"$2"* ]]; }
+
+check() {
+    [ -n "$app" ] || fail "The app is not installed on this TV."
+    missing=
+    local permissions
+    permissions=$(tv "dumpsys package $app")
+    say ""
+    say "$app $(printf '%s\n' "$permissions" | sed -n 's/^ *versionName=//p' | head -n 1)"
+    line "$(is has "$(setting secure enabled_accessibility_services)" "$app/")" "Protection switched on" "The TV may have dropped it. Run this without --check."
+    line "$(is test -n "$(tv "pidof $app:guard")")" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
+    line "$(is has "$permissions" "android.permission.RECORD_AUDIO: granted=true")" "May see how loud the TV is"
+    line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
+    line "$(is has "$permissions" "android.permission.WRITE_SECURE_SETTINGS: granted=true")" "May switch itself back on"
+    line "$(is test "$(setting global encoded_surround_output)" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
+    if tv "dumpsys media.audio_policy" | grep -qiE 'msd|ms12'; then
+        say ""
+        say "This device processes Dolby sound itself, and then nothing can hold it down. If its sound settings have \"Dolby audio processing\", switch that off."
+    fi
+    say ""
+    if [ -n "$missing" ]; then
+        say "Something is missing, see above."
+        return 1
+    fi
+    say "All set. Now open the app on the TV, choose \"Apps\" and check the sound of each app that you use."
+    say "Restart the TV once, also by pulling the plug, and run this with --check afterwards. Some TVs forget."
+}
+
+main() {
+    address='' apk='' only_check='' tv='' app=''
+    PAUSE=${PAUSE:-3}
+    for word in "$@"; do
+        case $word in
+            --check) only_check=yes ;;
+            -h | --help) usage && exit ;;
+            -*) usage && exit 2 ;;
+            *.apk) apk=$word ;;
+            *) address=$word ;;
+        esac
+    done
+    [ -z "$apk" ] || [ -f "$apk" ] || fail "There is no file $apk."
+    find_adb
+    find_tv
+    find_app
+    if [ -z "$only_check" ]; then
+        install_app
+        allow
+    fi
+    check
+}
+
+# In one piece, so that it also works when it is piped into bash.
+main "$@"

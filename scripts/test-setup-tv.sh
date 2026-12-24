@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Runs setup-tv.sh against a pretend TV: a stand-in for adb that keeps the settings of the TV in files.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin"
+
+cat >"$work/bin/adb" <<'ADB'
+#!/usr/bin/env bash
+# Each setting is a file in $TV. $TV/refuses lists commands that this TV does not know.
+APP=com.danielpetty.accessibilitv
+put() { mkdir -p "$TV/$(dirname "$1")" && printf '%s' "$2" >"$TV/$1"; }
+get() { cat "$TV/$1" 2>/dev/null || true; }
+echo "$*" >>"$TV/log"
+[ "$1" = -s ] && shift 2
+case "$1" in
+    connect) echo "connected to $2" && exit ;;
+    devices) printf 'List of devices attached\n%s\n' "$(get devices)" && exit ;;
+    get-state) if [ -e "$TV/state" ]; then get state >&2 && exit 1; else echo device; fi && exit ;;
+    install)
+        if [ -e "$TV/install" ]; then get install && exit 1; fi
+        put app yes && echo Success && exit ;;
+esac
+line=$2
+while read -r refused; do [[ -n $refused && $line == $refused* ]] && echo "Unknown command" && exit 255; done < <(get refuses)
+set -f
+# The TV has a shell of its own, which takes the quotes away.
+eval "set -- $line"
+case "$1 $2" in
+    "getprop "*) echo "pretend"$'\r' ;;
+    "pm list") [ -e "$TV/app" ] && printf 'package:%s\r\n' "$APP$(get suffix)" ;;
+    "pm grant") put "granted/$4" yes ;;
+    "appops set" | "cmd appops" | "am start") ;;
+    "cmd notification") put secure/enabled_notification_listeners "$(get secure/enabled_notification_listeners):$4" ;;
+    "cmd audio") put global/encoded_surround_output "$4" ;;
+    "settings get") if [ -e "$TV/$3/$4" ]; then get "$3/$4"; else printf null; fi && printf '\r\n' ;;
+    "settings delete") rm -f "$TV/$3/$4" ;;
+    "settings put") [ "$4" = enabled_accessibility_services ] && [ -e "$TV/forgets" ] || put "$3/$4" "$5" ;;
+    "pidof "*) [[ $(get secure/enabled_accessibility_services) == *"$APP$(get suffix)/"* ]] && [ "$(get secure/accessibility_enabled)" = 1 ] && echo 4711 ;;
+    "dumpsys package")
+        echo "    versionName=1.2.3"
+        for name in RECORD_AUDIO WRITE_SECURE_SETTINGS; do
+            echo "      android.permission.$name: granted=$([ -e "$TV/granted/android.permission.$name" ] && echo true || echo false)"
+        done ;;
+    "dumpsys media.audio_policy") get audio_policy ;;
+    *) echo "The pretend TV does not know: $line" >&2 && exit 255 ;;
+esac
+ADB
+chmod +x "$work/bin/adb"
+export PATH="$work/bin:$PATH" PAUSE=0
+touch "$work/app.apk"
+
+name=''
+begin() {
+    name=$1
+    export TV=$work/tv
+    rm -rf "$TV" && mkdir -p "$TV"
+}
+wrong() {
+    printf 'FAILED: %s: %s\n--- output\n%s\n--- log\n%s\n' "$name" "$1" "$out" "$(cat "$TV/log")" >&2
+    exit 1
+}
+run() { if out=$("$here/setup-tv.sh" "$@" 2>&1); then code=0; else code=$?; fi; }
+ends_with() { [ "$code" = "$1" ] || wrong "ended with $code, not $1"; }
+says() { [[ $out == *"$1"* ]] || wrong "does not say \"$1\""; }
+holds() { [ "$(cat "$TV/$1" 2>/dev/null)" = "$2" ] || wrong "$1 is \"$(cat "$TV/$1" 2>/dev/null)\", not \"$2\""; }
+guard=com.danielpetty.accessibilitv/com.danielpetty.accessibilitv.guard.GuardService
+
+begin "a new TV"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+says "All set."
+holds secure/enabled_accessibility_services "$guard"
+holds secure/accessibility_enabled 1
+holds global/encoded_surround_output 1
+grep -q "^connect 192.168.1.50:5555" "$TV/log" || wrong "did not connect"
+
+begin "other services stay, ours is there once"
+mkdir -p "$TV/secure"
+# shellcheck disable=SC2016
+printf 'org.example/.Reader$Inner:com.danielpetty.accessibilitv/.guard.GuardService:org.other/.Keys' >"$TV/secure/enabled_accessibility_services"
+run 192.168.1.50:41234 "$work/app.apk"
+ends_with 0
+# shellcheck disable=SC2016
+holds secure/enabled_accessibility_services 'org.example/.Reader$Inner:org.other/.Keys:'"$guard"
+
+begin "an old Android without the newer commands"
+printf 'cmd audio\ncmd appops\nappops set\n' >"$TV/refuses"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+holds global/encoded_surround_output 1
+
+begin "a test build"
+printf .debug >"$TV/suffix"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+holds secure/enabled_accessibility_services "com.danielpetty.accessibilitv.debug/com.danielpetty.accessibilitv.guard.GuardService"
+
+begin "a TV that drops the service"
+touch "$TV/forgets"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "[missing] Protection switched on"
+says "Something is missing"
+
+begin "only looking changes nothing"
+touch "$TV/app"
+run 192.168.1.50 --check
+ends_with 1
+says "[missing] Surround sound off"
+if grep -qE "settings (put|delete)|grant|install|am start|appops|allow_listener|set-encoded" "$TV/log"; then wrong "changed something"; fi
+
+begin "nothing installed yet"
+run 192.168.1.50 --check
+ends_with 1
+says "not installed"
+
+begin "a device that handles Dolby itself"
+printf 'HwModule: msd' >"$TV/audio_policy"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+says "Dolby audio processing"
+
+begin "a TV that has not agreed yet"
+printf 'error: device unauthorized.' >"$TV/state"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "Look at the TV"
+
+begin "a TV that is off"
+printf 'error: device not found' >"$TV/state"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "does not answer"
+
+begin "signed with another key"
+printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]' >"$TV/install"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "signed with another key"
+
+begin "the one TV that is connected"
+printf 'emulator-5554\tdevice' >"$TV/devices"
+run "$work/app.apk"
+ends_with 0
+grep -q "^-s emulator-5554 install" "$TV/log" || wrong "took another TV"
+
+begin "two devices"
+printf 'one\tdevice\ntwo\tdevice' >"$TV/devices"
+run "$work/app.apk"
+ends_with 1
+says "Several devices"
+
+begin "piped into bash"
+out=$(bash -s -- 192.168.1.50 "$work/app.apk" <"$here/setup-tv.sh" 2>&1) && code=0 || code=$?
+ends_with 0
+says "All set."
+
+echo "All checks of setup-tv.sh passed."

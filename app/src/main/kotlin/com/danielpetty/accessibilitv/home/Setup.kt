@@ -60,7 +60,7 @@ class Setup(private val context: Context) {
         if (!mayChangeSettings) return false
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
-                audio.setEncodedSurroundMode(Outputs.SURROUND_NEVER)
+                audio.setEncodedSurroundMode(AudioManager.ENCODED_SURROUND_OUTPUT_NEVER)
             } else {
                 Settings.Global.putInt(context.contentResolver, Outputs.SURROUND_SETTING, Outputs.SURROUND_NEVER)
             }
