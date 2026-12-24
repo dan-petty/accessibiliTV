@@ -767,8 +767,8 @@ class GuardEngineTest {
 
     @Test
     fun `volume up in a moment of silence does not leave the TV almost silent`() {
-        for (presses in 1..3) {
-            val tv = playing()
+        for (presses in 1..3) for (late in listOf(false, true)) {
+            val tv = playing { happensLate = late }
             tv.run(3.0)
             tv.duringSilence = { repeat(presses) { tv.pressUp() } }
             tv.killEffect()
@@ -977,21 +977,23 @@ class GuardEngineTest {
 
     @Test
     fun `headphones that connect in a moment of silence do not get the volume of the TV`() {
-        val tv = playing()
-        tv.output = "Bluetooth"
-        tv.run(1.0)
-        tv.choose(4)
-        tv.run(3.0)
-        tv.output = "HDMI"
-        tv.run(5.0)
-        tv.killEffect()
-        tv.duringSilence = { tv.output = "Bluetooth" }
-        tv.run(3.0)
-        assertFalse(tv.muted)
-        assertEquals(4, tv.step)
-        tv.output = "HDMI"
-        tv.run(3.0)
-        assertEquals(15, tv.step)
+        for (late in listOf(false, true)) {
+            val tv = playing { happensLate = late }
+            tv.output = "Bluetooth"
+            tv.run(1.0)
+            tv.choose(4)
+            tv.run(3.0)
+            tv.output = "HDMI"
+            tv.run(5.0)
+            tv.killEffect()
+            tv.duringSilence = { tv.output = "Bluetooth" }
+            tv.run(3.0)
+            assertFalse(tv.muted)
+            assertEquals(4, tv.step)
+            tv.output = "HDMI"
+            tv.run(3.0)
+            assertEquals(15, tv.step)
+        }
     }
 
     @Test
@@ -1016,6 +1018,7 @@ class GuardEngineTest {
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
             tv.reports = random.nextBoolean()
+            tv.happensLate = random.nextBoolean()
             repeat(25) {
                 when (random.nextInt(24)) {
                     0 -> tv.soundDb = null

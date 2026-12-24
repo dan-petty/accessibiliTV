@@ -80,6 +80,7 @@ class CarefulVolume(
         sleep(UNTIL_SILENT_MS)
         try {
             block()
+            sleep(UNTIL_HELD_MS)
         } finally {
             // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
             if (media.output == output && media.step in 1 until minOf(step, A_FEW_PRESSES)) media.set(step)
@@ -106,6 +107,9 @@ class CarefulVolume(
     private companion object {
         /** Sound that Android has already mixed still has to run out. */
         const val UNTIL_SILENT_MS = 100L
+
+        /** An effect that was just switched on leaves out the first piece that Android mixes. TVs mix pieces of 20 to 50 ms. */
+        const val UNTIL_HELD_MS = 80L
         const val A_FEW_PRESSES = 7
     }
 }

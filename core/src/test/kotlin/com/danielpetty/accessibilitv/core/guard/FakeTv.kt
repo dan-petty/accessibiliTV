@@ -57,8 +57,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     /** The effect only ever sits on the first mixer. */
     var keepsEffectOnFirstMixer = false
 
-    /** What happens during the next moment of silence. */
+    /** What happens during the next moment of silence, and whether the new effect is there by then. */
     var duringSilence: () -> Unit = {}
+    var happensLate = false
 
     /** What happens during the next step of the guard, after its first look at the volume. */
     var duringStep: () -> Unit = {}
@@ -101,6 +102,10 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         private set
     private var effectOn: Int? = null
     private var effectDead = false
+
+    /** How long the guard has slept in this step, and when a new effect begins to work. */
+    private var sleptMs = 0L
+    private var effectWorksMs = 0L
     private var meterOn: Int? = null
     private var meterDead = false
 
@@ -121,6 +126,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             this@FakeTv.setting = setting
             effectOn = if (keepsEffectOnFirstMixer) 0 else mixer
             effectDead = false
+            effectWorksMs = nowMs + sleptMs + MIXED_AT_ONCE_MS
             return true
         }
 
@@ -183,6 +189,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, LOUDEST_STEP))
         override fun set(step: Int) {
             if (!alive) return
+            if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")
             if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = step
             if (step == 0) timesMuted++
             muted = step == 0
@@ -237,7 +244,11 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
 
     private fun startGuard() {
         val media = AndroidVolume().also { media = it }
-        val silence = { _: Long -> duringSilence.also { duringSilence = {} }() }
+        val silence = { ms: Long ->
+            sleptMs += ms
+            // Whatever happens can come before the effect is replaced or after that.
+            if (sleptMs > ms || !happensLate) duringSilence.also { duringSilence = {} }()
+        }
         volume = CarefulVolume(media, owed, { if (media.alive) owed = it }, silence)
         engine = GuardEngine(effect, meter, volume, tone, report, saved, { loudMoments += it }) { if (media.alive) saved = it }
     }
@@ -262,6 +273,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     fun run(seconds: Double, each: () -> Unit = {}) {
         repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) {
             nowMs += GuardController.TICK_MS
+            sleptMs = 0
             endedSilence = false
             mixedDb = if (muted) Double.NEGATIVE_INFINITY else dbOfStep(step)
             val due = answers.filter { it.first <= nowMs }
@@ -347,6 +359,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     companion object {
         const val SURROUND = " with surround sound"
         const val ANSWER_MS = 80L
+
+        /** The longest piece of sound that a TV mixes at once. */
+        const val MIXED_AT_ONCE_MS = 50L
         const val LOUDEST_STEP = 20
         const val NOTHING_DB = -96.0
     }

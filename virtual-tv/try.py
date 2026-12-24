@@ -368,9 +368,14 @@ def listens(report):
     return any(thread.startswith("Input") and "AUDIO_DEVICE_IN_REMOTE_SUBMIX" in thread and "Standby: no" in thread for thread in threads)
 
 
+def limiters_built():
+    return tv("logcat -d -s DynamicsProcessing").count("attaching a DynamicsProcessing")
+
+
 def standby():
     """Whoever listens while the TV sleeps keeps it half awake. Afterwards the very first sound counts."""
     check(listens(mixer_report()), "the app listens for the sake of subtitles")
+    built = limiters_built()
     press("SLEEP")
     time.sleep(8)
     say(f"  {tv('dumpsys power | grep -m 1 mWakefulness=').strip()}, held awake by {re.findall('PARTIAL_WAKE_LOCK.*', tv('dumpsys power'))}")
@@ -381,11 +386,13 @@ def standby():
     take = play("after standby", f"tone:3:{LOUD},speech:9:{SPEECH}")
     speech = take.level(5, 11.5)
     say(f"  right after standby: loud sound {take.level(0.5, 2.8) - speech:+.1f}, first moment {take.loudest(0, 0.3) - speech:+.1f}, loudest moment {take.loudest(0, 3.1) - speech:+.1f}")
-    check(take.level(0.5, 2.8) - speech < 8, "a loud sound right after standby is held down")
+    check(take.level(0.5, 2.8) - speech < 8 and take.loudest(0, 3.1) - speech < 11, "a loud sound right after standby is held down from its start")
     start_player(f"speech:20:{SPEECH}")
     time.sleep(12)
     picture("after-standby")
     check(listens(mixer_report()), "subtitles are back after standby")
+    # Each time, sound stops for a moment.
+    check(limiters_built() == built, "the limiter stays in place when subtitles stop and start to listen")
     time.sleep(8)
 
 

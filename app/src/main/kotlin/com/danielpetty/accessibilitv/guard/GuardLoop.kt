@@ -89,7 +89,8 @@ class GuardLoop(
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = outputsChanged(removed)
 
         private fun outputsChanged(devices: Array<out AudioDeviceInfo>) {
-            if (devices.none { it.isSink }) return
+            // Android also lists a device for whoever records what plays, such as the subtitles of this app.
+            if (devices.none { it.isSink && it.type != AudioDeviceInfo.TYPE_REMOTE_SUBMIX }) return
             engine.outputsChanged(now())
             hurry()
         }
