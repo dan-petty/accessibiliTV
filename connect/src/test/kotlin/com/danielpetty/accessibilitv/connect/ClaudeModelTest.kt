@@ -31,6 +31,7 @@ import okhttp3.Headers.Companion.headersOf
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.time.Duration
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -396,6 +397,13 @@ class ClaudeModelTest {
         server.enqueue(failure(400))
         assertEquals(Trouble.REQUEST_REFUSED, troubleOf(claude()))
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `a wish that took too long is not sent again, because each time costs money`() = runTest {
+        repeat(3) { server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build()) }
+        assertEquals(Trouble.TOO_SLOW, troubleOf(ClaudeModel("test-key", baseUrl = server.url("/").toString(), patience = Duration.ofMillis(300))))
+        assertEquals(1, server.requestCount)
     }
 
     @Test

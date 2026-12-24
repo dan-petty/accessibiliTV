@@ -69,14 +69,20 @@ class CarefulVolume(
     override fun quietly(block: () -> Unit) {
         val step = media.step
         if (step == 0 || media.output != output) return block()
+        val before = owed
+        owe(OwedSound(steps = owed.steps + (output to step), muted = seen.toMap()))
         media.set(0)
         // Some TVs do not let apps change the volume at all. Waiting would only make things worse there.
-        if (media.step != 0) return block()
-        owe(OwedSound(steps = owed.steps + (output to step), muted = seen.toMap()))
+        if (media.step != 0) {
+            owe(before)
+            return block()
+        }
         sleep(UNTIL_SILENT_MS)
         try {
             block()
         } finally {
+            // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
+            if (media.output == output && media.step in 1 until minOf(step, A_FEW_PRESSES)) media.set(step)
             giveBack(media.output)
         }
     }
@@ -100,5 +106,6 @@ class CarefulVolume(
     private companion object {
         /** Sound that Android has already mixed still has to run out. */
         const val UNTIL_SILENT_MS = 100L
+        const val A_FEW_PRESSES = 7
     }
 }

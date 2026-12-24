@@ -7,8 +7,11 @@ import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
 
-/** Where sound comes out. [name] is for people, and also what the guard remembers this output by. */
-data class Output(val type: Int, val name: String)
+/** Where sound comes out. [device] is a name for people, and also what the guard remembers the volume by. */
+data class Output(val type: Int, val device: String, val hasSurround: Boolean = false) {
+    /** With surround sound, an app may take another way through the TV. So what the checks bring to light only counts for this. */
+    val name get() = if (hasSurround) "$device with surround sound" else device
+}
 
 /** Finds out where media goes right now. */
 class Outputs(private val audio: AudioManager, private val resolver: ContentResolver) {
@@ -23,8 +26,7 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
         val product = device.productName?.toString()?.trim().orEmpty()
         // Android puts the name of the TV here when the device has none.
         val named = product.takeIf { it.isNotEmpty() && it != Build.MODEL && !it.equals(kind, ignoreCase = true) }
-        val surround = if (device.type in HDMI && !isSurroundOff()) " with surround sound" else ""
-        return Output(device.type, (if (named == null) kind else "$kind ($named)") + surround)
+        return Output(device.type, if (named == null) kind else "$kind ($named)", hasSurround = device.type in HDMI && !isSurroundOff())
     }
 
     /** Apps are told to send plain stereo. Otherwise they may send sound that only the TV or soundbar can unpack. */

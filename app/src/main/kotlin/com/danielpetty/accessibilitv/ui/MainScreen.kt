@@ -82,6 +82,7 @@ fun MainScreen(home: Home) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val listening by Listening.status.collectAsStateWithLifecycle()
     val wish by home.wishes.state.collectAsStateWithLifecycle()
+    val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
     var place by rememberSaveable { mutableStateOf(Place.PROTECTION) }
     /** The pages that lead from there to the one on the screen: package names, or names from [Extra]. */
     var path by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -109,6 +110,7 @@ fun MainScreen(home: Home) {
 
     Row(Modifier.fillMaxSize()) {
         val needCare = setOfNotNull(
+            Place.PROTECTION.takeIf { isUnsaved },
             Place.SETUP.takeUnless { setup.isComplete },
             Place.SUBTITLES.takeIf { settings.subtitles.enabled && !listening.isRunning },
             Place.ASSISTANT.takeIf { wish?.needAgreement.orEmpty().isNotEmpty() },
@@ -207,7 +209,8 @@ private fun ProtectionPlace(home: Home) {
     val status by Guard.status.collectAsStateWithLifecycle()
     val settings by home.settings.collectAsStateWithLifecycle()
     val setup by home.setupState.collectAsStateWithLifecycle()
-    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings = settings, change = home::change)
+    val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
+    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings = settings, isSaved = !isUnsaved, change = home::change)
 }
 
 @Composable
@@ -232,8 +235,19 @@ private fun SubtitlesPlace(home: Home) {
     val guard by Guard.status.collectAsStateWithLifecycle()
     val settings by home.settings.collectAsStateWithLifecycle()
     val keys by home.keys.collectAsStateWithLifecycle()
+    val setup by home.setupState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    SubtitlesPage(status, guardRuns = guard != null, helpers(settings, keys).hasAssistant, settings, home::label, onAsk = { Listening.ask(context) }, home::change)
+    SubtitlesPage(
+        status,
+        guardRuns = guard != null,
+        helpers(settings, keys).hasAssistant,
+        setup.surroundOff,
+        settings,
+        home::label,
+        onAsk = { Listening.ask(context) },
+        onSurround = home::changeSurround,
+        change = home::change,
+    )
 }
 
 @Composable
@@ -251,14 +265,16 @@ private fun HelperPlace(home: Home, onOpen: (String) -> Unit) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val keys by home.keys.collectAsStateWithLifecycle()
     val check by home.assistantCheck.collectAsStateWithLifecycle()
+    var keyStays by remember { mutableStateOf(false) }
     CheckAssistant(home, settings, keys)
     HelperPage(
         settings,
         helpers(settings, keys),
         check,
         hasClaudeKey = keys?.claude.orEmpty().isNotBlank(),
+        keyStays,
         onOpen = onOpen,
-        onForgetKey = { home.scope.launch { home.changeKeys { it.with(claude = "") } } },
+        onForgetKey = { home.scope.launch { keyStays = !home.changeKeys { it.with(claude = "") } } },
         onCheck = { home.scope.launch { home.checkAssistant(isInDoubt = true) } },
         change = home::change,
     )
@@ -281,6 +297,8 @@ private fun ComputerPlace(home: Home, onOpen: (String) -> Unit) {
     val status by Listening.status.collectAsStateWithLifecycle()
     val speech by home.speechCheck.collectAsStateWithLifecycle()
     val sounds by home.soundCheck.collectAsStateWithLifecycle()
+    val setup by home.setupState.collectAsStateWithLifecycle()
+    var keyStays by remember { mutableStateOf(false) }
     LaunchedEffect(settings.hub, keys, status.homeSpeech == null) {
         delay(300)
         home.checkComputer()
@@ -291,9 +309,12 @@ private fun ComputerPlace(home: Home, onOpen: (String) -> Unit) {
         now = status.homeSpeech,
         speech,
         sounds,
+        setup.surroundOff,
+        keyStays,
         onOpen,
+        onSurround = home::changeSurround,
         onCheck = { home.scope.launch { home.checkComputer(isInDoubt = true) } },
-        onForget = { home.scope.launch { home.forgetComputer() } },
+        onForget = { home.scope.launch { keyStays = !home.forgetComputer() } },
         change = home::change,
     )
 }
@@ -302,10 +323,13 @@ private fun ComputerPlace(home: Home, onOpen: (String) -> Unit) {
 private fun WishPlace(home: Home, onWish: (String) -> Unit, onBack: () -> Unit) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val wish by home.wishes.state.collectAsStateWithLifecycle()
+    val guard by Guard.status.collectAsStateWithLifecycle()
+    val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
     // It is gone after it was taken back, and after Android has ended the app in the meantime.
     val state = wish ?: return LaunchedEffect(Unit) { onBack() }
     val atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER
-    WishPage(state, atHome, settings, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { onWish(state.wish) })
+    val trouble = remember(state, guard, isUnsaved) { home.trouble() }
+    WishPage(state, atHome, settings, trouble, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { onWish(state.wish) })
 }
 
 @Composable
@@ -316,6 +340,7 @@ private fun AppPlace(home: Home, app: String) {
     AppPage(
         app = KnownApp(home.label(app), app),
         rule = settings.apps[app],
+        ads = settings.ads,
         findings = findings,
         output = status?.output,
         canCheck = status != null,

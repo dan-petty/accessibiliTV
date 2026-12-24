@@ -22,6 +22,7 @@ jobs:
           persist-credentials: false
       - run: shellcheck scripts/*.sh
       - run: scripts/test-setup-tv.sh
+      - run: scripts/test-make-release-key.sh
 
   jvm:
     name: Tests without Android

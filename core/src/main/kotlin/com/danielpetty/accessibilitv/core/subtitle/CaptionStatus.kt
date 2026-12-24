@@ -15,6 +15,8 @@ data class CaptionStatus(
     val isRunning: Boolean = false,
     /** Android was asked for the sound of other apps and has said no. */
     val wasRefused: Boolean = false,
+    /** Android has said yes, and yet no sound came or it stopped for good. */
+    val isWithoutSound: Boolean = false,
     val listener: Listener = Listener.TV,
     /** What [listener] says about itself. */
     val speech: SpeechState = SpeechState.CONNECTING,
@@ -42,6 +44,7 @@ fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Bool
         }
     }
     if (!guardRuns) return Headline(Mood.BAD, "Subtitles need the protection", "It draws them on the screen. Open \"Set-up\" to switch it on.")
+    if (status.isWithoutSound) return Headline(Mood.BAD, "This TV does not hand out any sound", "Android has agreed, but the sound of other apps does not arrive. Restarting the TV may help.")
     if (!status.isRunning) return Headline(Mood.CARE, "Subtitles need your permission again", "Android asks for it each time after a restart of the TV.")
     status.blockedApp?.let {
         return Headline(Mood.CARE, "${app(it)} keeps its sound to itself", "Android hands out silence instead, so there are no subtitles for this app.")
@@ -60,7 +63,7 @@ fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Bool
         SpeechState.NOT_USABLE -> when {
             home -> Headline(Mood.BAD, "Nobody is listening", status.speech.inWords())
             !subtitles.tvUnderstands() -> Headline(Mood.BAD, "The TV only understands English", "A computer in your home can listen to other languages. See \"Home computer\".")
-            else -> Headline(Mood.BAD, "The TV cannot do this by itself", "It is too slow, or it has no room for the 75 MB it needs to understand speech. A computer in your home can listen instead.")
+            else -> Headline(Mood.BAD, "The TV cannot do this right now", "It is too slow or too busy, or it lacks room for the 75 MB that this takes. It tries again now and then. A computer in your home can listen instead.")
         }
     }
 }

@@ -44,10 +44,12 @@ class LocalSpeechTest {
             all += state.name
         }
 
-        fun waitFor(what: String) {
+        fun waitFor(what: String) = waitUntil { what in this }
+
+        fun waitUntil(isThere: Collection<String>.() -> Boolean) {
             val end = System.nanoTime() + 5_000_000_000
-            while (what !in all && System.nanoTime() < end) Thread.sleep(2)
-            assertTrue(what in all, "waited for $what, but there was only $all")
+            while (!all.isThere() && System.nanoTime() < end) Thread.sleep(2)
+            assertTrue(all.isThere(), "waited in vain, there was only $all")
         }
     }
 
@@ -118,13 +120,112 @@ class LocalSpeechTest {
     }
 
     @Test
+    fun `a TV that was only busy for a while listens again later`() {
+        val notes = Notes()
+        val loaded = AtomicInteger()
+        val opened = ConcurrentLinkedQueue<FakeRecogniser>()
+        val speech = LocalSpeech(::nowMs, restsMs = listOf(20, 40)) {
+            // Too slow the first time, broken the second time.
+            when (loaded.incrementAndGet()) {
+                1 -> FakeRecogniser(eachTakesMs = 20).also(opened::add)
+                2 -> error("no room")
+                else -> FakeRecogniser().also(opened::add)
+            }
+        }
+        speech.open(notes).use { session ->
+            notes.waitFor("LISTENING")
+            for (number in 0 until 5_000) {
+                if ("NOT_USABLE" in notes.all) break
+                session.hear(piece(number % 50))
+                Thread.sleep(1)
+            }
+            notes.waitFor("NOT_USABLE")
+            assertTrue(opened.first().isClosed.get(), "the memory is free in the meantime")
+            notes.waitUntil { count { it == "NOT_USABLE" } == 2 && last() == "LISTENING" }
+            session.hear(piece(55))
+            notes.waitUntil { any { "w55" in it } }
+        }
+        assertEquals(3, loaded.get())
+        assertEquals(2, notes.all.count { it == "NOT_USABLE" })
+    }
+
+    @Test
+    fun `what cannot work on this TV is not tried again`() {
+        val notes = Notes()
+        val loaded = AtomicInteger()
+        LocalSpeech(::nowMs, restsMs = listOf(1)) { loaded.incrementAndGet(); throw UnsatisfiedLinkError("no library") }.open(notes).use {
+            notes.waitFor("NOT_USABLE")
+            Thread.sleep(30)
+        }
+        assertEquals(1, loaded.get())
+    }
+
+    @Test
+    fun `nobody loads a recogniser for a session that is closed`() {
+        val notes = Notes()
+        val loaded = AtomicInteger()
+        val session = LocalSpeech(::nowMs, restsMs = listOf(15)) { loaded.incrementAndGet(); error("no room") }.open(notes)
+        notes.waitFor("NOT_USABLE")
+        session.close()
+        val before = loaded.get()
+        Thread.sleep(60)
+        assertEquals(before, loaded.get())
+    }
+
+    @Test
+    fun `there is never more than one recogniser, however often somebody starts over`() {
+        val loaded = AtomicInteger()
+        val open = AtomicInteger()
+        val most = AtomicInteger()
+        val isLoading = CountDownLatch(1)
+        val mayFinish = CountDownLatch(1)
+        val speech = LocalSpeech(::nowMs) {
+            loaded.incrementAndGet()
+            most.accumulateAndGet(open.incrementAndGet(), ::maxOf)
+            isLoading.countDown()
+            mayFinish.awaitLikeNativeCode()
+            val real = FakeRecogniser()
+            object : Recogniser by real {
+                override fun close() {
+                    open.decrementAndGet()
+                }
+            }
+        }
+        speech.open(Notes()).use { assertTrue(isLoading.await(5, TimeUnit.SECONDS)) }
+        repeat(20) { speech.open(Notes()).close() }
+        val notes = Notes()
+        speech.open(notes).use {
+            mayFinish.countDown()
+            notes.waitFor("LISTENING")
+        }
+        assertEquals(1, most.get())
+        assertEquals(2, loaded.get(), "whoever was closed while waiting loads nothing")
+    }
+
+    /** Loading a model does not stop when somebody interrupts it. */
+    private fun CountDownLatch.awaitLikeNativeCode() {
+        var interrupted = false
+        while (count > 0) {
+            try {
+                await()
+            } catch (e: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+    }
+
+    @Test
     fun `long silence is no work`() {
         val notes = Notes()
         val recogniser = FakeRecogniser()
         LocalSpeech(::nowMs) { recogniser }.open(notes).use { session ->
             notes.waitFor("LISTENING")
-            // Slowly enough that nothing is skipped for any other reason.
-            repeat(60) { session.hear(piece(0)); Thread.sleep(2) }
+            repeat(60) {
+                session.hear(piece(0))
+                // Slowly enough that nothing is skipped for any other reason.
+                notes.waitUntil { recogniser.samples.get() >= minOf(it + 1, 15) * PIECE }
+            }
             session.hear(piece(7))
             val end = nowMs() + 5_000
             while (notes.all.none { "w7" in it } && nowMs() < end) Thread.sleep(2)

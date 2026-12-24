@@ -16,6 +16,8 @@ import com.danielpetty.accessibilitv.core.guard.GuardEngine
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.guard.OutputTraits
+import com.danielpetty.accessibilitv.core.guard.OwedSound
 import com.danielpetty.accessibilitv.core.guard.TvState
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.storage.JsonFile
@@ -23,7 +25,9 @@ import com.danielpetty.accessibilitv.storage.AppFiles
 import java.io.IOException
 import java.time.LocalTime
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Runs the [GuardEngine] on a thread of its own: twenty times a second while something plays, and less often while
@@ -45,7 +49,7 @@ class GuardLoop(
 
     private val outputs = Outputs(audio, context.contentResolver)
     private val media = AndroidVolume(audio, outputs)
-    private val volume = CarefulVolume(media, files.owedSound.read(), { write(files.owedSound, it) })
+    private val volume = CarefulVolume(media, files.owedSound.read(), ::keepOwed)
     private val effect = AndroidEffect()
     private val meter = AndroidMeter()
     private val tone = QuietTone()
@@ -58,12 +62,16 @@ class GuardLoop(
         onGone = { engine.ads.onSessionGone(it, now()) },
     )
 
-    private var settings = files.settings.read().sane()
+    // The stamp comes first, so that a change in between is noticed later.
     private var settingsStamp = files.settings.stamp
+    private var settings = files.settings.read().sane()
     private var minuteOfDay = 0
     private var lookedAroundMs = Long.MIN_VALUE / 2
     private var busyUntilMs = now() + BUSY_MS
     private var speechMs = Long.MIN_VALUE / 2
+
+    /** What the log says already. */
+    private var saidOutputs = emptyMap<String, OutputTraits>()
 
     /** Package name of the app in front. */
     @Volatile
@@ -155,15 +163,17 @@ class GuardLoop(
         }
         // While the test tone plays, Android would count it as music.
         val playing = players.isPlaying || !tone.isPlaying && audio.isMusicActive
+        val output = outputs.inUse()
         val tv = TvState(
             playing = playing,
             tunnelled = players.isTunnelled,
             app = sessions.playing.let { apps -> appInFront?.takeIf { it in apps } ?: apps.firstOrNull() ?: appInFront },
-            output = outputs.inUse().name,
+            output = output.name,
+            device = output.device,
             speech = nowMs - speechMs < SPEECH_LASTS_MS,
             minuteOfDay = minuteOfDay,
         )
-        volume.startTick(tv.output)
+        volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)
         if (playing || status.check != null) busyUntilMs = nowMs + BUSY_MS
         onStatus(status)
@@ -196,11 +206,31 @@ class GuardLoop(
     private fun engineWith(memory: GuardMemory) = GuardEngine(
         effect, meter, volume, tone, report, memory,
         loudMoment = { onLoud(it.copy(at = System.currentTimeMillis() - now() + it.at)) },
-        remember = { write(files.guardMemory, it) },
+        remember = ::remember,
     )
 
+    private fun remember(memory: GuardMemory) {
+        if (memory.outputs != saidOutputs) Log.i("Guard", "This is how the outputs handle sound: ${memory.outputs}")
+        saidOutputs = memory.outputs
+        write(files.guardMemory, memory)
+    }
+
+    /**
+     * Before the guard takes all sound away for a moment, there has to be a note of it. Otherwise the TV would stay silent
+     * if the guard died right then. Only when storage takes too long, protection counts more.
+     */
+    private fun keepOwed(owed: OwedSound) {
+        val written = write(files.owedSound, owed)
+        if (owed.muted == null) return
+        try {
+            written.get(NOTE_MS, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            Log.w("Guard", "Storage is slow, so the note on a moment of silence comes late")
+        }
+    }
+
     /** Storage can be slow while a film is being loaded, and the guard must not wait for it. */
-    private fun <T> write(file: JsonFile<T>, value: T) = writer.execute {
+    private fun <T> write(file: JsonFile<T>, value: T): Future<*> = writer.submit {
         try {
             file.write(value)
         } catch (e: IOException) {
@@ -212,6 +242,7 @@ class GuardLoop(
 
     private companion object {
         const val LOOK_AROUND_MS = 1_000L
+        const val NOTE_MS = 100L
 
         /** Long enough after the last sound for the output check to run at full speed. */
         const val BUSY_MS = 60_000L

@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.connect
 
+import com.danielpetty.accessibilitv.connect.listening.LocalAiListener
 import com.danielpetty.accessibilitv.core.assistant.AssistantModel
 import com.danielpetty.accessibilitv.core.assistant.AssistantTurn
 import com.danielpetty.accessibilitv.core.assistant.AssistantUnavailable
@@ -49,12 +50,13 @@ class HomeServerModel(
     token: String,
     model: String,
     care: Care = Care.NORMAL,
+    patience: Duration = Duration.ofSeconds(if (care == Care.QUICK) 6 else 120),
 ) : AssistantModel {
     private val token = token.trim()
     private val client = home.client.newBuilder()
         // Nothing arrives until the whole answer is written, so only the wait as a whole is limited.
         .readTimeout(Duration.ZERO)
-        .callTimeout(Duration.ofSeconds(if (care == Care.QUICK) 6 else 120))
+        .callTimeout(patience)
         .build()
     private val choosingModel = Mutex()
     private var chosenModel = model.trim()
@@ -103,12 +105,18 @@ class HomeServerModel(
         return if (start in 0..<end) parseObject(answer.text.substring(start..end)) else null
     }
 
-    /** Everything on the server, in its own order. Some of it may be no language model. */
+    /**
+     * What the server has. The model for speech and sounds that hub/setup.sh installs is left out. Some of the rest may be no
+     * language model either.
+     */
     suspend fun offered(): List<OfferedModel> {
         val answer = exchange("/v1/models")
         if ("data" !in answer) throw notAnAnswer(answer.toString())
         // Ollama says null when it has none.
-        return (answer["data"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.string("id") }.map { OfferedModel(it, it) }
+        val models = (answer["data"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        val names = models.mapNotNull { it.string("id") } - LocalAiListener.DEFAULT_MODEL
+        // Ollama names the newest one first and says when it was made. LocalAI knows no order, and gives another one each time.
+        return (if (models.any { "created" in it }) names else names.sorted()).map { OfferedModel(it, it) }
     }
 
     private suspend fun send(messages: List<JsonObject>, details: JsonObjectBuilder.() -> Unit): ChatAnswer {
@@ -137,12 +145,12 @@ class HomeServerModel(
                 val text = response.readText()
                 if (!response.isSuccessful) {
                     val reason = "The home server answered with status ${response.code}: ${text.take(300)}"
-                    throw AssistantUnavailable(troubleBehind(response.code), reason)
+                    throw AssistantUnavailable(troubleAtHome(response.code), reason)
                 }
                 parseObject(text) ?: throw notAnAnswer(text)
             }
         } catch (e: IOException) {
-            throw AssistantUnavailable(Trouble.NOT_REACHABLE, e.message ?: "The home server did not answer", e)
+            throw AssistantUnavailable(if (e.isOutOfTime()) Trouble.TOO_SLOW else Trouble.NOT_REACHABLE, e.message ?: "The home server did not answer", e)
         }
     }
 
@@ -252,6 +260,12 @@ private suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellabl
         },
     )
 }
+
+/**
+ * Some numbers mean something else at home. With 403, LocalAI has accepted the key but does not have the model. With 500 or
+ * 501, a server says that it cannot run this model, for example because the model needs more memory than there is.
+ */
+private fun troubleAtHome(status: Int): Trouble = if (status == 403 || status == 500 || status == 501) Trouble.REQUEST_REFUSED else troubleBehind(status)
 
 private const val MAX_ANSWER_BYTES = 4L * 1024 * 1024
 

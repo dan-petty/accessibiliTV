@@ -32,9 +32,20 @@ import com.danielpetty.accessibilitv.core.assistant.WishState
 import com.danielpetty.accessibilitv.core.assistant.headline
 import com.danielpetty.accessibilitv.core.settings.Settings
 
-/** What has become of a wish: what the assistant says, what is different now, and what still needs a yes. */
+/**
+ * What has become of a wish: what the assistant says, what is different now, and what still needs a yes. [trouble] says why loud
+ * sounds may get through all the same.
+ */
 @Composable
-fun WishPage(state: WishState, atHome: Boolean, settings: Settings, onAgree: (SettingsChange) -> Unit, onUndo: () -> Unit, onRepeat: () -> Unit) {
+fun WishPage(
+    state: WishState,
+    atHome: Boolean,
+    settings: Settings,
+    trouble: String?,
+    onAgree: (SettingsChange) -> Unit,
+    onUndo: () -> Unit,
+    onRepeat: () -> Unit,
+) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { first.requestFocus() }
     Page("Your wish", pinned = { StatusCard(state.headline(atHome), null) }) {
@@ -51,6 +62,8 @@ fun WishPage(state: WishState, atHome: Boolean, settings: Settings, onAgree: (Se
                 Text(it, style = MaterialTheme.typography.titleMedium)
             }
         }
+        // The assistant should have said so too, but this must not depend on it.
+        if (trouble != null && state.done.isNotEmpty()) item { Remark(trouble) }
         items(state.needAgreement) {
             ActionRow(it.summary, "Choose this if you agree. Sounds could then get louder than now.") {
                 // This row is about to go away.

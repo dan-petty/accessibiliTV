@@ -7,7 +7,11 @@ package com.danielpetty.accessibilitv.core.guard
  * Every question keeps the sound system of the TV busy for a few milliseconds. So the same answer again and again makes
  * the next question wait longer.
  */
-class PathFinder(private val report: PathReport) {
+class PathFinder(
+    private val report: PathReport,
+    /** Called when an answer also says how far Android turns the sound down ahead of the effect, in dB, with the time of the question. */
+    private val saysVolume: (Double, Long) -> Unit = { _, _ -> },
+) {
     private var answer: SoundPath? = null
 
     /** When the question was asked that [answer] belongs to. */
@@ -33,6 +37,9 @@ class PathFinder(private val report: PathReport) {
         // A game can do this all the time. But a player that starts while nothing is heard is a good reason to hurry.
         if (nothingMs != null && answer == SoundPath.GUARDED) hurry()
     }
+
+    /** Something else has changed that Android may know more about now. */
+    fun askAgain(nowMs: Long) = doubt(nowMs)
 
     private fun doubt(nowMs: Long) {
         if (doubtMs == null) doubtMs = nowMs
@@ -85,10 +92,11 @@ class PathFinder(private val report: PathReport) {
         val asked = round
         report.ask { said ->
             if (asked == round) {
-                if (said != answer) questions = 1
-                answer = said
+                if (said?.path != answer) questions = 1
+                answer = said?.path
                 answerMs = nowMs
                 isWaiting = false
+                said?.volumeDb?.let { saysVolume(it, nowMs) }
             }
         }
     }

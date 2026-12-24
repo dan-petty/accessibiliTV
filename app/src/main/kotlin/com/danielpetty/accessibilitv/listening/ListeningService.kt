@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.danielpetty.accessibilitv.R
@@ -43,6 +44,7 @@ import com.danielpetty.accessibilitv.ui.MainActivity
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -67,20 +69,12 @@ class ListeningService : Service() {
     private val saidBlockedMs = mutableMapOf<String, Long>()
     private var projection: MediaProjection? = null
     private var sound: AppSound? = null
+    private var serving: Job? = null
 
     @Volatile
     private var maker: SubtitleMaker? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        scope.launch {
-            combine(home.settings, home.keys.filterNotNull(), ::Pair)
-                .distinctUntilChangedBy { (settings, keys) -> settings.forListening() to keys }
-                .collectLatest { (settings, keys) -> if (settings.needsSound) serve(settings, Helpers(settings, keys)) else stopSelf() }
-        }
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
@@ -88,6 +82,12 @@ class ListeningService : Service() {
             val answer = checkNotNull(intent?.answer()) { "nobody has agreed" }
             val projections = getSystemService(MediaProjectionManager::class.java)
             listenTo(checkNotNull(projections.getMediaProjection(Activity.RESULT_OK, answer)) { "Android did not give anything" })
+            // Not any earlier, because Android ends the whole app when a service like this stops before it has its notification.
+            if (serving == null) serving = scope.launch {
+                combine(home.settings, home.keys.filterNotNull(), ::Pair)
+                    .distinctUntilChangedBy { (settings, keys) -> settings.forListening() to keys }
+                    .collectLatest { (settings, keys) -> if (settings.needsSound) serve(settings, Helpers(settings, keys)) else stopSelf() }
+            }
         } catch (e: RuntimeException) {
             Log.w("Listening", "Android does not hand out the sound of other apps: $e")
             stopSelf()
@@ -99,7 +99,7 @@ class ListeningService : Service() {
     override fun onDestroy() {
         scope.cancel()
         letGo()
-        Listening.update { CaptionStatus(wasRefused = it.wasRefused) }
+        Listening.update { CaptionStatus(wasRefused = it.wasRefused, isWithoutSound = it.isWithoutSound) }
         super.onDestroy()
     }
 
@@ -123,8 +123,15 @@ class ListeningService : Service() {
             },
             main,
         )
-        sound = AppSound(fresh, ::heard, onLost = { main.post(::stopSelf) })
-        Listening.update { it.copy(isRunning = true, wasRefused = false) }
+        val power = getSystemService(PowerManager::class.java)
+        sound = AppSound(fresh, isAwake = { power.isInteractive }, ::heard, onLost = { main.post { if (projection == fresh) soundLost() } })
+        Listening.update { it.copy(isRunning = true, wasRefused = false, isWithoutSound = false) }
+    }
+
+    /** Android has agreed to hand out the sound of other apps, and yet it does not. */
+    private fun soundLost() {
+        Listening.update { it.copy(isWithoutSound = true) }
+        stopSelf()
     }
 
     private fun letGo() {

@@ -179,6 +179,19 @@ def guard():
     return tv(f"pidof {APP}:guard").strip()
 
 
+def switch_guard(on):
+    if on:
+        tv(f"settings put secure enabled_accessibility_services {APP}/com.danielpetty.accessibilitv.guard.GuardService; settings put secure accessibility_enabled 1")
+    else:
+        tv("settings delete secure enabled_accessibility_services")
+        time.sleep(3)
+
+
+def outputs():
+    """What the guard has found out about the speakers of this TV."""
+    return json.loads(tv(f"run-as {APP} cat files/guard.json") or "{}").get("outputs")
+
+
 def processor_time(pid):
     """Seconds that a process has kept a processor busy."""
     fields = tv(f"cat /proc/{pid}/stat").rpartition(")")[2].split()
@@ -206,9 +219,10 @@ def set_up(app):
     result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", app], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     say(result.stdout)
     check(result.returncode == 0, "the set-up script finds everything in order")
-    # The guard first finds out how the TV handles sound, for which it plays something very quiet.
-    time.sleep(8)
+    # The guard first finds out how the TV handles sound, for which it plays something very quiet. It does so twice.
+    time.sleep(25)
     picture("protection")
+    check(all(output["heard"] for output in outputs().values()), "the guard knows how this TV handles sound")
 
 
 def guard_says(what):
@@ -265,15 +279,14 @@ def advertisement():
 
 def past_the_guard():
     """On some TVs, sound in a hurry goes past all effects if it was there before them. The guard has to notice that."""
-    tv("settings delete secure enabled_accessibility_services")
-    time.sleep(3)
+    switch_guard(on=False)
     # The number is Android's name for the kind of effect that the guard uses. Only effects at work have a dash before it.
     check("- TYPE: 7261676f-6d75-7369-6364-28e2fd3ac39e" not in mixer_report(), "nothing of the guard is left when it is switched off")
     tv("logcat -c")
     before = volume()[0]
     start_player(f"speech:30:{SPEECH}", "--ez hurried true")
     time.sleep(3)
-    tv(f"settings put secure enabled_accessibility_services {APP}/com.danielpetty.accessibilitv.guard.GuardService; settings put secure accessibility_enabled 1")
+    switch_guard(on=True)
     time.sleep(8)
     picture("past-the-guard")
     if "on the shortcut" in tv("logcat -d -s Player"):
@@ -286,6 +299,25 @@ def past_the_guard():
     time.sleep(8)
     say(f"  volume {before} before, {volume()[0]} now")
     check(guard_says(" GUARDED:") and volume()[0] == before, "the next film is protected, at the volume from before")
+
+
+def clicks():
+    """A guard that knows nothing finds out how the TV handles sound, while the menus of the TV click."""
+    known = outputs()
+    switch_guard(on=False)
+    tv(f"run-as {APP} rm files/guard.json")
+    press("HOME")
+    switch_guard(on=True)
+    time.sleep(7)
+    recorder = Recorder()
+    for key in ("DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT", "DPAD_UP", "DPAD_RIGHT", "DPAD_LEFT"):
+        press(key)
+        recorder.run(1.3)
+    levels = recorder.take("clicks").levels()
+    say(f"  menus click: {tv('settings get system sound_effects_enabled').strip()}. Loudest levels: {sorted(levels)[-12:]}. The guard believes {outputs()}")
+    time.sleep(30)
+    say(f"  in peace it finds {outputs()}")
+    check(known and outputs() == known, "clicks of the menus do not mislead the guard")
 
 
 def guard_dies():
@@ -328,6 +360,33 @@ def subtitles():
     time.sleep(3)
     picture("subtitles-private")
     time.sleep(10)
+
+
+def listens(report):
+    """Whether somebody hears what other apps play."""
+    threads = re.split(r"\n(?=(?:- )?(?:Output|Input) thread )", report)
+    return any(thread.startswith("Input") and "AUDIO_DEVICE_IN_REMOTE_SUBMIX" in thread and "Standby: no" in thread for thread in threads)
+
+
+def standby():
+    """Whoever listens while the TV sleeps keeps it half awake. Afterwards the very first sound counts."""
+    check(listens(mixer_report()), "the app listens for the sake of subtitles")
+    press("SLEEP")
+    time.sleep(8)
+    say(f"  {tv('dumpsys power | grep -m 1 mWakefulness=').strip()}, held awake by {re.findall('PARTIAL_WAKE_LOCK.*', tv('dumpsys power'))}")
+    asleep = mixer_report()
+    save_text("mixer-asleep", asleep)
+    check(not listens(asleep), "nobody listens while the TV sleeps")
+    press("WAKEUP")
+    take = play("after standby", f"tone:3:{LOUD},speech:9:{SPEECH}")
+    speech = take.level(5, 11.5)
+    say(f"  right after standby: loud sound {take.level(0.5, 2.8) - speech:+.1f}, first moment {take.loudest(0, 0.3) - speech:+.1f}, loudest moment {take.loudest(0, 3.1) - speech:+.1f}")
+    check(take.level(0.5, 2.8) - speech < 8, "a loud sound right after standby is held down")
+    start_player(f"speech:20:{SPEECH}")
+    time.sleep(12)
+    picture("after-standby")
+    check(listens(mixer_report()), "subtitles are back after standby")
+    time.sleep(8)
 
 
 def restart():
@@ -393,8 +452,10 @@ def main():
     trial("An accident", guard_dies)
     trial("At a lower volume", lower_volume, round(highest * 0.4))
     trial("Subtitles", subtitles)
+    trial("Standby", standby)
     keep_log("log")
     trial("Past the guard", past_the_guard)
+    trial("Clicks of the menus", clicks)
     keep_log("log-past-the-guard")
     trial("After a restart", restart)
     keep_log("log-restarted")

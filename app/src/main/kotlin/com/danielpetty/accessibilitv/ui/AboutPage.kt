@@ -60,14 +60,16 @@ private val PARTS = listOf(
         "Loudness is compared with the speech in the same programme. How loud that is in your room depends on the volume of the TV, and the app cannot measure it. The first instant of a sudden sound still stands out a little.",
     "Some sound goes past it" to
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
-            "To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
+            "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
     "On some TVs the volume is not Android's business" to
         "When the remote control changes the volume of a soundbar or receiver directly, this app cannot turn that down.",
     "Advertisements are recognised by a sign, not by listening" to
         "Some apps do not let you wind forward during advertisements, and that is what gives them away. Netflix, Pluto TV and Tubi show no such sign.",
     "Subtitles are not for every app" to
-        "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong.",
+        "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong. " +
+            "While subtitles are on, surround sound has to be off. Otherwise films with Dolby or DTS sound may not start. " +
+            "From Android 13 on, a small sign at the top of the screen shows that an app hears the others.",
     "What leaves the TV" to
-        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. This sound is not encrypted in your network. " +
+        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. Neither this sound nor the password for the computer is encrypted in your network. " +
             "The assistant gets your wishes together with your settings, the names of your apps and the list of loud moments, and the lines of subtitles that it repairs or translates. It never gets any sound.",
 )

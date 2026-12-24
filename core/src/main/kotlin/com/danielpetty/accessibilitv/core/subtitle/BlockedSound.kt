@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.subtitle
 
+import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 
 /**
@@ -19,7 +20,8 @@ class BlockedSound {
     fun sound(samples: ShortArray, guard: GuardStatus?, nowMs: Long) {
         if (PauseFinder.rms(samples) >= PauseFinder.SILENT) return start(guard?.app)
         if (guard?.app != app) start(guard?.app)
-        val loudness = guard?.loudnessDb
+        // Sound that goes past the guard is nothing that it could measure.
+        val loudness = guard?.loudnessDb.takeUnless { guard?.coverage == Coverage.BYPASSED && !guard.isDoubtful }
         if (guard == null || !guard.playing || loudness != null && loudness < AUDIBLE_DB) {
             silentSinceMs = null
             return

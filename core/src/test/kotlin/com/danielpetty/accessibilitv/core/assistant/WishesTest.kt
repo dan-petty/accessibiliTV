@@ -80,6 +80,27 @@ class WishesTest {
     }
 
     @Test
+    fun `a wish that broke off halfway starts again from where it began`() = runTest {
+        suspend fun fiveMore(problem: WishProblem? = null) = wishes.fulfil("adverts are still too loud") {
+            val now = settings.value.ads.softenDb + 5
+            outcome(SettingsChange("Advertisements: turned down by $now dB") { it.copy(ads = it.ads.copy(softenDb = now)) }, problem = problem)
+        }
+        fiveMore(WishProblem.NOT_REACHABLE)
+        assertEquals(13.0, settings.value.ads.softenDb)
+        fiveMore()
+        assertEquals(13.0, settings.value.ads.softenDb)
+        fiveMore()
+        assertEquals(18.0, settings.value.ads.softenDb, "a wish that went well can be made again to get more of it")
+        wishes.undo()
+        assertEquals(13.0, settings.value.ads.softenDb)
+
+        fiveMore(WishProblem.NOT_REACHABLE)
+        settings.update { it.copy(subtitles = it.subtitles.copy(enabled = true)) }
+        fiveMore()
+        assertEquals(23.0, settings.value.ads.softenDb, "nothing is taken back once something else has been changed")
+    }
+
+    @Test
     fun `an agreement given after other changes can be taken back by itself`() = runTest {
         wishes.fulfil("more drama, but quieter adverts") { outcome(quieterAds, ask = listOf(gentle)) }
         settings.update { it.copy(subtitles = it.subtitles.copy(enabled = true)) }
@@ -132,6 +153,7 @@ class WishesTest {
                 assertEquals(Mood.CARE, headline.mood)
                 assertFalse(atHome && "Claude" in headline.title + headline.detail, "$headline")
                 assertFalse(!atHome && "computer" in headline.title + headline.detail, "$headline")
+                assertFalse("as before" in headline.detail, "something is different now: $headline")
             }
         }
     }

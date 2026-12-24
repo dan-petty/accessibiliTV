@@ -4,9 +4,11 @@ import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.AdHandling
 import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
+import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.QuietHours
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
+import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -42,6 +44,13 @@ class SettingsToolsTest {
     }
 
     @Test
+    fun `nobody promises anything about advertisements that cannot be recognised`() {
+        val netflix = KnownApp("Netflix", "com.netflix.ninja")
+        val call = call("set_ad_handling", """{"app":"netflix","action":"mute"}""")
+        assertTrue("gives no sign" in assertIs<ToolOutcome.Reject>(SettingsTools(listOf(youtube, netflix)).decide(call, Settings())).reason)
+    }
+
+    @Test
     fun `letting more sound through needs agreement`() {
         val louder = listOf(
             call("set_ad_handling", """{"app":null,"action":"leave","soften_db":null}"""),
@@ -50,7 +59,61 @@ class SettingsToolsTest {
             call("set_protection", """{"strength":null,"extra_care_db":null,"lift_quiet_speech_db":8}"""),
             call("set_app_care", """{"app":"YouTube","strength":"gentle","soften_db":null}"""),
         )
-        for (call in louder) assertIs<ToolOutcome.AskFirst>(tools.decide(call, Settings()), call.toString())
+        for (call in louder) {
+            assertIs<ToolOutcome.AskFirst>(tools.decide(call, Settings()), call.toString())
+            assertIs<ToolOutcome.AskFirst>(tools.decide(call, Settings(protection = Protection(enabled = false))), "it would count once the protection is on again: $call")
+        }
+    }
+
+    @Test
+    fun `the protection can be switched on in this way but not off`() {
+        val off = Settings(protection = Protection(enabled = false))
+        assertTrue(applied("set_protection", """{"switch_on":true}""", from = off).protection.enabled)
+        assertIs<ToolOutcome.Reject>(tools.decide(call("set_protection", """{"switch_on":false}"""), Settings()))
+        assertIs<ToolOutcome.Reject>(tools.decide(call("set_protection", """{"switch_on":true}"""), Settings()))
+    }
+
+    @Test
+    fun `quiet speech is only raised while subtitles are on, and nobody is left in the dark about that`() {
+        val lift = call("set_protection", """{"lift_quiet_speech_db":6}""")
+        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on. They are off now", assertIs<ToolOutcome.AskFirst>(tools.decide(lift, Settings())).change.summary)
+        val withSubtitles = Settings(subtitles = Subtitles(enabled = true))
+        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on", assertIs<ToolOutcome.AskFirst>(tools.decide(lift, withSubtitles)).change.summary)
+
+        val subtitles = call("set_subtitles", """{"enabled":true}""")
+        assertEquals("Subtitles: on", assertIs<ToolOutcome.Apply>(tools.decide(subtitles, Settings())).change.summary)
+        val lifting = Settings(protection = Protection(liftQuietSpeechDb = 4.0))
+        assertEquals("Subtitles: on. Quiet speech is raised by up to 4 dB while they are on", assertIs<ToolOutcome.AskFirst>(tools.decide(subtitles, lifting)).change.summary)
+    }
+
+    @Test
+    fun `apps that keep a setting of their own are named`() {
+        fun said(name: String, input: String, vararg rules: Pair<KnownApp, AppRule>): String {
+            val settings = Settings(apps = rules.associate { (app, rule) -> app.packageName to rule } + ("gone.from.this.tv" to AppRule(Strength.GENTLE, adAction = AdAction.LEAVE)))
+            return when (val outcome = tools.decide(call(name, input), settings)) {
+                is ToolOutcome.Apply -> outcome.change.summary
+                is ToolOutcome.AskFirst -> outcome.change.summary
+                is ToolOutcome.Reject -> outcome.reason
+            }
+        }
+        val mute = """{"app":null,"action":"mute"}"""
+        val lower = """{"app":null,"soften_db":14}"""
+        assertEquals("Advertisements in every app: muted", said("set_ad_handling", mute, youtube to AppRule(adSoftenDb = 12.0)), "it follows, whatever the number says")
+        assertEquals("Advertisements in every app: muted, except in YouTube", said("set_ad_handling", mute, youtube to AppRule(adAction = AdAction.SOFTEN)))
+        assertEquals("Advertisements in every app: turned down by 14 dB, except in YouTube", said("set_ad_handling", lower, youtube to AppRule(adSoftenDb = 12.0), prime to AppRule(adAction = AdAction.SOFTEN)))
+        assertEquals("Protection: strong, except in YouTube and Prime Video", said("set_protection", """{"strength":"strong"}""", youtube to AppRule(Strength.GENTLE), prime to AppRule(Strength.STANDARD)))
+        assertEquals("Protection: strong", said("set_protection", """{"strength":"strong"}""", youtube to AppRule(Strength.STRONG), prime to AppRule(softenDb = 3.0)))
+    }
+
+    @Test
+    fun `a number that does nothing now does not come as a surprise later`() {
+        val muted = applied("set_ad_handling", """{"app":null,"action":"mute","soften_db":0}""")
+        assertEquals(AdHandling(AdAction.MUTE, 8.0), muted.ads)
+        val oneApp = applied("set_ad_handling", """{"app":"YouTube","action":"mute","soften_db":0}""")
+        assertEquals(AppRule(adAction = AdAction.MUTE), oneApp.apps[youtube.packageName])
+        // Whoever only names a number wants it to count.
+        val left = Settings(ads = AdHandling(AdAction.LEAVE))
+        assertEquals(AdHandling(AdAction.SOFTEN, 12.0), applied("set_ad_handling", """{"app":null,"soften_db":12}""", from = left).ads)
     }
 
     @Test
@@ -94,6 +157,9 @@ class SettingsToolsTest {
             "set_quiet_hours" to """{"enabled":true,"start":"25:00","end":null,"soften_db":3}""",
             "set_protection" to """{"strength":["strong"],"extra_care_db":3,"lift_quiet_speech_db":null}""",
             "set_subtitles" to """{"translate_to":"es; rm -rf"}""",
+            "set_subtitles" to """{"enabled":"yes","pace":"calm"}""",
+            "set_subtitles" to """{"size_percent":"150%","pace":"calm"}""",
+            "set_protection" to """{"switch_on":"yes","strength":"strong"}""",
             "delete_everything" to """{}""",
         )
         for ((name, input) in bad) assertIs<ToolOutcome.Reject>(tools.decide(call(name, input), Settings()), "$name $input")
@@ -157,9 +223,10 @@ class SettingsToolsTest {
     }
 
     private fun Random.settings() = Settings(
-        protection = Settings().protection.copy(strength = Strength.entries.random(this), extraCareDb = nextInt(6).toDouble(), liftQuietSpeechDb = nextInt(9).toDouble()),
+        protection = Settings().protection.copy(enabled = nextInt(4) > 0, strength = Strength.entries.random(this), extraCareDb = nextInt(6).toDouble(), liftQuietSpeechDb = nextInt(9).toDouble()),
         ads = AdHandling(AdAction.entries.random(this), nextInt(14).toDouble()),
         quietHours = QuietHours(nextBoolean(), nextInt(1440), nextInt(1440), nextInt(8).toDouble()),
+        subtitles = Subtitles(enabled = nextBoolean()),
         apps = if (nextBoolean()) emptyMap() else mapOf(youtube.packageName to AppRule(Strength.entries.random(this), nextInt(8).toDouble(), null, nextInt(14).toDouble())),
     )
 }

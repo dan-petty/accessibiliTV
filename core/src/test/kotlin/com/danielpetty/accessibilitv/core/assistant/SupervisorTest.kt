@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.assistant
 
 import com.danielpetty.accessibilitv.core.settings.Adjustment
+import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -59,6 +60,30 @@ class SupervisorTest {
         val settings = Settings(adjustments = listOf(Adjustment("com.google.android.youtube.tv", onlyAds = true, db = 3.0), Adjustment("gone", onlyAds = false, db = 2.0)))
         Supervisor(model, apps).fulfil("why is YouTube so quiet?", settings)
         assertTrue(""""held_down_further_by_itself":["YouTube, only advertisements: 3 dB","gone: 2 dB"]""" in model.said.single(), model.said.single())
+    }
+
+    @Test
+    fun `the model knows when a change may do nothing in the app that played last`() = runTest {
+        val model = Script(says("That helps everywhere but in Films."), says("Done."))
+        val supervisor = Supervisor(model, apps)
+        val trouble = "Films sends its sound past the protection. Loud sounds in this app are not held down."
+        supervisor.fulfil("Explosions are too loud", Settings(), WishContext(playedLast = "Films", trouble = trouble))
+        supervisor.fulfil("Explosions are too loud", Settings())
+        assertTrue(""""app_that_played_last":"Films","trouble":"$trouble"""" in model.said[0], model.said[0])
+        assertTrue(""""trouble":null""" in model.said[1], model.said[1])
+        assertTrue("\"trouble\"" in Supervisor.INSTRUCTIONS)
+    }
+
+    @Test
+    fun `nobody is told that sounds are held down while the protection is off`() = runTest {
+        val off = Settings(protection = Protection(enabled = false))
+        val strong = """"strength":"strong","extra_care_db":null,"lift_quiet_speech_db":null"""
+        val model = Script(wants("set_protection", """{"switch_on":null,$strong}"""), wants("set_protection", """{"switch_on":true,$strong}"""), says("It is on again."))
+        val outcome = Supervisor(model, apps).fulfil("Explosions are too loud", off)
+        assertTrue(""""protection_on":false""" in model.said.single(), model.said.single())
+        assertEquals("Done. Protection: strong. The protection is switched off, so this only counts once it is on again.", model.results[0].content)
+        assertEquals("Done. The protection is switched on. Protection: strong.", model.results[1].content)
+        assertTrue(off.makeSafely(outcome.changes).settings.protection.enabled)
     }
 
     @Test

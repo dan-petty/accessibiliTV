@@ -36,6 +36,7 @@ class GuardEngine(
     private val watch = PathWatch()
     private var gainsSavedMs = 0L
     private var output: String? = null
+    private var device = ""
     private var app: String? = null
     private var idleSinceMs: Long? = null
 
@@ -53,10 +54,10 @@ class GuardEngine(
     private var generation = 0
 
     // The way that sound takes.
-    private val finder = PathFinder(report)
+    private val finder = PathFinder(report, ::noticeVolumeAhead)
 
-    /** For how many steps sound has gone through the guard, by app and output. */
-    private val guardedSteps = mutableMapOf<String, Int>()
+    /** For how many steps the guard has heard sound, by app and output. */
+    private val heardSteps = mutableMapOf<String, Int>()
 
     /** App and output for which effect and meter were built again last, because nothing was heard. */
     private var lookedFor: String? = null
@@ -79,8 +80,12 @@ class GuardEngine(
     // The volume.
     private var keeper = VolumeKeeper()
     private var loweredFor: String? = null
-    private var loweredAtMs = 0L
-    private var settledFor: String? = null
+
+    /** The volume stays as it is until another app plays, because the person or the TV wants it that way. */
+    private var settled = false
+
+    /** Apps in which the person has turned the TV back up, and when. That is their wish for today, and not for ever. */
+    private val turnedUpMs = mutableMapOf<String?, Long>()
 
     /** Extra trim that hides a big jump between two volume steps. It is there before the jump and fades afterwards. */
     private var cushion = 0.0
@@ -89,6 +94,10 @@ class GuardEngine(
     /** Outputs on which Android has no say in the volume, as far as a quick look can tell. */
     private val volumeTaken = mutableMapOf<String, Boolean>()
     private var seenStep: Int? = null
+    private var steppedMs = 0L
+
+    /** Whether Android turns the sound down ahead of the effect, by output, where it has said so itself. */
+    private val saidAhead = mutableMapOf<String, Boolean>()
 
     // Loud moments.
     private val spikes = SpikeDetector()
@@ -101,6 +110,12 @@ class GuardEngine(
     private var checkTrim = 0.0
     private var outputCheck: RunningOutputCheck? = null
     private var outputCheckTries = 0
+
+    /** What the last check of this output has shown. It counts once the next one shows the same. */
+    private var shownBefore: OutputTraits? = null
+
+    /** Outputs that need no check until the guard starts again. By then the TV may have been updated. */
+    private val checkedOutputs = mutableSetOf<String>()
 
     private class RunningOutputCheck(val check: OutputCheck, val startMs: Long, val generation: Int, val step: Int, val lowerStep: Int) {
         /** The step that this class set last. Any other one is the person's doing. */
@@ -142,15 +157,20 @@ class GuardEngine(
     /** Forgets everything about [app], for example after it was updated and behaves differently. */
     fun forgetApp(app: String) {
         gains -= app
+        turnedUpMs -= app
         ads.forget(app)
-        if (app == this.app) settledFor = null
+        if (app == this.app) {
+            settled = false
+            watch.startOver()
+        }
+        heardSteps.keys.removeAll { it.startsWith("$app@") }
         keep { it.without(app) }
     }
 
     /** The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. */
     fun takeOver(lowered: Map<String, LoweredVolume>) {
         keep { it.copy(loweredVolumes = lowered + it.loweredVolumes) }
-        if (!keeper.isLowered) keeper = VolumeKeeper(memory.loweredVolumes[output])
+        if (!keeper.isLowered) keeper = VolumeKeeper(memory.loweredVolumes[device])
     }
 
     /** One step. Call it every [GuardController.TICK_MS] while something plays. */
@@ -181,11 +201,11 @@ class GuardEngine(
         fadeCushion()
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
         val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
-        val silenced = keepEffect(setting, step, tv, nowMs)
+        val silenced = keepEffect(setting, tv, nowMs)
         aheadOfMeterDb = volumeDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
-        val failedSoundCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)] == false
-        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), path, failedSoundCheck), nowMs)
+        val passedCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)]
+        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), path, passedCheck == false, hearsOnlyClicks()), nowMs)
         // Sound may have moved to another output in a moment of silence, so the volume waits for the next step.
         if (!silenced) keepVolume(coverage, protection, traits, tv, nowMs)
         saveGains(nowMs)
@@ -202,6 +222,9 @@ class GuardEngine(
             loudnessDb = controller.loudnessDb,
             gainDb = setting.inputGainDb + setting.trimDb,
             volumeLowered = keeper.isLowered,
+            isConfirmed = path == SoundPath.GUARDED || passedCheck == true,
+            // Only the silence speaks for it, and an app that came through before may just be silent.
+            isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && cameThrough(tv),
             check = checkStep,
         )
     }
@@ -210,6 +233,7 @@ class GuardEngine(
     fun stop() {
         endOutputCheck(null)
         keeper.giveBack(volume.step)?.let(volume::set)
+        // On a TV that is muted the note stays, for the next time the guard starts.
         rememberLowered()
         keep { it.copy(gains = gains.toMap()) }
         meter.release()
@@ -227,24 +251,30 @@ class GuardEngine(
             outputCheck = null
             soundCheck = null
             outputCheckTries = 0
+            shownBefore = memory.outputs[tv.output]?.takeIf { it.heard }
             seenStep = null
-            // Android keeps a volume for each output, so one that was left turned down is still turned down.
-            keeper = VolumeKeeper(memory.loweredVolumes[tv.output])
+            // Android keeps a volume for each device, so one that was left turned down is still turned down.
+            keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
+            if (tv.device != device) settled = false
             if (output != null) outputsChanged(nowMs)
             output = tv.output
+            device = tv.device
         }
         if (tv.app != app) {
             app = tv.app
-            settledFor = null
+            settled = false
             finder.startOver()
+            watch.startOver()
         }
-        idleSinceMs = if (tv.playing) null else idleSinceMs ?: nowMs
+        // Nothing plays while someone walks through the menus either, but the clicks can be heard.
+        val quiet = !tv.playing && (level == null || hearsNothing())
+        idleSinceMs = if (quiet) idleSinceMs ?: nowMs else null
     }
 
     // ---- Effect
 
     /** Returns true when there was a moment of silence. */
-    private fun keepEffect(setting: EffectSetting, step: Int, tv: TvState, nowMs: Long): Boolean {
+    private fun keepEffect(setting: EffectSetting, tv: TvState, nowMs: Long): Boolean {
         if (effectWorks) {
             val ask = nowMs - askedMs >= ASK_MS
             if (ask) askedMs = nowMs
@@ -256,7 +286,7 @@ class GuardEngine(
         }
         if (!buildNeeded || nowMs < buildAtMs) return false
         // While an effect is being replaced, nothing holds sound down. So there is no sound for that moment.
-        val silence = wasGuarded && tv.playing && step > 0 && (!hearsNothing() || isFaint())
+        val silence = wasGuarded && tv.playing && (!hearsNothing() || isFaint())
         if (silence) volume.quietly { build(setting, nowMs) } else build(setting, nowMs)
         return silence
     }
@@ -316,6 +346,8 @@ class GuardEngine(
 
     private fun hearsNothing() = level.let { it != null && it <= PathWatch.NOTHING_DB }
 
+    private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb - it > CLICK_DB }
+
     /** The volume is so low that quiet sound disappears on its way to the meter. */
     private fun isFaint() = aheadOfMeterDb <= FAINT_DB
 
@@ -330,12 +362,13 @@ class GuardEngine(
         val heard = if (level == null || isFaint()) null else !hearsNothing()
         // A player that wants its sound tied to the picture does not always get it. What Android says counts more.
         val path = finder.find(nowMs, heard) ?: SoundPath.PAST.takeIf { tv.tunnelled }
-        if (tv.app != null) rememberPath(path, heard == true, GuardMemory.checkKey(tv.app, tv.output))
+        if (tv.app != null) rememberPath(path, heard == true && !hearsOnlyClicks(), GuardMemory.checkKey(tv.app, tv.output))
         return path
     }
 
     /** One bad finding is enough. A good one takes a while, because the previews in a menu prove nothing about the films. */
     private fun rememberPath(path: SoundPath?, heard: Boolean, key: String) {
+        if (path == SoundPath.PAST || path == SoundPath.OTHER_MIXER) heardSteps -= key else if (heard) heardSteps.merge(key, 1, Int::plus)
         val goesThrough = when (path) {
             SoundPath.GUARDED -> true
             SoundPath.PAST -> false
@@ -343,10 +376,15 @@ class GuardEngine(
             SoundPath.OTHER_MIXER -> if (key in movedFor) false else return
             null -> return
         }
-        if (goesThrough && heard) guardedSteps.merge(key, 1, Int::plus)
-        if (!goesThrough) guardedSteps -= key
-        if (memory.paths[key] == goesThrough || goesThrough && guardedSteps.getOrDefault(key, 0) < TRUSTED_STEPS) return
+        if (memory.paths[key] == goesThrough || goesThrough && !isTrusted(key)) return
         keep { it.copy(paths = it.paths + (key to goesThrough)) }
+    }
+
+    private fun isTrusted(key: String) = heardSteps.getOrDefault(key, 0) >= TRUSTED_STEPS
+
+    private fun cameThrough(tv: TvState): Boolean {
+        val app = tv.app ?: return false
+        return memory.goesThrough(app, tv.output) ?: isTrusted(GuardMemory.checkKey(app, tv.output))
     }
 
     /**
@@ -400,41 +438,88 @@ class GuardEngine(
 
     private fun noticeVolume(step: Int, tv: TvState, nowMs: Long) {
         if (outputCheck != null) return
-        if (seenStep.let { it != null && it > step } && step != keeper.lowered?.to) noticeReaction(nowMs)
-        if (seenStep.let { it != null && it != step } && traitsOf(tv.output).volumePlace == VolumePlace.ELSEWHERE) {
-            // The volume moves after all. Believing otherwise would leave the limits too high.
-            volumeTaken -= tv.output
-            keep { it.copy(outputs = it.outputs - tv.output) }
-        }
+        val last = seenStep
         seenStep = step
-        if (step > 1 && tv.output !in memory.outputs && tv.output !in volumeTaken) {
-            // A quick look at whether Android has any say in the volume. The full check has to wait for a quiet moment.
-            volumeTaken[tv.output] = !accepts(step - 1)
-            volume.set(step)
+        if (step != last) {
+            steppedMs = nowMs
+            // Only sound that is turned down shows where that happens.
+            if (tv.output !in saidAhead) finder.askAgain(nowMs)
         }
+        if (last != null && last > step && step != keeper.lowered?.to) noticeReaction(nowMs)
+        // Otherwise the TV is muted. Which step it has shows when the sound comes back.
+        if (step != 0) noticeWhoSetsVolume(step, last, tv.output)
         val before = keeper.lowered
         if (before != null && keeper.changedByPerson(step)) {
-            settledFor = tv.app
+            settled = true
             rememberLowered()
-            // Someone who turns it back up this soon does not want it lowered in this app.
-            val name = tv.app
-            if (name != null && step > before.to && nowMs - loweredAtMs < REGRET_MS) keep { it.copy(leaveVolumeAlone = it.leaveVolumeAlone + name) }
+            // Somewhere else, for example on the home screen, the TV was about to go back up anyway.
+            if (step > before.to && tv.app == loweredFor) turnedUpMs[tv.app] = nowMs
         }
+    }
+
+    /** Finds out whether Android has any say in the volume of [output], which had the step [last] a moment ago. */
+    private fun noticeWhoSetsVolume(step: Int, last: Int?, output: String) {
+        if (last != null && last != step && last != 0 && traitsOf(output).volumePlace == VolumePlace.ELSEWHERE) {
+            // The volume moves after all. Believing otherwise would leave the limits too high.
+            volumeTaken -= output
+            checkedOutputs -= output
+            shownBefore = null
+            outputCheckTries = 0
+            keep { it.copy(outputs = it.outputs - output) }
+        }
+        if (step > 1 && output !in memory.outputs && output !in volumeTaken) {
+            // Just a quick look. The full check has to wait for a quiet moment.
+            volumeTaken[output] = !accepts(step - 1)
+            volume.set(step)
+        }
+    }
+
+    /**
+     * Android says how far it turned the sound down ahead of the effect when it was asked at [askedMs]. That is more
+     * certain than anything the meter hears, and it comes with the first film on a new output.
+     */
+    private fun noticeVolumeAhead(aheadDb: Double, askedMs: Long) {
+        val output = output ?: return
+        val step = volume.step
+        // Right after a change the answer can belong to either step, and a TV that is muted says nothing about its step.
+        if (step == 0 || step != seenStep || askedMs - steppedMs < CHANGED_MS) return finder.askAgain(askedMs)
+        val volumeDb = volume.dbOf(step)
+        val isAhead = when {
+            volumeDb > -OutputCheck.CLEAR_DROP_DB -> return
+            abs(aheadDb - volumeDb) <= SAME_DB -> true
+            abs(aheadDb) <= SAME_DB -> false
+            else -> return
+        }
+        saidAhead[output] = isAhead
+        val traits = traitsOf(output)
+        val corrected = traits.where(isAhead)
+        if (corrected == traits) return
+        checkedOutputs -= output
+        keep { it.copy(outputs = it.outputs + (output to corrected)) }
+        // The limits go up by as much. The sound follows slowly.
+        if (!isAhead) cushion += volumeDb
+    }
+
+    private fun OutputTraits.where(isAhead: Boolean?) = when {
+        isAhead == null || isAhead == (volumePlace == VolumePlace.BEFORE_EFFECT) -> this
+        else -> copy(volumePlace = if (isAhead) VolumePlace.BEFORE_EFFECT else VolumePlace.AFTER_EFFECT)
     }
 
     /** Lowers the volume of the TV itself while an app cannot be protected, and brings it back afterwards. */
     private fun keepVolume(coverage: Coverage, protection: ActiveProtection, traits: OutputTraits, tv: TvState, nowMs: Long) {
         if (outputCheck != null || traits.volumePlace == VolumePlace.ELSEWHERE) return
+        // After a restart nobody knows for which app the TV was turned down. Most likely it is the one that plays.
+        if (keeper.isLowered && loweredFor == null && tv.playing) loweredFor = tv.app
         val unprotected = tv.playing && (coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING)
-        val allowed = protection.enabled && protection.lowerUnprotectedDb > 0 && tv.app !in memory.leaveVolumeAlone && tv.app != settledFor
+        val leaveAlone = settled || turnedUpMs[tv.app]?.let { nowMs - it < TODAY_MS } == true
+        val allowed = protection.enabled && protection.lowerUnprotectedDb > 0 && !leaveAlone
         val protected = tv.playing && (coverage == Coverage.PROTECTED || coverage == Coverage.LIMITER_ONLY)
         if (allowed && unprotected) {
-            val lower = keeper.lower(volume.step, protection.lowerUnprotectedDb, volume::dbOf) ?: return
             loweredFor = tv.app
-            loweredAtMs = nowMs
+            val lower = keeper.lower(volume.step, protection.lowerUnprotectedDb, volume::dbOf) ?: return
             if (!accepts(lower)) {
                 keeper.forget()
-                settledFor = tv.app
+                settled = true
             }
             rememberLowered()
         } else if (keeper.isLowered && (!allowed || protected || tv.app != loweredFor)) {
@@ -445,6 +530,7 @@ class GuardEngine(
     }
 
     private fun raiseVolume(step: Int, nowMs: Long) {
+        if (step == 0) return
         val rise = volume.dbOf(step + 1) - volume.dbOf(step)
         val since = cushionedAtMs
         if (since == null && effectWorks && rise > SMALL_RISE_DB) {
@@ -482,9 +568,7 @@ class GuardEngine(
         if (running == null) {
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && !keeper.isLowered && step > 1
-            // An output that gave no answer in an earlier run of the guard is asked again.
-            val known = memory.outputs[tv.output]?.heard == true
-            if (idle && ready && !known && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, nowMs)
+            if (idle && ready && tv.output !in checkedOutputs) startOutputCheck(step, nowMs)
             return 0.0
         }
         val elapsed = nowMs - running.startMs
@@ -494,11 +578,7 @@ class GuardEngine(
         if (interrupted) outputCheckTries--
         val disturbed = interrupted || generation != running.generation || part == null && !effect.answers()
         if (disturbed || part == null) {
-            val result = if (disturbed) null else running.check.result()
-            // A check in which nothing was heard proves little. Effect and meter may sit on the wrong output, and this is
-            // the best moment to build them again, because nothing plays. Only the last try counts.
-            if (result?.heard == false) buildAgain(nowMs)
-            endOutputCheck(result?.takeIf { it.heard || outputCheckTries >= OUTPUT_CHECK_TRIES })
+            endOutputCheck(if (disturbed) null else finding(running.check, tv.output, nowMs))
             if (!tv.playing) idleSinceMs = nowMs
             return 0.0
         }
@@ -508,14 +588,27 @@ class GuardEngine(
             volume.set(wantedStep)
             running.expected = wantedStep
         }
-        level?.let { running.check.add(elapsed, it) }
+        level?.let { running.check.add(elapsed, it, meter.peakDb) }
         return part.trimDb
     }
 
+    /** What a complete check has brought to light, or null when it takes another one to be sure. */
+    private fun finding(check: OutputCheck, output: String, nowMs: Long): OutputTraits? {
+        val result = check.result()?.where(saidAhead[output])
+        val isSure = result != null && result == shownBefore
+        val isLast = outputCheckTries >= OUTPUT_CHECK_TRIES
+        // Effect and meter may sit on the wrong output, and this is the best moment to build them again: nothing plays.
+        if (result == null) buildAgain(nowMs)
+        shownBefore = result ?: shownBefore
+        if (isSure || isLast) checkedOutputs += output
+        return if (isSure) result else check.guess.takeIf { isLast && output !in memory.outputs }
+    }
+
     private fun startOutputCheck(step: Int, nowMs: Long) {
-        outputCheckTries++
         val now = volume.dbOf(step)
-        val lower = (step - 1 downTo 1).firstOrNull { now - volume.dbOf(it) >= CLEAR_DROP_DB } ?: 1
+        // When the volume is too low for that, the check waits until somebody turns it up.
+        val lower = (step - 1 downTo 1).firstOrNull { now - volume.dbOf(it) >= OutputCheck.CLEAR_DROP_DB } ?: return
+        outputCheckTries++
         val accepted = accepts(lower)
         volume.set(step)
         val check = OutputCheck(accepted, volumeDropDb = now - volume.dbOf(lower))
@@ -529,8 +622,11 @@ class GuardEngine(
         outputCheck = null
         tone.stop()
         if (running.expected != running.step) {
-            if (volume.step == running.expected) volume.set(running.step)
-            rememberLowered(null)
+            val step = volume.step
+            // Somebody has muted the TV. The step comes back when the sound does.
+            if (step == 0) keeper = VolumeKeeper(memory.loweredVolumes[device])
+            if (step == running.expected) volume.set(running.step)
+            if (step != 0) rememberLowered(null)
         }
         if (result != null) keep { it.copy(outputs = it.outputs + (output.orEmpty() to result)) }
     }
@@ -543,10 +639,8 @@ class GuardEngine(
         if (gains.any { (app, gain) -> abs(gain - (memory.gains[app] ?: 0.0)) >= 0.5 }) keep { it.copy(gains = gains.toMap()) }
     }
 
-    private fun rememberLowered(lowered: LoweredVolume? = keeper.lowered) {
-        val name = output.orEmpty()
-        keep { it.copy(loweredVolumes = if (lowered == null) it.loweredVolumes - name else it.loweredVolumes + (name to lowered)) }
-    }
+    private fun rememberLowered(lowered: LoweredVolume? = keeper.lowered) =
+        keep { it.copy(loweredVolumes = if (lowered == null) it.loweredVolumes - device else it.loweredVolumes + (device to lowered)) }
 
     private fun keep(change: (GuardMemory) -> GuardMemory) {
         val changed = change(memory)
@@ -562,16 +656,24 @@ class GuardEngine(
         val RETRY_MS = longArrayOf(1_000, 2_000, 5_000, 10_000, 30_000)
         val METER_RETRY_MS = longArrayOf(250, 5_000, 30_000, 60_000)
         const val FAINT_DB = -40.0
+
+        /** The peak of speech, music and films lies less far above the average. */
+        const val CLICK_DB = 20.0
         const val METER_LASTED_MS = 60_000L
         const val SUSPICIOUS_MS = 1_500L
         const val LOOK_AGAIN_MS = 60_000L
         const val TRUSTED_STEPS = (120_000 / GuardController.TICK_MS).toInt()
-        const val REGRET_MS = 120_000L
+        const val TODAY_MS = 12 * 3_600_000L
         const val IDLE_MS = 5_000L
-        const val OUTPUT_CHECK_TRIES = 3
-        const val CLEAR_DROP_DB = 4.0
+        const val OUTPUT_CHECK_TRIES = 5
         const val LOUDEST_TONE_DB = -12.0
         const val SMALL_RISE_DB = 3.0
+
+        /** After this long, a new volume has reached the sound for certain. */
+        const val CHANGED_MS = 500L
+
+        /** Android rounds what it says. */
+        const val SAME_DB = 1.5
 
         /** Long enough to find the remote control. */
         const val REACTION_MS = 10_000L

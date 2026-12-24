@@ -9,10 +9,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
@@ -32,11 +34,14 @@ fun SubtitlesPage(
     guardRuns: Boolean,
     /** Somebody who can repair and translate has been set up. */
     hasAssistant: Boolean,
+    surroundOff: Boolean,
     settings: Settings,
     app: (String) -> String,
     onAsk: () -> Unit,
+    onSurround: () -> Unit,
     change: ((Settings) -> Settings) -> Unit,
 ) {
+    val focus = LocalFocusManager.current
     val subtitles = settings.subtitles
     fun edit(how: (Subtitles) -> Subtitles) = change { it.copy(subtitles = how(it.subtitles)) }
 
@@ -45,8 +50,13 @@ fun SubtitlesPage(
             SwitchRow("Show what is said", "In every app that lets others hear its sound. Many paid streaming services do not.", subtitles.enabled) { on -> edit { it.copy(enabled = on) } }
         }
         if (subtitles.enabled && !status.isRunning) item {
-            ActionRow("Give the permission", "Android asks whether this app may record the screen. It only takes the sound and never looks at the picture.", onClick = onAsk)
+            ActionRow("Give the permission", "Android asks whether this app may record the screen. It only takes the sound and never looks at the picture.") {
+                // This row is about to go away.
+                focus.moveFocus(FocusDirection.Up)
+                onAsk()
+            }
         }
+        if (subtitles.enabled && !surroundOff) item { SurroundRow(onSurround) }
         item {
             ChoiceRow(
                 title = "How they appear",

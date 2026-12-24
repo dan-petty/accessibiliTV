@@ -6,6 +6,7 @@ import com.danielpetty.accessibilitv.core.settings.Adjustment
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Situation
+import com.danielpetty.accessibilitv.core.settings.adActionIn
 import com.danielpetty.accessibilitv.core.settings.protectionIn
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -36,7 +37,8 @@ fun LoudLog.needsReview(nowMs: Long): Boolean {
     return nowMs - reviewedAt >= REST_MS && (fresh.count { it.turnedDown } >= ENOUGH_REACTIONS || fresh.size >= ENOUGH_MOMENTS)
 }
 
-private fun LoudLog.sinceReview() = moments.filter { it.at > reviewedAt && it.app != null }
+/** What was loud while the protection was switched off says nothing about how firm it should be. */
+private fun LoudLog.sinceReview() = moments.filter { it.at > reviewedAt && it.app != null && it.wasHeldDown }
 
 /**
  * Lets a language model look at the loud moments and say what should be held down further.
@@ -56,8 +58,9 @@ class LoudReview(private val model: AssistantModel, private val label: (String) 
             val onlyAds = change.flag("only_advertisements") ?: return@mapNotNull null
             val db = change.number("db")?.takeIf { it in 1.0..MOST_DB } ?: return@mapNotNull null
             val reason = change.text("reason").orEmpty().lines().joinToString(" ").take(LONGEST_REASON)
-            // Where no advertisement was ever recognised, turning them down would do nothing.
-            if (onlyAds && moments.none { it.app == app && it.isAd }) null else Adjustment(app, onlyAds, db, reason, nowMs)
+            // This does nothing where no advertisement was ever recognised, or where the person wants them left alone.
+            val inVain = onlyAds && (settings.adActionIn(app) == AdAction.LEAVE || moments.none { it.app == app && it.isAd })
+            if (inVain) null else Adjustment(app, onlyAds, db, reason, nowMs)
         }
     }
 
@@ -70,7 +73,14 @@ class LoudReview(private val model: AssistantModel, private val label: (String) 
                 put("app", name)
                 put("strength", programme.strength.name.lowercase())
                 put("loudness_limit_lowered_by_db", programme.extraCareDb)
-                put("advertisements", if (advert.mute) "muted" else "turned down by ${advert.softenDb} dB")
+                put(
+                    "advertisements",
+                    when (settings.adActionIn(app)) {
+                        AdAction.LEAVE -> "treated like everything else, as the person wants"
+                        AdAction.SOFTEN -> "turned down by ${advert.softenDb} dB"
+                        AdAction.MUTE -> "muted"
+                    },
+                )
                 putJsonObject("adjusted_by_you_so_far_db") {
                     for (onlyAds in listOf(true, false)) {
                         put(if (onlyAds) "advertisements" else "everything", settings.adjustments.filter { it.app == app && it.onlyAds == onlyAds }.sumOf { it.db })

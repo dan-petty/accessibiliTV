@@ -122,6 +122,8 @@ fun HelperPage(
     helpers: Helpers,
     check: AssistantCheck?,
     hasClaudeKey: Boolean,
+    /** The TV was asked to forget the key and could not. */
+    keyStays: Boolean,
     onOpen: (String) -> Unit,
     onForgetKey: () -> Unit,
     onCheck: () -> Unit,
@@ -154,7 +156,7 @@ fun HelperPage(
                     ) { open(Extra.PHONE_KEY) }
                 }
                 if (hasClaudeKey) item {
-                    ActionRow("Forget the key") {
+                    ActionRow("Forget the key", if (keyStays) KEY_STAYS else null) {
                         // This row is about to go away.
                         focus.moveFocus(FocusDirection.Up)
                         onForgetKey()

@@ -5,6 +5,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class HeadlineTest {
     private val playing = GuardStatus(coverage = Coverage.PROTECTED, playing = true, app = "film", output = "HDMI ARC", loudnessDb = 6.3, gainDb = -5.2)
@@ -14,7 +15,7 @@ class HeadlineTest {
         for (coverage in Coverage.entries) {
             for (isPlaying in listOf(true, false)) {
                 val status = playing.copy(coverage = coverage, playing = isPlaying)
-                val works = coverage in setOf(Coverage.PROTECTED, Coverage.READY, Coverage.LIMITER_ONLY)
+                val works = coverage in setOf(Coverage.PROTECTED, Coverage.READY)
                 assertEquals(works, headline(status, switchedOn = true, app = "Films").mood == Mood.GOOD, "$coverage")
                 assertEquals(Mood.OFF, headline(status.copy(enabled = false), switchedOn = true, app = "Films").mood)
                 assertEquals(Mood.BAD, headline(status, switchedOn = false, app = "Films").mood)
@@ -30,6 +31,58 @@ class HeadlineTest {
         assertContains(past.title, "Films sends its sound past")
         assertContains(past.detail, "The TV is turned down for now.")
         assertFalse("turned down" in headline(playing.copy(coverage = Coverage.BYPASSED), switchedOn = true, app = "Films").detail)
+    }
+
+    @Test
+    fun `a change that the guard does not know about yet comes before any good news`() {
+        for (status in listOf(playing, playing.copy(enabled = false), playing.copy(coverage = Coverage.BYPASSED))) {
+            val headline = headline(status, switchedOn = true, app = "Films", isSaved = false)
+            assertEquals(Mood.CARE, headline.mood)
+            assertContains(headline.title, "does not count yet")
+        }
+        assertEquals(Mood.BAD, headline(playing.copy(coverage = Coverage.NOT_WORKING), switchedOn = true, app = "Films", isSaved = false).mood)
+        assertEquals(Mood.BAD, headline(playing, switchedOn = false, app = "Films", isSaved = false).mood)
+    }
+
+    @Test
+    fun `without a meter it takes Android or a sound check to confirm that it works`() {
+        val deaf = playing.copy(coverage = Coverage.LIMITER_ONLY, loudnessDb = null)
+        assertEquals(Mood.CARE, headline(deaf, switchedOn = true, app = "Films").mood)
+        assertContains(headline(deaf, switchedOn = true, app = "Films").detail, "may miss that an app goes past it")
+        val confirmed = headline(deaf.copy(isConfirmed = true), switchedOn = true, app = "Films")
+        assertEquals(Mood.GOOD, confirmed.mood)
+        assertContains(confirmed.detail, "stays loud")
+    }
+
+    @Test
+    fun `a warning says what is known, and no more`() {
+        assertFalse(playing.isUnprotected)
+        val past = playing.copy(coverage = Coverage.BYPASSED)
+        assertTrue(past.isUnprotected)
+        for (fine in listOf(past.copy(enabled = false), past.copy(playing = false), past.copy(check = CheckStep.SILENT))) assertFalse(fine.isUnprotected)
+        assertEquals("Films sends its sound past the protection. Sudden loud sounds are not held down.", past.warning("Films"))
+        assertEquals("Films sends its sound past the protection. The TV is turned down for now.", past.copy(volumeLowered = true).warning("Films"))
+        assertContains(past.copy(isDoubtful = true).warning("Films"), "Perhaps")
+        assertContains(playing.copy(coverage = Coverage.NOT_WORKING).also { assertTrue(it.isUnprotected) }.warning("Films"), "not working right now")
+    }
+
+    @Test
+    fun `whoever has just left an app hears what is wrong there`() {
+        val quiet = GuardStatus(coverage = Coverage.READY, app = "film", output = "HDMI ARC")
+        fun trouble(now: GuardStatus?, last: GuardStatus?, memory: GuardMemory = GuardMemory(), switchedOn: Boolean = true) =
+            troubleWithProtection(now, last, memory, switchedOn, app = "Films")
+
+        assertNull(trouble(quiet, playing))
+        assertNull(trouble(quiet, last = null), "nothing has played yet")
+        assertContains(trouble(quiet, playing.copy(coverage = Coverage.BYPASSED)).orEmpty(), "Films sends its sound past the protection.")
+        assertContains(trouble(quiet.copy(volumeLowered = true), playing.copy(coverage = Coverage.BYPASSED)).orEmpty(), "The TV is turned down for now.")
+        val previews = GuardMemory(paths = mapOf("film@HDMI ARC" to false))
+        assertContains(trouble(quiet, playing, previews).orEmpty(), "Films sends its sound past the protection.", message = "the last thing it played was a preview")
+        assertNull(trouble(quiet, playing, GuardMemory(paths = mapOf("film@HDMI" to false))), "that was on another output")
+        assertContains(trouble(quiet.copy(coverage = Coverage.NOT_WORKING), playing).orEmpty(), "not working right now")
+        assertContains(trouble(now = null, playing).orEmpty(), "The protection is starting.")
+        assertContains(trouble(quiet, playing, switchedOn = false).orEmpty(), "not switched on")
+        assertNull(trouble(quiet.copy(enabled = false), playing.copy(coverage = Coverage.BYPASSED)), "the settings already say that it is off")
     }
 
     @Test

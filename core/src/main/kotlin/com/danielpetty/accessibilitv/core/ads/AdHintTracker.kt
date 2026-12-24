@@ -185,5 +185,8 @@ class AdHintTracker(patterns: Map<String, AdPattern> = emptyMap(), private val o
 
         /** These were seen to change nothing in their session during advertisements. */
         private val GIVES_NO_SIGN = setOf("com.netflix.ninja", "com.tubitv", "tv.pluto.android")
+
+        /** False when nobody can tell the advertisements in this app from its programmes. */
+        fun mayFindAdsIn(app: String) = app !in GIVES_NO_SIGN
     }
 }

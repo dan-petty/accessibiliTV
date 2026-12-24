@@ -34,6 +34,19 @@ class JsonFileTest {
     }
 
     @Test
+    fun `a file on a worn chip counts as missing`() {
+        // It can be opened, but reading it fails.
+        assertEquals(Settings(), JsonFile(File("/proc/self/mem"), Settings.serializer()) { Settings() }.read())
+    }
+
+    @Test
+    fun `whoever looks at the stamp notices every change, even where time is counted in whole seconds`() {
+        val file = settingsFile()
+        val seconds = List(5) { file.write(Settings()).let { file.stamp / 1_000 } }
+        assertEquals(seconds.distinct(), seconds)
+    }
+
+    @Test
     fun `files from other versions of the app can be read`() {
         File(folder, "data").mkdirs()
         File(folder, "data/settings.json").writeText("""{"protection":{"strength":"EVEN_STRONGER","extraCareDb":3.0},"something":{"new":true}}""")

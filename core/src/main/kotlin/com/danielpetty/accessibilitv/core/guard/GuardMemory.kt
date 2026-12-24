@@ -15,9 +15,7 @@ data class GuardMemory(
     /** What Android says about the same: false when sound of the app went past the guard. */
     val paths: Map<String, Boolean> = emptyMap(),
     val adPatterns: Map<String, AdPattern> = emptyMap(),
-    /** Apps that cannot be protected and in which the person turned the volume back up themselves. */
-    val leaveVolumeAlone: Set<String> = emptySet(),
-    /** Outputs on which the guard holds the volume of the TV down right now, so that a restart can bring it back. */
+    /** Where the guard holds the volume of the TV down right now, by [TvState.device], so that a restart can bring it back. */
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
 ) {
     /** Whether the sound of [app] goes through the guard on [output], or null when nobody knows. One bad sign is enough for a no. */
@@ -31,7 +29,6 @@ data class GuardMemory(
         soundChecks = soundChecks.filterKeys { !it.startsWith("$app@") },
         paths = paths.filterKeys { !it.startsWith("$app@") },
         adPatterns = adPatterns - app,
-        leaveVolumeAlone = leaveVolumeAlone - app,
     )
 
     companion object {

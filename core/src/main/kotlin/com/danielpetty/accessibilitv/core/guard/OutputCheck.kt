@@ -1,9 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
-import com.danielpetty.accessibilitv.core.audio.dbToPower
-import com.danielpetty.accessibilitv.core.audio.powerToDb
-import kotlin.math.abs
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 
 /** Where the TV applies its volume. Limits have to follow the volume when it comes before the effect. */
 @Serializable
@@ -29,6 +27,10 @@ data class OutputTraits(
 /**
  * Finds out how a sound output behaves, with a quiet steady tone that this app plays itself. It first turns the tone
  * down with the effect and then with the volume, and looks at what the meter shows. It never makes anything louder.
+ *
+ * The menus of the TV click, and such a click is louder than the tone. But its peak lies far above its average, and that
+ * of a steady tone does not. The rest only counts when there is enough of it, when it is steady, and when it has dropped
+ * by just as much as it should, or not at all.
  */
 class OutputCheck(private val volumeAccepted: Boolean, private val volumeDropDb: Double) {
     enum class Step(val trimDb: Double, val volumeLowered: Boolean) {
@@ -38,7 +40,7 @@ class OutputCheck(private val volumeAccepted: Boolean, private val volumeDropDb:
         VOLUME_LOWERED(0.0, true),
     }
 
-    private val readings = Step.entries.associateWith { mutableListOf<Double>() }
+    private val readings = Step.entries.associateWith { mutableListOf<Double?>() }
 
     fun step(elapsedMs: Long): Step? = Step.entries.getOrNull((elapsedMs / STEP_MS).toInt())
 
@@ -46,40 +48,56 @@ class OutputCheck(private val volumeAccepted: Boolean, private val volumeDropDb:
      * Adds what the meter shows. The start of each step is left out, because sound takes a moment to get through and the
      * meter averages over half a second.
      */
-    fun add(elapsedMs: Long, rmsDb: Double) {
-        if (elapsedMs % STEP_MS >= SETTLE_MS) step(elapsedMs)?.let { readings.getValue(it) += rmsDb }
+    fun add(elapsedMs: Long, rmsDb: Double, peakDb: Double) {
+        if (elapsedMs % STEP_MS < SETTLE_MS) return
+        step(elapsedMs)?.let { readings.getValue(it) += rmsDb.takeIf { peakDb - rmsDb <= MOST_PEAK_DB } }
     }
 
     /**
-     * What the readings say. When the tone was not heard, or not the same the second time, only the place of the volume
-     * is known, and only roughly: it is taken to be ahead of the effect, which errs on the side of lower limits.
+     * All that is known without clear readings. The volume is taken to be ahead of the effect, which errs on the side of
+     * lower limits.
      */
-    fun result(): OutputTraits {
-        val plain = level(Step.PLAIN)
-        val trimmed = level(Step.TRIMMED)
-        val again = level(Step.PLAIN_AGAIN)
-        val lowered = level(Step.VOLUME_LOWERED)
-        val clear = plain != null && trimmed != null && again != null && lowered != null &&
-            minOf(plain, trimmed, again, lowered) > PathWatch.NOTHING_DB && abs(plain - again) <= STEADY_DB
-        if (!clear) return OutputTraits(volumePlace = if (volumeAccepted) VolumePlace.BEFORE_EFFECT else VolumePlace.ELSEWHERE)
-        return OutputTraits(
-            volumePlace = when {
-                !volumeAccepted -> VolumePlace.ELSEWHERE
-                again - lowered < volumeDropDb / 2 -> VolumePlace.AFTER_EFFECT
-                else -> VolumePlace.BEFORE_EFFECT
-            },
-            meterAfterEffect = plain - trimmed > -TRIM_DB / 2,
-            heard = true,
-        )
+    val guess = OutputTraits(volumePlace = if (volumeAccepted) VolumePlace.BEFORE_EFFECT else VolumePlace.ELSEWHERE)
+
+    /** What the readings say, or null when they do not fit together. */
+    fun result(): OutputTraits? {
+        val (plain, trimmed, again, lowered) = readings.values.map { level(it) ?: return null }
+        if (minOf(plain, trimmed, again, lowered) <= PathWatch.NOTHING_DB || abs(plain - again) > STEADY_DB) return null
+        val meterAfterEffect = hasDropped(plain - trimmed, -TRIM_DB) ?: return null
+        val volumeBefore = hasDropped(again - lowered, volumeDropDb)
+        val place = when {
+            !volumeAccepted -> VolumePlace.ELSEWHERE
+            volumeBefore == null -> return null
+            else -> if (volumeBefore) VolumePlace.BEFORE_EFFECT else VolumePlace.AFTER_EFFECT
+        }
+        return OutputTraits(place, meterAfterEffect, heard = true)
     }
 
-    private fun level(step: Step): Double? = readings.getValue(step).ifEmpty { null }?.let { powerToDb(it.map(::dbToPower).average()) }
+    /** Other sound can only add to the tone, so the lowest reading is the best one. */
+    private fun level(readings: List<Double?>): Double? {
+        val clean = readings.filterNotNull()
+        if (clean.isEmpty() || clean.size * 2 < readings.size) return null
+        return clean.min().takeIf { clean.max() - it <= STEADY_DB }
+    }
+
+    /** True when a level has dropped by [whole], false when it has not dropped at all, and null for anything else. */
+    private fun hasDropped(byDb: Double, whole: Double): Boolean? = when {
+        abs(byDb - whole) <= STEADY_DB -> true
+        abs(byDb) <= STEADY_DB -> false
+        else -> null
+    }
 
     companion object {
         const val STEP_MS = 1_500L
         private const val SETTLE_MS = 1_000L
         private const val TRIM_DB = -12.0
         private const val STEADY_DB = 1.5
+
+        /** The peak of a pure tone lies 3 dB above its average, and that of a click almost 30. */
+        private const val MOST_PEAK_DB = 6.0
+
+        /** The volume has to drop by at least this much, so that it can be told apart from no drop at all. */
+        const val CLEAR_DROP_DB = 4.0
 
         /** How loud the tone is at full volume, in dB relative to full scale. Hardly anyone hears that in a room. */
         const val TONE_DB = -60.0

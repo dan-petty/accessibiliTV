@@ -61,6 +61,8 @@ find_tv() {
      adb pair ADDRESS:PORT CODE
    with what the TV shows. Then run this again with the address and port at the top of that page." ;;
     esac
+    # Without an address, it may just as well be a phone that is charging.
+    [ -n "$address" ] || has "$(tv 'pm list features')" android.software.leanback || fail "The device that is connected is not a TV. Give the address of the TV, for example: setup-tv.sh 192.168.1.50"
     say "TV: $(tv 'getprop ro.product.manufacturer') $(tv 'getprop ro.product.model'), Android $(tv 'getprop ro.build.version.release')"
 }
 
@@ -155,7 +157,9 @@ check() {
     permissions=$(tv "dumpsys package $app")
     say ""
     say "$app $(printf '%s\n' "$permissions" | sed -n 's/^ *versionName=//p' | head -n 1)"
-    line "$(is has "$(setting secure enabled_accessibility_services)" "$app/")" "Protection switched on" "The TV may have dropped it. Run this without --check."
+    local how="The TV did not keep it. Switch it on in the accessibility settings of the TV."
+    [ -z "$only_check" ] || how="The TV may have dropped it. Run this without --check."
+    line "$(is has "$(setting secure enabled_accessibility_services)" "$app/")" "Protection switched on" "$how"
     line "$(is test -n "$(tv "pidof $app:guard")")" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
     line "$(is has "$permissions" "android.permission.RECORD_AUDIO: granted=true")" "May see how loud the TV is"
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
@@ -174,7 +178,8 @@ check() {
     else
         say "  [note]    If you switch subtitles on, the TV asks for permission after every restart"
     fi
-    if tv "dumpsys media.audio_policy" | grep -qiE 'msd|ms12'; then
+    # The report is long, and grep stops at the first hit. In a pipe, that would look like a failure.
+    if grep -qiE 'msd|ms12' <<<"$(tv "dumpsys media.audio_policy")"; then
         say ""
         say "This device processes Dolby sound itself, and then nothing can hold it down. If its sound settings have \"Dolby audio processing\", switch that off."
     fi

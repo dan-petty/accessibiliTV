@@ -55,6 +55,8 @@ class ComputerScreensTest : RemoteControl() {
         press(Key.DirectionRight)
         focused().assertTextContains("Change the connection", substring = true)
         picture("computer")
+        home.change { it.copy(learning = it.learning.copy(nameSounds = true)) }
+        focus("Turn surround sound off")
         focus("Forget this computer")
         press(Key.DirectionCenter)
         waitFor(hasText("No computer is connected"))
@@ -94,10 +96,14 @@ class ComputerScreensTest : RemoteControl() {
     fun `what the computer does is chosen with the remote control`() {
         var settings by mutableStateOf(Settings(hub = Hub("192.168.1.20"), subtitles = Subtitles(speechLanguage = "de-DE")))
         var isPaired by mutableStateOf(false)
+        var surroundOff by mutableStateOf(false)
         val opened = mutableListOf<String>()
         val trouble = SpeechCheck(SpeechState.NOT_REACHABLE, "", 0.0)
         show {
-            ComputerPage(settings, isPaired, now = null, trouble, SoundCheck(Trouble.KEY_REFUSED), onOpen = { opened += it }, onCheck = {}, onForget = {}) { settings = it(settings) }
+            ComputerPage(
+                settings, isPaired, now = null, trouble, SoundCheck(Trouble.KEY_REFUSED), surroundOff, keyStays = false,
+                onOpen = { opened += it }, onSurround = { surroundOff = true }, onCheck = {}, onForget = {},
+            ) { settings = it(settings) }
         }
         assertTrue(isThere(hasText("needs its larger model for German", substring = true)))
         focus("Nemotron")
@@ -105,6 +111,9 @@ class ComputerScreensTest : RemoteControl() {
         press(Key.DirectionCenter)
         assertEquals(Hub("192.168.1.20", SpeechServer.WHISPER_LIVE_KIT, speechPort = 8000), settings.hub)
         assertFalse(isThere(hasText("needs its larger model", substring = true)))
+        rule.runOnUiThread { settings = settings.copy(hub = settings.hub.copy(speechPort = 9000)) }
+        press(Key.DirectionCenter)
+        assertEquals("the same server again changes nothing", 9000, settings.hub.speechPort)
         picture("computer-trouble")
         focus("Let it say what loud sounds were")
         press(Key.DirectionCenter)
@@ -116,5 +125,10 @@ class ComputerScreensTest : RemoteControl() {
         press(Key.DirectionCenter)
         assertTrue(settings.learning.nameSounds)
         assertTrue(isThere(hasText("does not know this TV any more", substring = true)))
+        press(Key.DirectionDown)
+        focused().assertTextContains("Turn surround sound off", substring = true)
+        press(Key.DirectionCenter)
+        assertTrue(surroundOff)
+        focused().assertTextContains("Say what loud sounds were", substring = true)
     }
 }

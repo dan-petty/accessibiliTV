@@ -19,16 +19,16 @@ object Guard {
     val status: StateFlow<GuardStatus?> = latest.asStateFlow()
     val isRunning: Boolean get() = line != null
 
-    /** Package name of the app that played last. The one in front may be the home screen by now, or this app. */
+    /** What the guard said when something played last. The app in front may be the home screen by now, or this one. */
     @Volatile
-    var playedLast: String? = null
+    var whilePlaying: GuardStatus? = null
         private set
 
     /** False when the guard is not running. */
     fun tell(message: ToGuard): Boolean = line?.sendText(message.encode()) == true
 
     internal fun heard(status: GuardStatus?) {
+        if (status?.playing == true && status.app != null) whilePlaying = status
         latest.value = status
-        if (status?.playing == true) playedLast = status.app ?: playedLast
     }
 }

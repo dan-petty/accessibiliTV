@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -34,7 +37,11 @@ fun ComputerPage(
     /** What came out when it was last tried. */
     speech: SpeechCheck?,
     sounds: SoundCheck?,
+    surroundOff: Boolean,
+    /** The TV was asked to forget the computer and could not. */
+    keyStays: Boolean,
     onOpen: (String) -> Unit,
+    onSurround: () -> Unit,
     onCheck: () -> Unit,
     onForget: () -> Unit,
     change: ((Settings) -> Settings) -> Unit,
@@ -42,6 +49,9 @@ fun ComputerPage(
     val hub = settings.hub
     val leftAt = rememberSaveable { mutableStateOf<String?>(null) }
     val first = remember { FocusRequester() }
+    var forgets by remember { mutableStateOf(false) }
+    // Most rows go away together with the computer, and one of them had the focus.
+    LaunchedEffect(hub.configured) { if (forgets) first.requestFocus() }
     fun connect() {
         leftAt.value = Extra.PHONE_COMPUTER
         onOpen(Extra.PHONE_COMPUTER)
@@ -71,7 +81,8 @@ fun ComputerPage(
                 "The set-up of this project installs Nemotron. Whisper stands for WhisperLiveKit."
             }
             ChoiceRow("What makes the subtitles", about, servers, hub.speechServer) { server ->
-                change { it.copy(hub = it.hub.copy(speechServer = server, speechPort = server.usualPort)) }
+                // Whoever chooses the same one again keeps a port that is not the usual one.
+                if (server != hub.speechServer) change { it.copy(hub = it.hub.copy(speechServer = server, speechPort = server.usualPort)) }
             }
         }
         item {
@@ -83,11 +94,11 @@ fun ComputerPage(
                 ActionRow("Let it say what loud sounds were", "This takes a code. On the computer, hub/pair.sh makes one.", onClick = ::connect)
             }
         }
+        if (settings.learning.nameSounds && !surroundOff) item { SurroundRow(onSurround) }
         item { ActionRow("Try it again", "Plays eleven seconds of a speech to it. You will not hear anything.", onClick = onCheck) }
         item {
-            ActionRow("Forget this computer") {
-                // This row is about to go away.
-                first.requestFocus()
+            ActionRow("Forget this computer", if (keyStays) KEY_STAYS else null) {
+                forgets = true
                 onForget()
             }
         }

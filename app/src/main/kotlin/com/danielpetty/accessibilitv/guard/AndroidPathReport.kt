@@ -14,7 +14,6 @@ import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.PathReport
-import com.danielpetty.accessibilitv.core.guard.SoundPath
 import com.danielpetty.accessibilitv.core.guard.SoundPaths
 import com.danielpetty.accessibilitv.core.guard.soundPaths
 import java.io.IOException
@@ -29,7 +28,7 @@ class AndroidPathReport(private val context: Context, private val handler: Handl
     private var last: SoundPaths? = null
 
     /** Call this on the thread of [handler]. The answer comes on the same thread, usually a few milliseconds later. */
-    override fun ask(answer: (SoundPath?) -> Unit) {
+    override fun ask(answer: (SoundPaths?) -> Unit) {
         if (isBusy || !isAllowed(context)) return answer(null)
         isBusy = true
         thread(name = "report") {
@@ -38,7 +37,7 @@ class AndroidPathReport(private val context: Context, private val handler: Handl
                 isBusy = false
                 if (paths != last) Log.i("Guard", "Android says that sound goes ${paths?.path ?: "somewhere"}: ${paths?.ways}")
                 last = paths
-                answer(paths?.path)
+                answer(paths)
             }
         }
     }

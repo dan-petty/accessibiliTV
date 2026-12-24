@@ -30,12 +30,15 @@ interface Meter {
      */
     fun levelDb(): Double?
 
+    /** The highest peak in the half second of the last [levelDb], on the same scale. */
+    val peakDb: Double
+
     fun release()
 }
 
 /** The volume of the TV, in its own steps. Android keeps one for each output. */
 interface Volume {
-    /** The step on the output that [TvState.output] names in the same moment. */
+    /** The step on the output that [TvState.device] names in the same moment. 0 also means that the TV is muted. */
     val step: Int
 
     /** Level of one step in dB. The highest step is at or near 0. */
@@ -62,7 +65,7 @@ interface Tone {
 /** Android's own word on where sound goes. */
 interface PathReport {
     /** Asks where the sound goes that plays now. The answer follows a moment later on the same thread, null when Android does not say. */
-    fun ask(answer: (SoundPath?) -> Unit)
+    fun ask(answer: (SoundPaths?) -> Unit)
 }
 
 /** What the TV says about itself right now. */
@@ -75,6 +78,8 @@ data class TvState(
     val app: String? = null,
     /** Where the sound goes: kind and name of the output, and how it treats surround sound. */
     val output: String = "",
+    /** The same without the surround sound. Android keeps a volume for each of these. */
+    val device: String = output,
     /** Someone has spoken in the last few seconds. Only known while subtitles are being made. */
     val speech: Boolean = false,
     val minuteOfDay: Int = 12 * 60,

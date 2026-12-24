@@ -3,9 +3,10 @@ package com.danielpetty.accessibilitv.core.subtitle
 import com.danielpetty.accessibilitv.core.subtitle.CaptionRevival.Step
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class CaptionRevivalTest {
-    private val revival = CaptionRevival()
+    private var revival = CaptionRevival()
     private var nowMs = 0L
 
     /** What happens in this time, without the moments in which nothing does. */
@@ -42,12 +43,46 @@ class CaptionRevivalTest {
         assertEquals(listOf(Step.REMIND), live(60, allowed = false, playing = true))
         live(10, missing = false)
         assertEquals(emptyList(), live(600, allowed = false, playing = true))
+        live(610, missing = false)
+        assertEquals(listOf(Step.REMIND), live(600, allowed = false, playing = true), "it had worked for a while in between")
     }
 
     @Test
-    fun `it can start over once it has worked`() {
+    fun `it does not ask for ever either when the whole app ends each time`() {
+        val asked = List(20) {
+            live(100, home = true).size.also { revival = CaptionRevival(revival.asked) }
+        }
+        assertEquals(3, asked.sum())
+        nowMs += 6 * 3_600_000
+        assertEquals(listOf(Step.ASK), live(10, home = true))
+        // The TV is started again, and its clock begins at 0.
+        nowMs = 0
+        revival = CaptionRevival(revival.asked)
+        assertEquals(listOf(Step.ASK), live(10, home = true))
+    }
+
+    @Test
+    fun `it can start over once it has worked for a while`() {
         live(600, home = true)
         live(10, missing = false)
+        assertEquals(emptyList(), live(10, home = true))
+        live(610, missing = false)
         assertEquals(listOf(Step.ASK), live(10, home = true))
+    }
+
+    @Test
+    fun `where the sound goes away again after seconds, it does not ask for ever`() {
+        for (lasts in listOf(1, 5, 9, 70, 300)) {
+            val asked = List(4) { // Four times six hours.
+                var count = 0
+                val end = nowMs + 6 * 3_600_000
+                while (nowMs < end) if (live(1, home = true).isNotEmpty()) {
+                    count++
+                    live(lasts, missing = false)
+                }
+                count
+            }
+            assertTrue(asked.sum() in 6..14 && asked.max() <= 4, "after $lasts seconds each time: $asked")
+        }
     }
 }

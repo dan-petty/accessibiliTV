@@ -62,6 +62,7 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
     private val checkText = text(24f).apply { gravity = Gravity.CENTER }
     private val check = Layer(card().apply { addView(checkText) }, takesKeys = false)
     private val question = Layer(questionView(), takesKeys = true)
+    private var lastStep: CheckStep? = null
 
     fun showSubtitles(frame: CaptionFrame, style: Subtitles) {
         handler.removeCallbacksAndMessages(subtitles)
@@ -110,6 +111,7 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
     fun showNotice(text: String) {
         noticeText.text = text
         notice.show()
+        noticeText.readOut()
         handler.removeCallbacksAndMessages(notice)
         handler.postDelayed(notice::hide, notice, NOTICE_MS)
     }
@@ -124,6 +126,14 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         }
         if (step == null || step == CheckStep.ASK) check.hide() else check.show()
         if (step == CheckStep.ASK) question.show() else question.hide()
+        if (step != lastStep) checkText.readOut()
+        lastStep = step
+    }
+
+    /** Screen readers pass over windows that never get the keys, so this is the only way to them. */
+    @Suppress("DEPRECATION")
+    private fun TextView.readOut() {
+        if (text.isNotEmpty()) announceForAccessibility(text)
     }
 
     fun hideAll() {

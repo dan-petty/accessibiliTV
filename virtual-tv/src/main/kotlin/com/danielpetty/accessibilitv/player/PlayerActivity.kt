@@ -28,9 +28,10 @@ import kotlin.random.Random
  *
  *     adb shell am start -n com.danielpetty.accessibilitv.player/.PlayerActivity --es play speech:8:-29,tone:2:-9,speech:4:-29
  *
- * Each part has a kind, a length in seconds and a level in dB relative to full scale. During a part whose kind starts
- * with "ad-", nobody may wind forward, as in real apps during advertisements. With "--ez private true" the app keeps its
- * sound to itself. With "--ez hurried true" it asks for the shortcut that games use, which leads past all sound effects.
+ * Each part has a kind, a length in seconds, a level in dB relative to full scale and, if it does not begin at the start of
+ * the sound, the second at which it does. During a part whose kind starts with "ad-", nobody may wind forward, as in real
+ * apps during advertisements. With "--ez private true" the app keeps its sound to itself. With "--ez hurried true" it asks
+ * for the shortcut that games use, which leads past all sound effects.
  */
 class PlayerActivity : Activity() {
     private val session by lazy { MediaSession(this, "player").apply { isActive = true } }
@@ -97,11 +98,12 @@ class PlayerActivity : Activity() {
             runOnUiThread { screen.text = part.kind }
             val sound = soundOf(part.kind)
             val gain = 10.0.pow(part.levelDb / 20)
+            val from = (part.from * RATE).toInt()
             val block = ShortArray(2 * BLOCK)
             for (start in 0 until (part.seconds * RATE).toInt() step BLOCK) {
                 if (Thread.currentThread().isInterrupted) break
                 for (i in 0 until BLOCK) {
-                    val sample = (gain * sound(start + i) * FULL_SCALE).toInt().coerceIn(-FULL_SCALE, FULL_SCALE).toShort()
+                    val sample = (gain * sound(from + start + i) * FULL_SCALE).toInt().coerceIn(-FULL_SCALE, FULL_SCALE).toShort()
                     block[2 * i] = sample
                     block[2 * i + 1] = sample
                 }
@@ -131,8 +133,16 @@ class PlayerActivity : Activity() {
         "silence" -> { _ -> 0.0 }
         "tone" -> { i -> sqrt(2.0) * sin(2 * PI * 1_000 * i / RATE) }
         "noise" -> Random(1).let { random -> { _ -> sqrt(3.0) * random.nextDouble(-1.0, 1.0) } }
+        "tune" -> tune()
         "speech" -> speech().let { samples -> { i -> samples[(i / 3) % samples.size] * (3 - i % 3) / 3 + samples[(i / 3 + 1) % samples.size] * (i % 3) / 3 } }
         else -> error("There is no sound called $kind")
+    }
+
+    /** Sixteen seconds of music that is the same each time, like that of an advertisement: four chords a second. */
+    private fun tune(): (Int) -> Double {
+        val random = Random(7)
+        val chords = List(64) { DoubleArray(3) { 150 * 2.0.pow(random.nextDouble(0.0, 5.0)) } }
+        return { i -> chords[i / (RATE / 4) % chords.size].sumOf { sin(2 * PI * it * i / RATE) } * sqrt(2.0 / 3) }
     }
 
     /** Eleven seconds with 16 000 samples a second. */
@@ -145,10 +155,12 @@ class PlayerActivity : Activity() {
     }
 
     private class Part(text: String) {
+        private val words = text.split(':')
         val isAd = text.startsWith("ad-")
-        val kind = text.removePrefix("ad-").substringBefore(':')
-        val seconds = text.split(':')[1].toDouble()
-        val levelDb = text.split(':').getOrElse(2) { "0" }.toDouble()
+        val kind = words[0].removePrefix("ad-")
+        val seconds = words[1].toDouble()
+        val levelDb = words.getOrElse(2) { "0" }.toDouble()
+        val from = words.getOrElse(3) { "0" }.toDouble()
     }
 
     private companion object {

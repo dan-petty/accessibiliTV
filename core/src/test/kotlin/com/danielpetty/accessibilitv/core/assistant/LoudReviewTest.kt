@@ -2,7 +2,10 @@ package com.danielpetty.accessibilitv.core.assistant
 
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.AdHandling
 import com.danielpetty.accessibilitv.core.settings.Adjustment
+import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
 import com.danielpetty.accessibilitv.core.settings.adjusted
@@ -51,6 +54,7 @@ class LoudReviewTest {
         assertTrue(LoudLog(List(15) { moment(it) }).needsReview(now))
         assertFalse(LoudLog(List(14) { moment(it) }).needsReview(now))
         assertFalse(LoudLog(List(30) { moment(it, app = null) }).needsReview(now), "nobody can say what to change")
+        assertFalse(LoudLog(List(30) { moment(it, turnedDown = true).copy(leftDb = 17.0) }).needsReview(now), "the protection was switched off")
     }
 
     @Test
@@ -86,6 +90,21 @@ class LoudReviewTest {
         val changes = review(model, LoudLog(listOf(moment(0, isAd = true, turnedDown = true))))
         assertEquals(listOf(Adjustment("com.tube", true, 3.0, "You turned the TV down after two advertisements.", start + hour)), changes)
         assertFalse(Settings().isWeakenedBy(Settings().adjusted(changes)))
+    }
+
+    @Test
+    fun `advertisements that the person wants left alone are left alone`() = runTest {
+        val log = LoudLog(listOf(moment(0, isAd = true, turnedDown = true)))
+        val leave = AdHandling(AdAction.LEAVE)
+        val wanted = listOf(Settings(ads = leave), Settings(apps = mapOf("com.tube" to AppRule(adAction = AdAction.LEAVE))))
+        for (settings in wanted) {
+            val model = Answers("""{"changes":[{"app":"YouTube","only_advertisements":true,"db":3,"reason":"r"},{"app":"YouTube","only_advertisements":false,"db":2,"reason":"r"}]}""")
+            assertEquals(listOf(false), review(model, log, settings).map { it.onlyAds })
+            val now = model.question["held_down_now"]!!.jsonArray.single().jsonObject
+            assertEquals("treated like everything else, as the person wants", now["advertisements"]!!.jsonPrimitive.content)
+        }
+        val here = Settings(ads = leave, apps = mapOf("com.tube" to AppRule(adAction = AdAction.SOFTEN)))
+        assertEquals(1, review(Answers("""{"changes":[{"app":"YouTube","only_advertisements":true,"db":3,"reason":"r"}]}"""), log, here).size)
     }
 
     @Test

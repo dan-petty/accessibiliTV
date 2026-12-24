@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Settings may move to a new TV. Keys and what was learned about this TV stay here. -->
+<!--
+  Android makes no copy of this app in the cloud, see allowBackup. But some makers move the files of every app to a new TV.
+  Then only the settings go with them. Without the lines below it would be everything, also the loud moments and the keys.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="settings.json" />

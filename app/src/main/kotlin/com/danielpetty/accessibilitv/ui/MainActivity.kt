@@ -25,6 +25,16 @@ class MainActivity : ComponentActivity() {
         if (home.settings.value.needsSound) Listening.ask(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        home.isInView = true
+    }
+
+    override fun onStop() {
+        home.isInView = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // The person may come back from the settings of the TV.

@@ -28,6 +28,7 @@ import com.danielpetty.accessibilitv.core.assistant.needsReview
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.guard.troubleWithProtection
 import com.danielpetty.accessibilitv.core.learn.SoundCheck
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.Hub
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -83,7 +85,10 @@ class Home(private val context: Context) {
 
     private val secrets = Secrets(context)
 
-    private val chosen = MutableStateFlow(files.settings.read().sane())
+    /** The settings in the file, and so those that the guard goes by. */
+    private var kept = files.settings.read()
+    private val chosen = MutableStateFlow(kept.sane())
+    private val unsaved = MutableStateFlow(false)
     private val secret = MutableStateFlow<Keys?>(null)
     private val loud = MutableStateFlow(files.loudLog.read())
     private val justLoud = MutableSharedFlow<LoudMoment>(extraBufferCapacity = 8)
@@ -97,6 +102,9 @@ class Home(private val context: Context) {
     private var nextReviewAt = 0L
 
     val settings: StateFlow<Settings> = chosen.asStateFlow()
+
+    /** The last change could not be saved yet, so the guard does not know about it. */
+    val isUnsaved: StateFlow<Boolean> = unsaved.asStateFlow()
 
     /** Null until they have been read, which takes a moment. */
     val keys: StateFlow<Keys?> = secret.asStateFlow()
@@ -119,20 +127,36 @@ class Home(private val context: Context) {
     val speechCheck: StateFlow<SpeechCheck?> = speechAnswer.value
     val soundCheck: StateFlow<SoundCheck?> = soundAnswer.value
 
+    /** The person has a page of this app in front of them. */
+    @Volatile
+    var isInView = false
+
     /** The latest wish, and what has become of it. */
     val wishes = Wishes(::change)
 
     init {
         scope.launch(Dispatchers.IO) { secret.value = secrets.read() }
+        scope.launch(writer) { chosen.collectLatest(::keep) }
         scope.launch {
-            // Whoever switches this on is looking at the app, so Android may ask right away. After a restart it may not.
-            settings.map { it.needsSound }.distinctUntilChanged().drop(1).collect { if (it) Listening.ask(context, justSwitchedOn = true) }
+            // Whoever switches this on is looking at the app, so Android may ask right away. But a wish can come true when a
+            // film is already on, and then [KeeperService] waits for a better moment, as it does after a restart.
+            settings.map { it.needsSound }.distinctUntilChanged().drop(1).collect { if (it && isInView) Listening.ask(context, justSwitchedOn = true) }
         }
     }
 
-    fun change(edit: (Settings) -> Settings) {
-        chosen.update { edit(it).sane() }
-        keep(files.settings, chosen)
+    fun change(edit: (Settings) -> Settings) = chosen.update { edit(it).sane() }
+
+    /** Does not give up, because until it is in the file, a change makes no difference to the sound. */
+    private suspend fun keep(wanted: Settings) {
+        while (wanted != kept) {
+            if (write(files.settings, wanted)) {
+                kept = wanted
+            } else {
+                unsaved.value = true
+                delay(TRY_AGAIN_MS)
+            }
+        }
+        unsaved.value = false
     }
 
     /** False when this TV cannot keep keys safe, and then it does not keep them at all. */
@@ -201,12 +225,14 @@ class Home(private val context: Context) {
         }
     }
 
-    suspend fun forgetComputer() {
+    /** False when the TV cannot take its passwords away right now, and then it stays connected. */
+    suspend fun forgetComputer(): Boolean {
+        if (!changeKeys { it.with(speech = "", listening = "", model = "") }) return false
         change {
             val assistant = if (it.assistant.provider == AssistantProvider.HOME_SERVER) it.assistant.from(AssistantProvider.OFF) else it.assistant
             it.copy(hub = Hub(), assistant = assistant, learning = it.learning.copy(nameSounds = false))
         }
-        changeKeys { it.with(speech = "", listening = "", model = "") }
+        return true
     }
 
     /**
@@ -226,14 +252,20 @@ class Home(private val context: Context) {
         val model = Helpers(settings, secret.filterNotNull().first()).assistant()
             ?: return WishOutcome("", emptyList(), emptyList(), WishProblem.KEY_REFUSED)
         val recent = loud.value.moments.asReversed().map { it.asLine(::label, ZoneId.systemDefault()) }
-        return Supervisor(model, installed.value).fulfil(wish, settings, WishContext(Guard.playedLast?.let(::label), recent))
+        return Supervisor(model, installed.value).fulfil(wish, settings, WishContext(Guard.whilePlaying?.app?.let(::label), trouble(), recent))
+    }
+
+    /** Why loud sounds may get through in the app that played last, or null when nothing speaks for that. */
+    fun trouble(): String? {
+        val last = Guard.whilePlaying
+        return troubleWithProtection(Guard.status.value, last, found.value, switchedOn = allowed.value.guard, label(last?.app), isSaved = !unsaved.value)
     }
 
     /** The guard has reported a loud moment. Later it may report the same one again, when it knows more about it. */
     fun noteLoud(moment: LoudMoment) {
         val isNew = loud.value.moments.none(moment::isSameAs)
         loud.update { it.plus(moment, chosen.value.learning.keepDays) }
-        keep(files.loudLog, loud)
+        keepLoud()
         if (isNew) justLoud.tryEmit(moment)
         if (chosen.value.learning.adjustItself && loud.value.needsReview(System.currentTimeMillis()) && SystemClock.elapsedRealtime() >= nextReviewAt) {
             // Whoever cannot be asked now is asked again later, and not at every loud sound.
@@ -253,37 +285,43 @@ class Home(private val context: Context) {
         }
         change { if (it.learning.adjustItself) it.adjusted(further) else it }
         loud.update { it.copy(reviewedAt = now) }
-        keep(files.loudLog, loud)
+        keepLoud()
     }
 
     /** Somebody has found out what the moment that began then was. */
     fun nameLoud(at: Long, what: String) {
         loud.update { it.named(at, what) }
-        keep(files.loudLog, loud)
+        keepLoud()
     }
 
     fun forgetLoud() {
         loud.value = LoudLog()
-        keep(files.loudLog, loud)
+        keepLoud()
     }
 
-    private fun <T> keep(file: JsonFile<T>, latest: StateFlow<T>) {
-        scope.launch(writer) {
-            try {
-                // The latest value counts, even if several are waiting to be written.
-                file.write(latest.value)
-            } catch (e: IOException) {
-                Log.w("Home", "Could not write a file: $e")
-            }
-        }
+    /** The latest moments count, even if several versions are waiting to be written. */
+    private fun keepLoud() = scope.launch(writer) { write(files.loudLog, loud.value) }
+
+    /** False when that did not work. */
+    private fun <T> write(file: JsonFile<T>, value: T): Boolean = try {
+        file.write(value)
+        true
+    } catch (e: IOException) {
+        Log.w("Home", "Could not write a file: $e")
+        false
     }
 
     fun look() {
         scope.launch(Dispatchers.IO) {
             allowed.value = setup.look()
             found.value = files.guardMemory.read()
-            if (installed.value.isEmpty()) installed.value = context.installedApps()
+            installed.value = context.installedApps()
         }
+    }
+
+    fun changeSurround() {
+        setup.changeSurround()
+        look()
     }
 
     /** The guard needs a moment to write down what it has just been told. */
@@ -309,6 +347,7 @@ class Home(private val context: Context) {
 
     private companion object {
         const val REVIEW_PAUSE_MS = 3_600_000L
-        const val NO_SAFE_PLACE = "This TV has no safe place for keys and passwords, so they were not saved."
+        const val TRY_AGAIN_MS = 30_000L
+        const val NO_SAFE_PLACE = "This TV cannot keep keys and passwords safe right now, so they were not saved."
     }
 }

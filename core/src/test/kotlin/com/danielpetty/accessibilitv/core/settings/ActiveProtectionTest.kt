@@ -86,6 +86,26 @@ class ActiveProtectionTest {
     }
 
     @Test
+    fun `quiet speech is lifted while subtitles are on, and only by those who asked for it`() {
+        val asked = Settings(protection = Protection(liftQuietSpeechDb = 5.0))
+        val on = Subtitles(enabled = true)
+        assertEquals(0.0, asked.protectionIn(Situation()).liftDb)
+        assertEquals(5.0, asked.copy(subtitles = on).protectionIn(Situation()).liftDb)
+        assertEquals(0.0, Settings(subtitles = on).protectionIn(Situation()).liftDb, "nothing gets louder unless somebody asks for it")
+        assertTrue(asked.isWeakenedBy(asked.copy(subtitles = on)))
+        assertFalse(Settings().isWeakenedBy(Settings(subtitles = on)))
+    }
+
+    @Test
+    fun `what would only count later is flagged as well`() {
+        val off = Settings(protection = Protection(enabled = false, strength = Strength.STRONG))
+        assertTrue(off.isWeakenedBy(Settings(protection = Protection(enabled = false, strength = Strength.GENTLE))))
+        assertTrue(off.isWeakenedBy(Settings(protection = Protection(enabled = true, strength = Strength.STANDARD))))
+        assertFalse(off.isWeakenedBy(Settings(protection = Protection(enabled = true, strength = Strength.STRONG))))
+        assertTrue(Settings().isWeakenedBy(Settings(protection = Protection(liftQuietSpeechDb = 1.0))), "subtitles are off, but may be switched on")
+    }
+
+    @Test
     fun `an app rule that undercuts the general setting is flagged for that app only`() {
         val now = Settings()
         val weaker = now.weakerIn(now.copy(apps = mapOf(player to AppRule(strength = Strength.GENTLE))))
@@ -169,6 +189,7 @@ class ActiveProtectionTest {
 
     private fun Random.settings() = Settings(
         protection = Protection(nextInt(8) > 0, Strength.entries.random(this), nextInt(4).toDouble(), nextInt(4).toDouble()),
+        subtitles = Subtitles(enabled = nextBoolean()),
         ads = AdHandling(AdAction.entries.random(this), nextInt(4).toDouble()),
         quietHours = QuietHours(nextBoolean(), nextInt(MINUTES_PER_DAY), nextInt(MINUTES_PER_DAY), nextInt(3).toDouble()),
         apps = listOf(player, "com.other").filter { nextBoolean() }.associateWith {

@@ -9,9 +9,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import com.danielpetty.accessibilitv.core.ads.AdHintTracker
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.AdHandling
 import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
@@ -52,6 +54,8 @@ fun AppsPage(
 fun AppPage(
     app: KnownApp,
     rule: AppRule?,
+    /** What happens to advertisements in apps without a rule for that. */
+    ads: AdHandling,
     findings: GuardMemory,
     /** Where the sound goes right now, or null when the guard does not run. */
     output: String?,
@@ -86,21 +90,33 @@ fun AppPage(
             }
         }
         item { StepRow("Turn this app down by", TEN_IS_HALF, (rule?.softenDb ?: 0.0).roundToInt(), REDUCTION, 2, ::decibels) { db -> edit { it.copy(softenDb = db.toDouble()) } } }
-        item {
-            ChoiceRow("When an advertisement plays here", null, listOf(Choice<AdAction?>(null, AS_EVERYWHERE)) + AdAction.entries.map { Choice(it, it.label) }, rule?.adAction) { choice ->
-                edit { it.copy(adAction = choice) }
+        if (AdHintTracker.mayFindAdsIn(name)) {
+            item {
+                ChoiceRow("When an advertisement plays here", null, listOf(Choice<AdAction?>(null, AS_EVERYWHERE)) + AdAction.entries.map { Choice(it, it.label) }, rule?.adAction) { choice ->
+                    edit { it.copy(adAction = choice, adSoftenDb = it.adSoftenDb.takeIf { choice != null }) }
+                }
             }
+            if (rule?.adAction == AdAction.SOFTEN) item {
+                StepRow("Turn its advertisements down by", TEN_IS_HALF, (rule.adSoftenDb ?: ads.softenDb).roundToInt(), REDUCTION, 2, ::decibels) { db -> edit { it.copy(adSoftenDb = db.toDouble()) } }
+            }
+            item {
+                ChoiceRow(
+                    title = "Are there advertisements that you cannot wind forward?",
+                    detail = "If so, the TV takes it for an advertisement whenever winding is not possible in this app.",
+                    choices = listOf(Choice(null, "Find out"), Choice(true, "Yes"), Choice(false, "No")),
+                    chosen = findings.adPatterns[name]?.confirmed,
+                    onChoose = onAdBreaks,
+                )
+            }
+        } else {
+            item { Remark("This app gives no sign of its advertisements, so nobody can tell them from the programme. They are held down like everything else.") }
         }
         item {
-            ChoiceRow(
-                title = "Are there advertisements that you cannot wind forward?",
-                detail = "If so, the TV takes it for an advertisement whenever winding is not possible in this app.",
-                choices = listOf(Choice(null, "Find out"), Choice(true, "Yes"), Choice(false, "No")),
-                chosen = findings.adPatterns[name]?.confirmed,
-                onChoose = onAdBreaks,
-            )
+            ActionRow(
+                "Start over with this app",
+                "Forgets where its sound goes, how loud it usually is, that you turned the volume back up in it, and your answer about its advertisements. Everything else that you chose stays.",
+            ) { onForget() }
         }
-        item { ActionRow("Start over with this app", "Forgets where its sound goes and everything else that was found out. Your settings stay.") { onForget() } }
     }
 }
 

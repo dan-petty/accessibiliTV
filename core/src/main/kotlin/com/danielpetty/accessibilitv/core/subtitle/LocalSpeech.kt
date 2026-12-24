@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.subtitle
 
 import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.locks.ReentrantLock
 
 /** A recogniser that runs on the TV itself. It is made, used and closed on one thread. */
 interface Recogniser : AutoCloseable {
@@ -16,10 +17,13 @@ interface Recogniser : AutoCloseable {
 
 /**
  * Runs a [Recogniser] beside live sound. A slow TV cannot keep up with everything, so waiting sound is dropped when it
- * becomes too much, and a TV that falls behind again and again gives up.
+ * becomes too much, and a TV that falls behind again and again gives up. It tries again later, because perhaps it was only
+ * busy with something else.
  */
 class LocalSpeech(
     private val nowMs: () -> Long,
+    /** How long to wait after giving up once, twice and so on. The last one counts from then on. */
+    private val restsMs: List<Long> = RESTS_MS,
     /** Loads the recogniser, which can take a while. Throws when that is not possible. Called on the thread that uses it. */
     private val load: () -> Recogniser,
 ) : SpeechEngine {
@@ -67,20 +71,44 @@ class LocalSpeech(
         private fun report(what: SpeechEvents.() -> Unit) = synchronized(lock) { if (!isClosed) events.what() }
 
         private fun listen() {
+            var failures = 0
+            try {
+                while (!synchronized(lock) { isClosed }) {
+                    val beganMs = nowMs()
+                    listenOnce()
+                    failures = if (nowMs() - beganMs >= WORKED_MS) 1 else failures + 1
+                    Thread.sleep(restsMs[minOf(failures, restsMs.size) - 1])
+                }
+            } catch (e: InterruptedException) {
+                // Closed.
+            } catch (e: LinkageError) {
+                // There is no version of the recogniser for this processor, and there will not be one later.
+                giveUp()
+            }
+        }
+
+        private fun listenOnce() {
             report { stateChanged(SpeechState.CONNECTING) }
+            // Whoever waits here for a session that has been closed by then gives up without loading anything.
+            onlyOne.lockInterruptibly()
             try {
                 load().use {
+                    timesBehind.clear()
                     isListening = true
                     report { stateChanged(SpeechState.LISTENING) }
                     while (!synchronized(lock) { isClosed } && step(it)) continue
                 }
             } catch (e: InterruptedException) {
-                // Closed.
+                throw e
             } catch (e: Exception) {
-                // Without a model, or with a broken one, there is nothing to be done here. The state says so.
-            } catch (e: LinkageError) {
-                // There is no version of the recogniser for this processor.
+                // The model is missing or broken, or there is no room for it. The state says that it does not work.
+            } finally {
+                onlyOne.unlock()
             }
+            giveUp()
+        }
+
+        private fun giveUp() {
             isListening = false
             waiting.clear()
             report { stateChanged(SpeechState.NOT_USABLE) }
@@ -124,6 +152,8 @@ class LocalSpeech(
     }
 
     private companion object {
+        /** A recogniser takes hundreds of megabytes, and each change of a setting starts a new session. */
+        val onlyOne = ReentrantLock()
         val PAUSE = ShortArray(0)
         const val RATE = 16_000
 
@@ -134,5 +164,7 @@ class LocalSpeech(
         const val LONG_SILENCE = 3 * RATE
         const val MINUTE_MS = 60_000L
         const val OFTEN = 4
+        const val WORKED_MS = 30 * MINUTE_MS
+        val RESTS_MS = listOf(3 * MINUTE_MS, 10 * MINUTE_MS, 30 * MINUTE_MS)
     }
 }

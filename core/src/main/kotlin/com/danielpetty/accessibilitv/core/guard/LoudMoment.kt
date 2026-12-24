@@ -25,10 +25,13 @@ data class LoudMoment(
     /** The guard reports a moment again when there is more to say about it. Its clocks may differ a little by then. */
     fun isSameAs(other: LoudMoment) = abs(at - other.at) < SAME_MS
 
+    /** False when the protection was switched off. */
+    val wasHeldDown: Boolean get() = loudDb - leftDb >= 1
+
     /** For the screen and for the assistant, for example "17 dB louder than speech, about 4 dB left, siren". */
     fun inWords(): String {
         val left = when {
-            loudDb - leftDb < 1 -> "not held down"
+            !wasHeldDown -> "not held down"
             leftDb < 1 -> "held down to the level of speech"
             else -> "about ${leftDb.roundToInt()} dB left"
         }

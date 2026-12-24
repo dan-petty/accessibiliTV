@@ -11,6 +11,9 @@ data class LoweredVolume(val from: Int, val to: Int)
  *
  * This is for sound that the effect cannot reach. Android does not say who changed the volume, so every change that
  * this class did not make itself counts as the person's own and ends the arrangement: their choice stands.
+ *
+ * Step 0 is no such change, because Android also shows it while the TV is muted, and then the step from before comes back.
+ * Only when that is step 1, it may just as well have been the volume key.
  */
 class VolumeKeeper(
     /** What is left over from an earlier run that ended before it could bring the volume back. */
@@ -41,7 +44,7 @@ class VolumeKeeper(
     /** The volume is now [current]. Returns true when the person changed it. */
     fun changedByPerson(current: Int): Boolean {
         val expected = ours ?: return false
-        if (current == expected) return false
+        if (current == expected || current == 0 && expected > 1) return false
         ours = null
         return true
     }
@@ -49,6 +52,7 @@ class VolumeKeeper(
     /** Brings the volume back one step at a time. Returns the step to set now, or null when there is nothing to do yet. */
     fun raise(current: Int, nowMs: Long): Int? {
         val expected = ours ?: return null
+        if (current == 0) return null
         if (current != expected) {
             ours = null
             return null
@@ -64,8 +68,8 @@ class VolumeKeeper(
         return next
     }
 
-    /** Ends the arrangement for good. Returns the step the person chose, if the volume has to go back to it. */
-    fun giveBack(current: Int): Int? = chosen.takeIf { ours == current }.also { ours = null }
+    /** Ends the arrangement. Returns the step the person chose, if the volume has to go back to it. A muted TV has to wait. */
+    fun giveBack(current: Int): Int? = if (current == 0) null else chosen.takeIf { ours == current }.also { ours = null }
 
     /** The TV did not take the change. */
     fun forget() {

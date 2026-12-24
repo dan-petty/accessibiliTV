@@ -11,18 +11,27 @@ class PathFinderTest {
         var says: SoundPath? = SoundPath.GUARDED
         var silent = false
         var asked = 0
-        private var late: ((SoundPath?) -> Unit)? = null
+        private var late: ((SoundPaths?) -> Unit)? = null
 
-        override fun ask(answer: (SoundPath?) -> Unit) {
+        /** The report that leads to [says]. */
+        private fun paths() = when (says) {
+            SoundPath.GUARDED -> listOf(SoundPaths.Way("MIXER", true, 1, volumeDb = -28.0))
+            SoundPath.OTHER_MIXER -> listOf(SoundPaths.Way("MIXER", true, 0), SoundPaths.Way("MIXER", false, 1, volumeDb = -28.0))
+            SoundPath.PAST -> listOf(SoundPaths.Way("DIRECT", false, 1))
+            null -> null
+        }?.let(::SoundPaths)
+
+        override fun ask(answer: (SoundPaths?) -> Unit) {
             asked++
-            if (silent) late = answer else answer(says)
+            if (silent) late = answer else answer(paths())
         }
 
-        fun answerNow() = late!!(says)
+        fun answerNow() = late!!(paths())
     }
 
     private val report = Report()
-    private val finder = PathFinder(report)
+    private val volumes = mutableListOf<Pair<Double, Long>>()
+    private val finder = PathFinder(report) { volumeDb, askedMs -> volumes += volumeDb to askedMs }
     private var nowMs = 0L
     private var found: SoundPath? = null
 
@@ -39,6 +48,17 @@ class PathFinderTest {
         assertEquals(SoundPath.GUARDED, found)
         run(3600.0)
         assertEquals(1, report.asked)
+    }
+
+    @Test
+    fun `passes on what Android says about the volume ahead of the effect`() {
+        run(1.0)
+        assertEquals(listOf(-28.0 to 750L), volumes)
+        report.says = SoundPath.OTHER_MIXER
+        finder.askAgain(nowMs)
+        run(1.0)
+        assertEquals(2, report.asked)
+        assertEquals(1, volumes.size, "that volume is about another mixer")
     }
 
     @Test
@@ -119,6 +139,7 @@ class PathFinderTest {
         report.answerNow()
         run(0.1)
         assertNull(found)
+        assertTrue(volumes.isEmpty())
     }
 
     @Test

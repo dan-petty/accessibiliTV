@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.subtitle
 
+import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,6 +34,13 @@ class BlockedSoundTest {
     fun `without a reading of the loudness it takes longer`() {
         assertFalse(play(25.0, 0, loud.copy(loudnessDb = null)))
         assertTrue(play(6.0, 0, loud.copy(loudnessDb = null)))
+    }
+
+    @Test
+    fun `sound that goes past the guard is not taken for a quiet scene`() {
+        val past = loud.copy(coverage = Coverage.BYPASSED, loudnessDb = -93.0)
+        assertFalse(play(25.0, 0, past))
+        assertTrue(play(6.0, 0, past))
     }
 
     @Test

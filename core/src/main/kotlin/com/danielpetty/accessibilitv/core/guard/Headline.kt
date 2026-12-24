@@ -11,24 +11,72 @@ data class Headline(val mood: Mood, val title: String, val detail: String)
 /**
  * Says what the guard is doing. It only claims protection while the guard itself says that it works. [status] is null
  * when the guard is silent, [switchedOn] is the switch in the settings of the TV, and [app] is the name that people know.
+ * The guard only learns of a change once it has been saved, so [isSaved] is false when that did not work.
  */
-fun headline(status: GuardStatus?, switchedOn: Boolean, app: String): Headline {
+fun headline(status: GuardStatus?, switchedOn: Boolean, app: String, isSaved: Boolean = true): Headline {
     if (!switchedOn) return Headline(Mood.BAD, "The protection is not switched on", "Open \"Set-up\" to switch it on.")
     if (status == null) return Headline(Mood.CARE, "The protection is starting", "If it does not start within a minute, switch it off and on again in the accessibility settings of the TV.")
+    if (!isSaved && status.coverage != Coverage.NOT_WORKING) {
+        return Headline(Mood.CARE, "Your last change does not count yet", "This TV cannot save it right now, perhaps because its storage is full. Removing an app that you do not need helps. This app keeps trying.")
+    }
     if (!status.enabled) return Headline(Mood.OFF, "The protection is off", "Loud sounds are not held down.")
     val lowered = if (status.volumeLowered) " The TV is turned down for now." else ""
     val place = if (status.playing) "$app on ${status.output}." else "Nothing is playing right now."
     return when (status.coverage) {
         Coverage.PROTECTED -> Headline(Mood.GOOD, "Sudden loud sounds are held down", place)
-        Coverage.LIMITER_ONLY -> Headline(Mood.GOOD, "Sudden loud sounds are held down", "$place The loudness cannot be measured, so programmes that are loud all the time stay loud.")
+        Coverage.LIMITER_ONLY -> if (status.isConfirmed) {
+            Headline(Mood.GOOD, "Sudden loud sounds are held down", "$place It cannot see how loud the TV is, so what is loud all the time stays loud.")
+        } else {
+            Headline(
+                Mood.CARE, "The protection cannot check itself",
+                "It cannot see how loud the TV is. So it may miss that an app goes past it, and what is loud all the time stays loud. See step 2 in \"Set-up\".",
+            )
+        }
         Coverage.READY -> if (status.playing) {
             Headline(Mood.GOOD, "The protection is ready", "$app is playing, but there is nothing to hear yet.")
         } else {
             Headline(Mood.GOOD, "The protection is ready", place)
         }
-        Coverage.BYPASSED -> Headline(Mood.CARE, "$app sends its sound past the protection", "Loud sounds in this app are not held down.$lowered")
+        Coverage.BYPASSED -> if (status.isDoubtful) {
+            Headline(Mood.CARE, "Nothing can be heard from $app", "Perhaps it is silent. Or it sends this sound past the protection, as some apps do with films.$lowered")
+        } else {
+            Headline(Mood.CARE, "$app sends its sound past the protection", "Loud sounds in this app are not held down.$lowered")
+        }
         Coverage.NOT_WORKING -> Headline(Mood.BAD, "The protection is not working right now", "The TV does not accept the sound effect. This app keeps trying.$lowered")
     }
+}
+
+/**
+ * Why loud sounds may get through in the app that played last, or null when nothing speaks for that. Whoever wants something
+ * changed has just left that app, and by then the guard only says that nothing plays. So [last] is what it said while
+ * something did, and [now] is null when it does not say anything. [app] is the name of the app in [last].
+ */
+fun troubleWithProtection(now: GuardStatus?, last: GuardStatus?, memory: GuardMemory, switchedOn: Boolean, app: String, isSaved: Boolean = true): String? {
+    val status = if (now == null || last == null || now.coverage == Coverage.NOT_WORKING) {
+        now
+    } else {
+        // The previews in the menu of an app may go through the guard when its films do not.
+        val goesPast = last.app?.let { memory.goesThrough(it, last.output) } == false
+        val known = if (goesPast) last.copy(coverage = Coverage.BYPASSED, isDoubtful = false) else last
+        known.copy(enabled = now.enabled, volumeLowered = now.volumeLowered)
+    }
+    val headline = headline(status, switchedOn, app, isSaved)
+    return "${headline.title}. ${headline.detail}".takeIf { headline.mood == Mood.CARE || headline.mood == Mood.BAD }
+}
+
+/** What to put on top of [app] while it [GuardStatus.isUnprotected]. */
+fun GuardStatus.warning(app: String): String {
+    val what = when {
+        coverage == Coverage.NOT_WORKING -> "The sound protection is not working right now."
+        isDoubtful -> "Nothing can be heard from $app. Perhaps it sends its sound past the protection."
+        else -> "$app sends its sound past the protection."
+    }
+    val then = when {
+        volumeLowered -> "The TV is turned down for now."
+        isDoubtful -> "Then sudden loud sounds are not held down."
+        else -> "Sudden loud sounds are not held down."
+    }
+    return "$what $then"
 }
 
 /** What the protection makes of the sound right now, or null when it does not get hold of it. */

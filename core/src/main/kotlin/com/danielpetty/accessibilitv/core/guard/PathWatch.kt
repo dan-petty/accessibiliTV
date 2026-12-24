@@ -36,36 +36,52 @@ data class PathSigns(
     val path: SoundPath? = null,
     /** The result of the sound check for this app on this output: true when the person still heard sound that was switched off. */
     val failedSoundCheck: Boolean = false,
+    /** All that the meter hears is short, like the clicks of a menu. */
+    val onlyClicks: Boolean = false,
 )
 
 /**
  * Finds out whether the guard has the sound in its hands.
  *
  * Some apps hand Dolby sound or sound that is tied to the picture straight to the hardware. No app can hold that down,
- * so the honest thing is to notice it and say so.
+ * so the honest thing is to notice it and say so. Once an app has done that, it takes proof to believe that it no longer
+ * does: a short sound may be a click in a menu, which the guard hears whatever the film does.
  */
 class PathWatch {
     private var silentSinceMs: Long? = null
+    private var soundSinceMs: Long? = null
+    private var goesPast = false
     private var last = Coverage.READY
 
-    fun update(signs: PathSigns, nowMs: Long) = coverage(signs, nowMs).also { last = it }
+    /** Another app plays now, or this one gets a new chance. */
+    fun startOver() {
+        goesPast = false
+        last = Coverage.READY
+    }
 
-    private fun coverage(signs: PathSigns, nowMs: Long): Coverage {
+    fun update(signs: PathSigns, nowMs: Long): Coverage {
         // Effect and meter are replaced now and then. That alone changes nothing.
         val isNew = signs.effectWorks && signs.meterWorks && signs.levelDb == null
-        if (isNew) return if (last == Coverage.PROTECTED || last == Coverage.BYPASSED) last else Coverage.READY
         val silent = signs.levelDb != null && signs.levelDb <= NOTHING_DB
-        silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
-        val missingFor = silentSinceMs?.let { nowMs - it } ?: 0
+        if (!isNew) {
+            silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
+            soundSinceMs = if (signs.playing && signs.levelDb != null && !silent && !signs.onlyClicks) soundSinceMs ?: nowMs else null
+        }
+        fun lasts(sinceMs: Long?, ms: Long) = sinceMs != null && nowMs - sinceMs >= ms
+        if (signs.playing && signs.effectWorks) goesPast = when {
+            // The ears of a person count more than what Android says.
+            signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER -> true
+            signs.path == SoundPath.GUARDED || lasts(soundSinceMs, PROOF_MS) -> false
+            else -> goesPast || lasts(silentSinceMs, MISSING_MS)
+        }
         return when {
             !signs.effectWorks -> Coverage.NOT_WORKING
-            // The ears of a person count more than what Android says.
-            signs.playing && (signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER) -> Coverage.BYPASSED
+            signs.playing && goesPast -> Coverage.BYPASSED
+            isNew -> if (last == Coverage.PROTECTED) last else Coverage.READY
             signs.levelDb == null -> Coverage.LIMITER_ONLY
-            !silent -> Coverage.PROTECTED
-            missingFor >= MISSING_MS && signs.path != SoundPath.GUARDED -> Coverage.BYPASSED
-            else -> Coverage.READY
-        }
+            silent -> Coverage.READY
+            else -> Coverage.PROTECTED
+        }.also { last = it }
     }
 
     companion object {
@@ -74,5 +90,8 @@ class PathWatch {
 
         /** Films do go silent, but rarely to exact zero for this long. */
         const val MISSING_MS = 4_000L
+
+        /** Sound has to go on for this long to show that an app comes through again. */
+        const val PROOF_MS = 2_000L
     }
 }

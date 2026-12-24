@@ -14,6 +14,8 @@ import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.AdHandling
 import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Settings
@@ -100,13 +102,19 @@ class ScreensTest : RemoteControl() {
     fun `every state of the protection fits its card`() {
         var status by mutableStateOf<GuardStatus?>(null)
         var on by mutableStateOf(true)
-        show { ProtectionPage(status, on, "A film service with a rather long name", Settings()) {} }
+        var isSaved by mutableStateOf(true)
+        show { ProtectionPage(status, on, "A film service with a rather long name", Settings(), isSaved) {} }
         picture("state-starting")
         for (coverage in Coverage.entries) {
             val pastIt = coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING
             rule.runOnUiThread { status = working.copy(coverage = coverage, volumeLowered = pastIt) }
             picture("state-${coverage.name.lowercase()}")
         }
+        rule.runOnUiThread {
+            status = working
+            isSaved = false
+        }
+        picture("state-not-saved")
         rule.runOnUiThread { on = false }
         picture("state-off")
     }
@@ -167,7 +175,7 @@ class ScreensTest : RemoteControl() {
         var chosen by mutableStateOf<AppRule?>(null)
         var forgotten = false
         show {
-            AppPage(KnownApp("Films", "tv.example.films"), chosen, GuardMemory(), "HDMI ARC", canCheck = true, onRule = { chosen = it }, onCheck = {}, onAdBreaks = {}, onForget = { forgotten = true })
+            AppPage(KnownApp("Films", "tv.example.films"), chosen, AdHandling(), GuardMemory(), "HDMI ARC", canCheck = true, onRule = { chosen = it }, onCheck = {}, onAdBreaks = {}, onForget = { forgotten = true })
         }
         focused().assertTextContains("Check the sound", substring = true)
         picture("app")
@@ -179,6 +187,24 @@ class ScreensTest : RemoteControl() {
         press(Key.DirectionLeft)
         press(Key.DirectionCenter)
         assertEquals(null, chosen)
+
+        focus("Turn this app down by: less")
+        press(Key.DirectionDown)
+        focused().assertTextContains("As everywhere", substring = true)
+        press(Key.DirectionRight, times = 2)
+        press(Key.DirectionCenter)
+        assertEquals(AppRule(adAction = AdAction.SOFTEN), chosen)
+        focus("Turn its advertisements down by: less")
+        press(Key.DirectionRight)
+        press(Key.DirectionCenter)
+        assertEquals("it begins with what counts everywhere", AppRule(adAction = AdAction.SOFTEN, adSoftenDb = 10.0), chosen)
+        picture("app-adverts")
+        press(Key.DirectionUp)
+        focused().assertTextContains("Turn down", substring = true)
+        press(Key.DirectionLeft, times = 2)
+        press(Key.DirectionCenter)
+        assertEquals("no part of the rule stays behind", null, chosen)
+
         press(Key.DirectionDown, times = 8)
         focused().assertTextContains("Start over with this app", substring = true)
         press(Key.DirectionCenter)
@@ -187,11 +213,25 @@ class ScreensTest : RemoteControl() {
     }
 
     @Test
+    fun `an app that gives no sign of its advertisements has no settings for them`() {
+        show {
+            AppPage(KnownApp("Netflix", "com.netflix.ninja"), null, AdHandling(), GuardMemory(), "HDMI ARC", canCheck = true, onRule = {}, onCheck = {}, onAdBreaks = {}, onForget = {})
+        }
+        focus("Start over with this app")
+        rule.onNodeWithText("This app gives no sign of its advertisements", substring = true).assertExists()
+        rule.onNodeWithText("When an advertisement plays here").assertDoesNotExist()
+        picture("app-without-sign")
+    }
+
+    @Test
     fun `subtitles are switched on, allowed and set with the remote control`() {
         var settings by mutableStateOf(Settings())
         var status by mutableStateOf(CaptionStatus())
         var asked = 0
-        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, settings, app = { "Films" }, onAsk = { asked++ }) { settings = it(settings) } }
+        var surroundOff by mutableStateOf(false)
+        show {
+            SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff, settings, app = { "Films" }, onAsk = { asked++ }, onSurround = { surroundOff = true }) { settings = it(settings) }
+        }
         focus("Show what is said")
         picture("subtitles-off")
         press(Key.DirectionCenter)
@@ -201,10 +241,19 @@ class ScreensTest : RemoteControl() {
         picture("subtitles-permission")
         press(Key.DirectionCenter)
         assertEquals(1, asked)
-        press(Key.DirectionUp)
         rule.runOnUiThread { status = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING) }
         rule.waitForIdle()
         rule.onNodeWithText("Give the permission").assertDoesNotExist()
+
+        // The rows that are done go away, and the focus stays on the page.
+        focused().assertTextContains("Show what is said", substring = true)
+        press(Key.DirectionDown)
+        focused().assertTextContains("Turn surround sound off", substring = true)
+        picture("subtitles-surround")
+        press(Key.DirectionCenter)
+        assertTrue(surroundOff)
+        rule.onNodeWithText("Turn surround sound off").assertDoesNotExist()
+        focused().assertTextContains("Show what is said", substring = true)
         picture("subtitles-on")
 
         focus("At once")
@@ -244,7 +293,7 @@ class ScreensTest : RemoteControl() {
     fun `every state of the subtitles fits its card`() {
         val settings = Settings(subtitles = Subtitles(enabled = true, translateTo = "de-DE"))
         var status by mutableStateOf(CaptionStatus())
-        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, settings, app = { "A film service with a rather long name" }, onAsk = {}) {} }
+        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff = true, settings, app = { "A film service with a rather long name" }, onAsk = {}, onSurround = {}) {} }
         val running = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING)
         for ((name, state) in listOf(
             "blocked" to running.copy(blockedApp = "tv.example.films"),

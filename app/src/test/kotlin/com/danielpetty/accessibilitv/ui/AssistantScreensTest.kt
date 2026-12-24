@@ -32,6 +32,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
@@ -132,11 +133,14 @@ class AssistantScreensTest : RemoteControl() {
     fun `the assistant and its models are chosen with the remote control`() {
         var settings by mutableStateOf(Settings())
         var key by mutableStateOf("")
+        var keyStays by mutableStateOf(false)
         var opened = ""
         show {
             val helpers = Helpers(settings, Keys(key))
             val check = AssistantCheck(models).takeIf { helpers.hasAssistant }
-            HelperPage(settings, helpers, check, key.isNotEmpty(), onOpen = { opened = it }, onForgetKey = { key = "" }, onCheck = {}) { settings = it(settings) }
+            HelperPage(settings, helpers, check, key.isNotEmpty(), keyStays, onOpen = { opened = it }, onForgetKey = { if (keyStays) key = "" else keyStays = true }, onCheck = {}) {
+                settings = it(settings)
+            }
         }
         focus("Nobody")
         press(Key.DirectionRight)
@@ -162,6 +166,9 @@ class AssistantScreensTest : RemoteControl() {
         press(Key.DirectionUp, times = 3)
         focused().assertTextContains("Forget the key", substring = true)
         press(Key.DirectionCenter)
+        assertTrue(isThere(hasText("nothing was forgotten", substring = true)))
+        focus("Forget the key")
+        press(Key.DirectionCenter)
         focused().assertTextContains("Enter a key with your phone", substring = true)
     }
 
@@ -171,7 +178,8 @@ class AssistantScreensTest : RemoteControl() {
         var wish by mutableStateOf(WishState("I want more drama"))
         val agreed = mutableListOf<SettingsChange>()
         var repeated = 0
-        show { WishPage(wish, atHome = false, Settings(), onAgree = { agreed += it }, onUndo = {}, onRepeat = { repeated++ }) }
+        val trouble = "Films sends its sound past the protection. Loud sounds in this app are not held down."
+        show { WishPage(wish, atHome = false, Settings(), trouble, onAgree = { agreed += it }, onUndo = {}, onRepeat = { repeated++ }) }
         picture("wish-busy")
         rule.runOnUiThread { wish = wish.copy(isBusy = false, reply = "I can let more of the drama through. Sudden sounds would then stand out more.", needAgreement = listOf(louder)) }
         focus("Protection: gentle")
@@ -179,6 +187,11 @@ class AssistantScreensTest : RemoteControl() {
         press(Key.DirectionCenter)
         assertEquals(listOf(louder), agreed)
         focused().assertTextContains("I can let more of the drama through", substring = true)
+        assertFalse(isThere(hasText(trouble)))
+        rule.runOnUiThread { wish = wish.copy(reply = "Explosions are held down more firmly now.", needAgreement = emptyList(), done = listOf("Protection: strong")) }
+        rule.waitForIdle()
+        assertTrue("the change does nothing in that app", isThere(hasText(trouble)))
+        picture("wish-trouble")
         rule.runOnUiThread { wish = WishState("I want more drama", isBusy = false, problem = WishProblem.NOT_REACHABLE) }
         focus("Try again")
         picture("wish-problem")

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
@@ -157,9 +159,11 @@ fun <T> ChoiceRow(title: String, detail: String? = null, choices: List<Choice<T>
     val current = remember { FocusRequester() }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         RowText(title, detail)
-        Row(
+        // With large text, they may need a second line.
+        FlowRow(
             modifier = Modifier.padding(top = 8.dp).focusRestorer(current).focusGroup().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             choices.forEach { choice ->
                 val isChosen = choice.value == chosen
@@ -183,9 +187,10 @@ fun StepRow(title: String, detail: String? = null, value: Int, range: IntRange, 
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         RowText(title, detail, Modifier.weight(1f).padding(end = 16.dp))
-        Pill("\u2212", Modifier.semantics { contentDescription = "$title: less" }) { onChange((value - step).coerceIn(range)) }
-        Text(show(value), Modifier.widthIn(min = 84.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-        Pill("+", Modifier.semantics { contentDescription = "$title: more" }) { onChange((value + step).coerceIn(range)) }
+        val now = show(value)
+        Pill("\u2212", Modifier.readOut("$title: less", now)) { onChange((value - step).coerceIn(range)) }
+        Text(now, Modifier.widthIn(min = 84.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        Pill("+", Modifier.readOut("$title: more", now)) { onChange((value + step).coerceIn(range)) }
     }
 }
 
@@ -200,10 +205,17 @@ fun <T> PickRow(title: String, detail: String? = null, choices: List<Choice<T>>,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         RowText(title, detail, Modifier.weight(1f).padding(end = 16.dp))
-        Pill("\u2039", Modifier.semantics { contentDescription = "$title: previous" }) { choose(-1) }
-        Text(choices.getOrNull(index)?.label.orEmpty(), Modifier.width(width), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-        Pill("\u203A", Modifier.semantics { contentDescription = "$title: next" }) { choose(1) }
+        val now = choices.getOrNull(index)?.label.orEmpty()
+        Pill("\u2039", Modifier.readOut("$title: previous", now)) { choose(-1) }
+        Text(now, Modifier.width(width), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
+        Pill("\u203A", Modifier.readOut("$title: next", now)) { choose(1) }
     }
+}
+
+/** What a screen reader says about a button that changes [value]. It says the value again whenever that is a new one. */
+private fun Modifier.readOut(what: String, value: String) = semantics {
+    contentDescription = what
+    stateDescription = value
 }
 
 @Composable

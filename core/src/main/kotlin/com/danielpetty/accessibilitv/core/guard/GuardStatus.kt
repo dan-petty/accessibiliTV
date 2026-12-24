@@ -22,5 +22,12 @@ data class GuardStatus(
     val gainDb: Double = 0.0,
     /** The guard holds the volume of the TV lower than the person chose, because it cannot protect this app. */
     val volumeLowered: Boolean = false,
+    /** Android itself says that the sound of this app goes through the guard, or the sound check has shown it. */
+    val isConfirmed: Boolean = false,
+    /** Nothing is heard from an app whose sound came through before. It may go past the guard, or just be silent. */
+    val isDoubtful: Boolean = false,
     val check: CheckStep? = null,
-)
+) {
+    /** Something plays that the guard cannot hold down. */
+    val isUnprotected get() = enabled && playing && check == null && (coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING)
+}

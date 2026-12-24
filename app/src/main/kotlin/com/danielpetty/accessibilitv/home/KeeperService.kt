@@ -40,7 +40,7 @@ class KeeperService : Service() {
     private val incoming = Messenger(Handler(thread.looper) { receive(it); true })
     private lateinit var files: AppFiles
     private var note = KeeperNote()
-    private val revival = CaptionRevival()
+    private val revival by lazy { CaptionRevival(note.askedForSound) }
     private val homeScreen by lazy {
         packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
@@ -90,10 +90,12 @@ class KeeperService : Service() {
             missing = missing,
             allowedForGood = missing && Listening.isAllowedForGood(this),
             // Until something else opens, the guard does not know what is in front. After a restart that is the home screen.
-            onHomeScreen = status.app == null || status.app == homeScreen,
+            onHomeScreen = status.app in setOf(null, homeScreen, RECOMMENDATIONS),
             justStarted = nowMs < JUST_STARTED_MS,
             playing = status.playing,
         )
+        // First of all, because loading the speech model could end this app.
+        keep(note.copy(askedForSound = revival.asked))
         if (step != CaptionRevival.Step.NONE) Log.i("Keeper", "Subtitles lack the sound of other apps: $step. In front is ${status.app}, home is $homeScreen")
         when (step) {
             CaptionRevival.Step.ASK -> Listening.ask(this)
@@ -114,7 +116,7 @@ class KeeperService : Service() {
             return guardLost()
         }
         if (note.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(note.turnedDown))
-        keep(KeeperNote(guardWanted = true))
+        keep(note.copy(guardWanted = true, turnedDown = emptyMap()))
     }
 
     private val guardSilent = Runnable { Guard.heard(null) }
@@ -185,5 +187,8 @@ class KeeperService : Service() {
 
         /** Slow TVs need more than a minute until they are ready. */
         const val JUST_STARTED_MS = 180_000L
+
+        /** On some TVs, part of the home screen belongs to this app. */
+        const val RECOMMENDATIONS = "com.google.android.tvrecommendations"
     }
 }

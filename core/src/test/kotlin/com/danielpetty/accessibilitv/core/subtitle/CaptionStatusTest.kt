@@ -31,6 +31,7 @@ class CaptionStatusTest {
         assertContains(headline(listening.copy(homeTrouble = SpeechState.KEY_REFUSED)).detail, "did not accept the password")
         assertContains(headline(CaptionStatus()).title, "permission")
         assertContains(headline(CaptionStatus(wasRefused = true), Subtitles()).title, "did not allow")
+        assertContains(headline(CaptionStatus(isWithoutSound = true)).title, "does not hand out any sound")
         val unusable = listening.copy(speech = SpeechState.NOT_USABLE)
         assertContains(headline(unusable).detail, "too slow")
         assertContains(headline(unusable, on.copy(speechLanguage = "de-DE")).title, "only understands English")

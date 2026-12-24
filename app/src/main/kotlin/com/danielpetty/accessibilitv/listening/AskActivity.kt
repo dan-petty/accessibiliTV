@@ -10,6 +10,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.home.home
 
 /**
@@ -51,7 +52,8 @@ class AskActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (resultCode != RESULT_OK || data == null) return refused()
-        startForegroundService(Intent(this, ListeningService::class.java).putExtra(Intent.EXTRA_INTENT, data))
+        // Somebody may have switched everything off again while Android was asking.
+        if (home.settings.value.needsSound) startForegroundService(Intent(this, ListeningService::class.java).putExtra(Intent.EXTRA_INTENT, data))
         finish()
     }
 

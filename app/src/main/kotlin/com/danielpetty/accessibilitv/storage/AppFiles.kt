@@ -7,6 +7,7 @@ import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.OwedSound
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.storage.JsonFile
+import com.danielpetty.accessibilitv.core.subtitle.CaptionRevival
 import kotlinx.serialization.Serializable
 import java.io.File
 
@@ -36,4 +37,6 @@ data class KeeperNote(
     val guardWanted: Boolean = false,
     /** Outputs that were turned down while the guard was gone. */
     val turnedDown: Map<String, LoweredVolume> = emptyMap(),
+    /** How often it has asked Android for the sound of other apps lately. */
+    val askedForSound: CaptionRevival.Asked = CaptionRevival.Asked(),
 )

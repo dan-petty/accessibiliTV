@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -36,14 +36,14 @@ import java.util.GregorianCalendar
 import kotlin.math.roundToInt
 
 @Composable
-fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, settings: Settings, change: ((Settings) -> Settings) -> Unit) {
+fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, settings: Settings, isSaved: Boolean = true, change: ((Settings) -> Settings) -> Unit) {
     val protection = settings.protection
     fun protect(edit: (Protection) -> Protection) = change { it.copy(protection = edit(it.protection)) }
     fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
     val clock = DateFormat.getTimeFormat(LocalContext.current)
     fun time(minute: Int): String = clock.format(GregorianCalendar(2000, 0, 1, minute / 60, minute % 60).time)
 
-    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app), status?.takeIf { switchedOn }?.loudnessInWords()) }) {
+    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app, isSaved), status?.takeIf { switchedOn }?.loudnessInWords()) }) {
         item {
             SwitchRow("Hold loud sounds down", "In every app, as long as its sound goes through Android.", protection.enabled) { on -> protect { it.copy(enabled = on) } }
         }
@@ -85,7 +85,7 @@ fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, setti
 
         item { Heading("When an app gets past the protection") }
         item {
-            StepRow("Turn the TV itself down by", "For as long as that app plays. It never turns the TV up beyond your own choice.", protection.lowerUnprotectedDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
+            StepRow("Turn the TV itself down by", "For as long as that app plays, and never louder than your own choice afterwards. If you turn the TV back up, it stays like that in this app for the rest of the day.", protection.lowerUnprotectedDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
                 protect { it.copy(lowerUnprotectedDb = db.toDouble()) }
             }
         }
@@ -100,8 +100,8 @@ fun StatusCard(headline: Headline, loudness: String?) {
             .fillMaxWidth()
             .padding(bottom = 8.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
-            .height(118.dp)
-            .padding(horizontal = 20.dp),
+            .heightIn(min = 118.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -139,6 +139,6 @@ val AdAction.label: String
 internal val REDUCTION = 0..MAX_REDUCTION_DB.toInt()
 internal const val TEN_IS_HALF = "10 dB sounds about half as loud."
 private const val HALF_AN_HOUR = 30
-private val MINUTES = 0 until 24 * 60
+private val MINUTES = 0..24 * 60 - HALF_AN_HOUR
 
 internal fun decibels(value: Int) = "$value dB"

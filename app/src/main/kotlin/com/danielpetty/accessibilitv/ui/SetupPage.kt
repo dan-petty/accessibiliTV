@@ -4,7 +4,9 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import com.danielpetty.accessibilitv.home.Setup
 import com.danielpetty.accessibilitv.home.SetupState
 
@@ -17,11 +19,8 @@ fun SetupPage(state: SetupState, setup: Setup, onChange: () -> Unit, onCheckApps
         onLoudness = { askForLoudness.launch(Manifest.permission.RECORD_AUDIO) },
         onSessions = setup::openSessions,
         onSurround = {
-            when {
-                setup.turnSurroundOff() -> onChange()
-                setup.mayChangeSettings -> setup.openSound()
-                else -> setup.openWriteSettings()
-            }
+            setup.changeSurround()
+            onChange()
         },
         onCheckApps = onCheckApps,
     )
@@ -32,7 +31,15 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
     Page("Set-up") {
         item { Remark("A computer can do all of this except step 5: run scripts/setup-tv.sh from the project page. Or go through it here.") }
         item { Step("1. Switch the protection on", "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on.", state.guard, onGuard) }
-        item { Step("2. Let it see how loud the TV is", "Android calls this \"record audio\". The app never listens to the room.", state.loudness, onLoudness) }
+        item {
+            Step(
+                "2. Let it see how loud the TV is",
+                "Android calls this \"record audio\", but the app never listens to the room. Without it, the app may not notice when sound goes past the protection. If the TV gives you a choice, take \"While using the app\", " +
+                    "because \"Only this time\" does not last. If it no longer asks, allow it in the settings of the TV, under Apps.",
+                state.loudness,
+                onLoudness,
+            )
+        }
         item {
             Step(
                 "3. Let it recognise advertisements",
@@ -67,6 +74,21 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
                 state.sound,
             ) {}
         }
+    }
+}
+
+/** Step 4, for the pages of whatever takes the sound of other apps. */
+@Composable
+fun SurroundRow(onClick: () -> Unit) {
+    val focus = LocalFocusManager.current
+    ActionRow(
+        "Turn surround sound off",
+        "While this app takes the sound of the others, Android refuses Dolby and DTS sound from them. A film that has it may then not start.",
+        "To do",
+    ) {
+        // This row is about to go away.
+        focus.moveFocus(FocusDirection.Up)
+        onClick()
     }
 }
 

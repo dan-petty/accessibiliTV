@@ -1,7 +1,9 @@
 package com.danielpetty.accessibilitv.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.danielpetty.accessibilitv.connect.phone.PhoneField
 import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.home.Home
@@ -50,8 +52,10 @@ fun PhoneModelPlace(home: Home, onDone: () -> Unit) {
 /** The computer in the home. hub/pair.sh shows the same things in the same order. */
 @Composable
 fun PhoneComputer(home: Home, onDone: () -> Unit) {
-    val hub = remember { home.settings.value.hub }
-    val fields = remember {
+    // The address is kept even when the code was wrong, so the next attempt begins with it.
+    val settings by home.settings.collectAsStateWithLifecycle()
+    val hub = settings.hub
+    val fields = remember(hub) {
         listOf(
             PhoneField(ADDRESS, "Address", "For example 192.168.1.20", value = hub.host),
             PhoneField(PORT, "Subtitles: port", value = "${hub.speechPort}"),
@@ -85,4 +89,7 @@ private const val PASSWORD = "password"
 private const val SOUNDS_PORT = "sounds-port"
 private const val CODE = "code"
 private const val NO_PORT = "A port is a number from 1 to 65535."
-private const val NOT_KEPT = "This TV has no safe place for keys and passwords, so nothing was saved."
+private const val NOT_KEPT = "This TV cannot keep keys and passwords safe right now, so nothing was saved."
+
+/** For the row that was to take a key away. */
+internal const val KEY_STAYS = "That did not work, so nothing was forgotten. Perhaps the storage of this TV is full. Try it again later."

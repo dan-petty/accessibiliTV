@@ -1,5 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import kotlin.math.abs
+
 /** Where the sound goes that plays now. */
 enum class SoundPath {
     /** Through the effect of the guard. */
@@ -24,7 +26,12 @@ data class SoundPaths(val ways: List<Way>) {
         val guarded: Boolean,
         /** How many films, songs and games play here. */
         val playing: Int,
+        /** How far Android turns them down before it mixes them, in dB. Null when that is not clear. */
+        val volumeDb: Double? = null,
     )
+
+    /** How far Android turns the sound down before it reaches the effect, in dB, or null when that is not clear. */
+    val volumeDb: Double? get() = ways.singleOrNull { it.guarded && it.playing > 0 }?.volumeDb
 
     /** Null when the report leaves it open, most of all because nothing plays. */
     val path: SoundPath?
@@ -55,10 +62,23 @@ private fun waysOf(part: String, guardPid: Int): List<SoundPaths.Way> {
     if (COPY in now) return emptyList()
     val guarded = now.split(EFFECT).drop(1).any { isGuard(it, guardPid) }
     if (kind.startsWith("MMAP")) return listOf(SoundPaths.Way(kind, guarded, MMAP_SOUND.findAll(now).count { it.destructured.let { (usage, content) -> isMedia(usage, content) } }))
-    val sounds = SOUND.findAll(now).map { it.destructured }.filter { (_, stream, usage, content) -> stream == MUSIC && isMedia(usage, content) }.toList()
+    val sounds = SOUND.findAll(now).filter { row -> row.destructured.let { (_, stream, usage, content) -> stream == MUSIC && isMedia(usage, content) } }
     // Android adds sound that is in a hurry after the effect, even where it mixes both.
-    val fast = sounds.count { (hurry) -> hurry.isNotEmpty() }
-    return listOf(SoundPaths.Way(kind, guarded, sounds.size - fast), SoundPaths.Way("FAST", false, fast)).filter { it.kind != "FAST" || it.playing > 0 }
+    val (fast, mixed) = sounds.toList().partition { it.groupValues[1].isNotEmpty() }
+    val volumes = mixed.mapNotNull { volumeDb(now.substring(it.range.last + 1).lineSequence().first()) }
+    val volumeDb = if (volumes.isEmpty() || volumes.max() - volumes.min() > 1) null else volumes.average()
+    return listOf(SoundPaths.Way(kind, guarded, mixed.size, volumeDb), SoundPaths.Way("FAST", false, fast.size)).filter { it.kind != "FAST" || it.playing > 0 }
+}
+
+/**
+ * How far the volume of the TV turns a sound down, from the end of its row. That starts with the gain at which Android
+ * mixes the sound. What the app has set itself comes next, for left and right, and then any fading. All of it is in dB.
+ */
+private fun volumeDb(row: String): Double? {
+    val numbers = words(row).take(4).mapNotNull { it.removeSuffix("A").toDoubleOrNull() }
+    if (numbers.size < 4) return null
+    val (gain, left, right, fading) = numbers
+    return if (abs(left - right) <= 1) gain - left - fading else null
 }
 
 /** The same choice as Android's list of players gets in this app. */

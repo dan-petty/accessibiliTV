@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Makes the key that every release of the app is signed with, and gives it to GitHub. Run it once, on your own computer.
+# Makes the key that every release of the app is signed with, and gives it to GitHub. Run it on your own computer. A key that
+# is there already stays, and is only given to GitHub once more.
 #
 #   scripts/make-release-key.sh [FOLDER]      the key goes into this folder, normally your home folder
 #
@@ -20,23 +21,36 @@ fail() {
 
 command -v openssl >/dev/null || fail "This needs openssl."
 [ -d "$folder" ] || fail "There is no folder $folder."
-for file in "$key" "$password_file"; do
-    [ ! -e "$file" ] || fail "$file is there already. A new key would put an end to updates, so nothing has changed."
-done
-
 umask 077
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-openssl rand -hex 32 >"$work/password"
-openssl req -x509 -newkey rsa:4096 -sha256 -days 14600 -nodes -subj /CN=accessibiliTV -keyout "$work/key" -out "$work/certificate" 2>/dev/null
-openssl pkcs12 -export -name accessibilitv -inkey "$work/key" -in "$work/certificate" -passout "file:$work/password" -out "$work/release.p12"
-mv "$work/release.p12" "$key"
-mv "$work/password" "$password_file"
-echo "Made $key and $password_file."
 
-if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
-    base64 <"$key" | tr -d '\n' | gh secret set RELEASE_KEY --repo "$REPO"
-    tr -d '\n' <"$password_file" | gh secret set RELEASE_KEY_PASSWORD --repo "$REPO"
+make_key() {
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    openssl rand -hex 32 >"$work/password"
+    # On Windows, Git Bash would take the name of the owner for a path.
+    MSYS2_ARG_CONV_EXCL=/CN= openssl req -x509 -newkey rsa:4096 -sha256 -days 14600 -nodes -subj /CN=accessibiliTV \
+        -keyout "$work/key" -out "$work/certificate" 2>"$work/error" || fail "openssl made no key: $(cat "$work/error")"
+    openssl pkcs12 -export -name accessibilitv -inkey "$work/key" -in "$work/certificate" -passout stdin -out "$work/release.p12" <"$work/password"
+    mv "$work/release.p12" "$key"
+    mv "$work/password" "$password_file"
+}
+
+give_to_github() {
+    command -v gh >/dev/null && gh auth status >/dev/null 2>&1 &&
+        base64 <"$key" | tr -d '\n' | gh secret set RELEASE_KEY --repo "$REPO" &&
+        tr -d '\n' <"$password_file" | gh secret set RELEASE_KEY_PASSWORD --repo "$REPO"
+}
+
+if [ -e "$key" ] && [ -e "$password_file" ]; then
+    echo "The key is there already: $key and $password_file."
+elif [ -e "$key" ] || [ -e "$password_file" ]; then
+    fail "Only one of these two files is there: $key and $password_file. Look for the other one, because a new key would put an end to updates. Nothing has changed."
+else
+    make_key
+    echo "Made $key and $password_file."
+fi
+
+if give_to_github; then
     echo "GitHub has both now, and nobody can read them there."
 else
     base64 <"$key" | tr -d '\n' >"$folder/accessibilitv-release-key-as-text.txt"

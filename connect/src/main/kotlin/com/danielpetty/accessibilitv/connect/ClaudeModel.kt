@@ -33,6 +33,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -51,6 +53,7 @@ class ClaudeModel(
     model: String = "",
     private val care: Care = Care.NORMAL,
     baseUrl: String = "https://api.anthropic.com",
+    patience: Duration = Duration.ofSeconds(if (care == Care.QUICK) 10 else 60),
 ) : AssistantModel {
     private val apiKey = apiKey.trim()
     private val model = model.trim().ifEmpty { if (care == Care.QUICK) QUICK_MODEL else DEFAULT_MODEL }
@@ -58,7 +61,7 @@ class ClaudeModel(
     private val client = AnthropicOkHttpClient.builder()
         .apiKey(this.apiKey)
         .baseUrl(baseUrl)
-        .timeout(Duration.ofSeconds(if (care == Care.QUICK) 10 else 60))
+        .timeout(patience)
         .maxRetries(0)
         .build()
 
@@ -120,7 +123,8 @@ class ClaudeModel(
 
     /**
      * Tries again when Claude is busy or out of reach. The SDK can do that too, but it waits for as long as the service
-     * tells it to, and nobody sits in front of a TV that long.
+     * tells it to, and nobody sits in front of a TV that long. A question that took too long is not repeated, because it
+     * would take as long again and be paid for once more.
      */
     private suspend fun send(request: MessageCreateParams): BetaMessage {
         checkKey(apiKey)
@@ -128,7 +132,7 @@ class ClaudeModel(
             try {
                 return sendOnce(request)
             } catch (e: AssistantUnavailable) {
-                if (e.trouble == Trouble.KEY_REFUSED || e.trouble == Trouble.REQUEST_REFUSED) throw e
+                if (e.trouble != Trouble.LIMIT_REACHED && e.trouble != Trouble.NOT_REACHABLE) throw e
                 delay(wait)
             }
         }
@@ -144,7 +148,7 @@ class ClaudeModel(
     } catch (e: AnthropicServiceException) {
         throw AssistantUnavailable(troubleBehind(e.statusCode()), e.message ?: "Claude answered with status ${e.statusCode()}", e)
     } catch (e: AnthropicException) {
-        throw AssistantUnavailable(Trouble.NOT_REACHABLE, e.message ?: "Claude did not answer", e)
+        throw AssistantUnavailable(if (e.isOutOfTime()) Trouble.TOO_SLOW else Trouble.NOT_REACHABLE, e.message ?: "Claude did not answer", e)
     }
 
     companion object {
@@ -191,6 +195,9 @@ internal fun troubleBehind(status: Int): Trouble = when (status) {
     in 400..499 -> Trouble.REQUEST_REFUSED
     else -> Trouble.NOT_REACHABLE
 }
+
+/** The time for the whole answer has run out. A connection that never came about ends with its own kind of exception. */
+internal fun Throwable.isOutOfTime(): Boolean = generateSequence(this) { it.cause }.any { it is InterruptedIOException && it !is SocketTimeoutException }
 
 /** Refuses a mistyped key that cannot be sent at all, because HTTP headers only carry plain characters. */
 internal fun checkKey(key: String) {

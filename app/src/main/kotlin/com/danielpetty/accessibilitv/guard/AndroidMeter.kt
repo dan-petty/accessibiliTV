@@ -34,6 +34,8 @@ class AndroidMeter : Meter {
         }
     }
 
+    override val peakDb get() = reading.mPeak / 100.0
+
     override fun release() {
         orNull("Releasing the meter") { visualizer?.release() }
         visualizer = null

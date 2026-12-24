@@ -46,7 +46,7 @@ data class ActiveProtection(
 /** The one place that says what applies when. The guard acts on it, and [weakerIn] checks proposed changes with it. */
 fun Settings.protectionIn(situation: Situation): ActiveProtection {
     val rule = situation.app?.let { apps[it] }
-    val adAction = if (situation.isAd) rule?.adAction ?: ads.action else AdAction.LEAVE
+    val adAction = if (situation.isAd) adActionIn(situation.app) else AdAction.LEAVE
     fun adjusted(onlyAds: Boolean) = adjustments.filter { it.app == situation.app && it.onlyAds == onlyAds }.sumOf { it.db }
     var soften = rule?.softenDb ?: 0.0
     if (quietHours.covers(situation.minuteOfDay)) soften += quietHours.softenDb
@@ -56,11 +56,15 @@ fun Settings.protectionIn(situation: Situation): ActiveProtection {
         strength = rule?.strength ?: protection.strength,
         extraCareDb = (protection.extraCareDb + adjusted(onlyAds = false)).within(0.0, Protection.MAX_EXTRA_CARE_DB),
         softenDb = soften.within(0.0, MAX_REDUCTION_DB),
-        liftDb = protection.liftQuietSpeechDb,
+        // Without subtitles, nobody tells the guard when somebody speaks.
+        liftDb = if (subtitles.enabled) protection.liftQuietSpeechDb else 0.0,
         mute = adAction == AdAction.MUTE,
         lowerUnprotectedDb = protection.lowerUnprotectedDb,
     )
 }
+
+/** What happens to advertisements in this app. */
+fun Settings.adActionIn(app: String?): AdAction = app?.let { apps[it] }?.adAction ?: ads.action
 
 /**
  * Every kind of situation in which [proposed] would let more sound through than these settings do. Empty means the
@@ -82,9 +86,14 @@ fun Settings.weakerIn(proposed: Settings): List<Situation> {
     }.filterNot { proposed.protectionIn(it).protectsAtLeastAsMuchAs(protectionIn(it)) }
 }
 
-/** True when moving to [proposed] could let more sound through, now or later. */
+/**
+ * True when moving to [proposed] could let more sound through, now or later. While the protection or the subtitles are
+ * switched off, a weaker setting makes no difference yet, but it would once they are on again.
+ */
 fun Settings.isWeakenedBy(proposed: Settings): Boolean =
-    weakerIn(proposed).isNotEmpty() || (learning.enabled && !proposed.learning.enabled)
+    weakerIn(proposed).isNotEmpty() || switchedOn().weakerIn(proposed.switchedOn()).isNotEmpty() || (learning.enabled && !proposed.learning.enabled)
+
+private fun Settings.switchedOn() = copy(protection = protection.copy(enabled = true), subtitles = subtitles.copy(enabled = true))
 
 /** Holds these things down further, on top of what has been adjusted before, and never beyond [Adjustment.MAX_DB]. */
 fun Settings.adjusted(further: List<Adjustment>): Settings {

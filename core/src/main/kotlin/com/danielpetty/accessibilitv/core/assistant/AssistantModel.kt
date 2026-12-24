@@ -40,7 +40,7 @@ enum class Trouble {
     /** The service understood the request and turned it down, for example because it does not know the model. */
     REQUEST_REFUSED,
 
-    /** It answers, but later than live subtitles can wait. */
+    /** It does not answer in time. Live subtitles can only wait for a second or two, a wish can wait for a minute. */
     TOO_SLOW,
 }
 

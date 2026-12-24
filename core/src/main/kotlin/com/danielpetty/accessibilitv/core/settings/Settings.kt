@@ -44,8 +44,11 @@ data class Protection(
     val strength: Strength = Strength.STANDARD,
     /** Lowers the loudness limit below the one that comes with [strength], in dB. Never raises it. */
     val extraCareDb: Double = 0.0,
-    /** Lifts quiet speech by at most this much, so there is no need to turn the TV up and be caught out later. */
-    val liftQuietSpeechDb: Double = 4.0,
+    /**
+     * Lifts quiet speech by at most this much while subtitles are on, so there is no need to turn the TV up and be caught
+     * out later. Nothing else in this app ever makes sound louder, so it is up to the person to ask for it.
+     */
+    val liftQuietSpeechDb: Double = 0.0,
     /** Lowers the TV's own volume by about this much while an app sends its sound past the protection. 0 leaves it alone. */
     val lowerUnprotectedDb: Double = 6.0,
 ) {

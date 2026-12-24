@@ -41,6 +41,26 @@ class VolumeKeeperTest {
     }
 
     @Test
+    fun `mute is no choice of a step`() {
+        val keeper = VolumeKeeper()
+        keeper.lower(15, byDb = 6.0, twoPerStep)
+        assertFalse(keeper.changedByPerson(0))
+        assertNull(keeper.lower(0, byDb = 6.0, twoPerStep))
+        assertNull(keeper.raise(0, 10_000))
+        assertNull(keeper.giveBack(0))
+        assertEquals(LoweredVolume(15, 12), keeper.lowered)
+        assertEquals(13, keeper.raise(12, 20_000))
+    }
+
+    @Test
+    fun `next to step 1, silence may just as well be a choice`() {
+        val keeper = VolumeKeeper()
+        assertEquals(1, keeper.lower(3, byDb = 6.0, twoPerStep))
+        assertTrue(keeper.changedByPerson(0))
+        assertNull(keeper.raise(1, 10_000), "whoever then goes up to 1 wants 1")
+    }
+
+    @Test
     fun `it stops above silence`() {
         assertEquals(1, VolumeKeeper().lower(3, byDb = 60.0, twoPerStep))
         assertNull(VolumeKeeper().lower(1, byDb = 60.0, twoPerStep))
@@ -69,8 +89,8 @@ class VolumeKeeperTest {
                     0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep)
                     1 -> keeper.raise(volume, now)
                     else -> {
-                        // Android only reports a change when the step really is another one.
-                        val pressed = random.nextInt(0, 31)
+                        // Android only reports a change when the step really is another one, and 0 can also mean "mute".
+                        val pressed = random.nextInt(1, 31)
                         if (pressed != volume) {
                             volume = pressed
                             choice = pressed

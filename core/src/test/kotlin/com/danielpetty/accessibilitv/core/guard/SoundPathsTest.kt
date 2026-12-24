@@ -27,9 +27,37 @@ class SoundPathsTest {
     fun `sound goes through the guard in every version of Android`() {
         for ((name, pid) in reports) {
             val paths = soundPaths(report(name), pid)
-            assertEquals(SoundPaths.Way("MIXER", true, 1), paths.ways.first(), name)
+            assertEquals(SoundPaths.Way("MIXER", true, 1, volumeDb = -28.0), paths.ways.first(), name)
             assertEquals(SoundPath.GUARDED, paths.path, name)
         }
+    }
+
+    @Test
+    fun `the volume is told apart from what the app has set itself`() {
+        fun volumeDb(volumes: String) = soundPaths(playing.replace("  -28     0     0     0  ", " $volumes "), guardPid).volumeDb
+        assertEquals(-28.0, volumeDb("  -28     0     0     0 "))
+        // Headphones that turn the sound down themselves get all of it.
+        assertEquals(0.0, volumeDb("    0     0     0     0 "))
+        assertEquals(-28.0, volumeDb("  -40   -12   -12     0 "))
+        assertEquals(-28.0, volumeDb("  -42     0     0   -14A"))
+        assertEquals(-104.0, volumeDb("-1.1e+02    -6    -6     0 "))
+        for (unclear in listOf(" -inf     0     0     0 ", "  nan     0     0     0 ", "  -28     0   -20     0 ", " -inf  -inf  -inf     0 ", "    ?")) {
+            assertNull(volumeDb(unclear), unclear)
+            assertEquals(SoundPath.GUARDED, soundPaths(playing.replace("  -28     0     0     0  ", " $unclear "), guardPid).path, unclear)
+        }
+    }
+
+    @Test
+    fun `two sounds only show the volume when they agree`() {
+        val louder = sound.replace("  -28     0     0     0  ", "  -10     0     0     0  ")
+        assertEquals(-28.0, soundPaths(playing.replace(sound, "$sound\n$sound"), guardPid).volumeDb)
+        assertNull(soundPaths(playing.replace(sound, "$sound\n$louder"), guardPid).volumeDb)
+    }
+
+    @Test
+    fun `newer versions print more after the volume`() {
+        val newer = playing.replace("  -28     0     0     0  000B3D40", "  -28     0     0     0          -28      false 000B3D40")
+        assertEquals(-28.0, soundPaths(newer, guardPid).volumeDb)
     }
 
     @Test
@@ -83,7 +111,7 @@ class SoundPathsTest {
     fun `sound in a hurry goes past the guard on the same output`() {
         val hurried = sound.replace(Regex("^ {6}"), "    F1")
         val paths = soundPaths(playing.replace(sound, "$hurried\n$sound"), guardPid)
-        assertEquals(listOf(SoundPaths.Way("MIXER", true, 1), SoundPaths.Way("FAST", false, 1)), paths.ways.take(2))
+        assertEquals(listOf("MIXER" to 1, "FAST" to 1), paths.ways.take(2).map { it.kind to it.playing })
         assertEquals(SoundPath.PAST, paths.path)
     }
 

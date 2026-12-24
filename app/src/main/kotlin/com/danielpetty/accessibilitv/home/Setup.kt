@@ -61,10 +61,10 @@ class Setup(private val context: Context) {
     fun openSessions() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 
     /** The person has let this app change the settings of the TV. */
-    val mayChangeSettings: Boolean get() = Settings.System.canWrite(context) || switch.canBeMoved
+    private val mayChangeSettings: Boolean get() = Settings.System.canWrite(context) || switch.canBeMoved
 
-    /** Turns surround sound off. False when the TV does not let this app do that. */
-    fun turnSurroundOff(): Boolean {
+    /** False when the TV does not let this app do that. */
+    private fun turnSurroundOff(): Boolean {
         if (!mayChangeSettings) return false
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
@@ -79,10 +79,12 @@ class Setup(private val context: Context) {
         }
     }
 
-    /** Asks the person to let this app change the settings of the TV. */
-    fun openWriteSettings() = open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
-
-    fun openSound() = open(Intent(Settings.ACTION_SOUND_SETTINGS))
+    /** Turns surround sound off, or opens the page on which the person can do that or allow it. */
+    fun changeSurround() = when {
+        turnSurroundOff() -> Unit
+        mayChangeSettings -> open(Intent(Settings.ACTION_SOUND_SETTINGS))
+        else -> open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+    }
 
     /** Not every TV has every page. The settings themselves are always there. */
     private fun open(page: Intent) {

@@ -30,7 +30,12 @@ set -f
 eval "set -- $line"
 case "$1 $2" in
     "getprop "*) echo "pretend"$'\r' ;;
-    "pm list") [ -e "$TV/app" ] && printf 'package:%s\r\n' "$APP$(get suffix)" ;;
+    "pm list")
+        if [ "$3" = features ]; then
+            [ -e "$TV/phone" ] || printf 'feature:android.software.leanback\r\n'
+        elif [ -e "$TV/app" ]; then
+            printf 'package:%s\r\n' "$APP$(get suffix)"
+        fi ;;
     "pm grant") put "granted/$4" yes ;;
     "appops set") put "appops/$4" "$5" ;;
     "appops get") if [ -e "$TV/appops/$4" ]; then printf '%s: %s\r\n' "$4" "$(get "appops/$4")"; else printf 'No operations.\r\n'; fi ;;
@@ -116,13 +121,14 @@ begin "a TV that drops the service"
 touch "$TV/forgets"
 run 192.168.1.50 "$work/app.apk"
 ends_with 1
-says "[missing] Protection switched on"
+says "[missing] Protection switched on. The TV did not keep it"
 says "Something is missing"
 
 begin "only looking changes nothing"
 touch "$TV/app"
 run 192.168.1.50 --check
 ends_with 1
+says "[missing] Protection switched on. The TV may have dropped it. Run this without --check."
 says "[missing] Surround sound off"
 if grep -qE "settings (put|delete)|grant|install|am start|appops set|allow_listener|set-encoded" "$TV/log"; then wrong "changed something"; fi
 
@@ -132,7 +138,7 @@ ends_with 1
 says "not installed"
 
 begin "a device that handles Dolby itself"
-printf 'HwModule: msd' >"$TV/audio_policy"
+{ printf 'HwModule: msd\n' && seq 20000; } >"$TV/audio_policy"
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "Dolby audio processing"
@@ -160,6 +166,14 @@ printf 'emulator-5554\tdevice' >"$TV/devices"
 run "$work/app.apk"
 ends_with 0
 grep -q "^-s emulator-5554 install" "$TV/log" || wrong "took another TV"
+
+begin "a phone that is charging"
+printf 'phone\tdevice' >"$TV/devices"
+touch "$TV/phone"
+run "$work/app.apk"
+ends_with 1
+says "is not a TV"
+if grep -q install "$TV/log"; then wrong "installed the app on a phone"; fi
 
 begin "two devices"
 printf 'one\tdevice\ntwo\tdevice' >"$TV/devices"

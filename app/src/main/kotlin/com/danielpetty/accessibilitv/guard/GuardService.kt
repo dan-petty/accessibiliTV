@@ -7,9 +7,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
-import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.warning
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.home.appLabel
@@ -33,7 +33,9 @@ class GuardService : AccessibilityService() {
     @Volatile
     private var reported: GuardStatus? = null
     private var reportedMs = 0L
-    private var unprotectedSinceMs: Long? = null
+
+    /** The app and output that go without protection right now, and since when. */
+    private var unprotected: Pair<String, Long>? = null
     private val warnedMs = mutableMapOf<String, Long>()
 
     override fun onServiceConnected() {
@@ -106,23 +108,23 @@ class GuardService : AccessibilityService() {
 
     /** Says so on the screen when an app is not protected, but only once it is certain and not again for half a day. */
     private fun warn(status: GuardStatus, nowMs: Long) {
-        val unprotected = status.enabled && status.playing && status.check == null &&
-            (status.coverage == Coverage.BYPASSED || status.coverage == Coverage.NOT_WORKING)
-        val since = if (unprotected) unprotectedSinceMs ?: nowMs else null
-        unprotectedSinceMs = since
+        if (!status.isUnprotected) return run { unprotected = null }
         val key = GuardMemory.checkKey(status.app, status.output)
+        val since = unprotected?.takeIf { it.first == key }?.second ?: nowMs.also { unprotected = key to it }
         val warnedBefore = warnedMs[key]
-        if (since == null || nowMs - since < CERTAIN_MS || warnedBefore != null && nowMs - warnedBefore < WARN_AGAIN_MS) return
+        val certainMs = if (status.isDoubtful) LONG_SILENCE_MS else CERTAIN_MS
+        if (nowMs - since < certainMs || warnedBefore != null && nowMs - warnedBefore < WARN_AGAIN_MS) return
         warnedMs[key] = nowMs
-        val app = appLabel(status.app)
-        val what = if (status.coverage == Coverage.BYPASSED) "$app sends its sound past the protection." else "The sound protection is not working right now."
-        val help = if (status.volumeLowered) "The TV is turned down for now." else "Sudden loud sounds are not held down."
-        main.post { overlay.showNotice("$what $help") }
+        val warning = status.warning(appLabel(status.app))
+        main.post { overlay.showNotice(warning) }
     }
 
     private companion object {
         const val REPORT_EVERY_MS = 250L
         const val CERTAIN_MS = 3_000L
+
+        /** Longer than films are silent. */
+        const val LONG_SILENCE_MS = 30_000L
         const val WARN_AGAIN_MS = 12 * 3_600_000L
 
         /** Windows that appear on top of an app, such as the volume bar. */

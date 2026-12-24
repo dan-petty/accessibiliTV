@@ -47,6 +47,16 @@ class AskActivityTest {
     }
 
     @Test
+    fun `a yes to something that nobody wants any more starts nothing`() {
+        allowSound()
+        val activity = ask(justSwitchedOn = true).get()
+        app.home.change { it.copy(subtitles = it.subtitles.copy(enabled = false), learning = it.learning.copy(nameSounds = false)) }
+        shadowOf(activity).receiveResult(shadowOf(activity).nextStartedActivityForResult.intent, Activity.RESULT_OK, Intent("the answer"))
+        assertNull(shadowOf(app).nextStartedService)
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
     fun `a no switches subtitles off again only if they had just been switched on`() {
         allowSound()
         for (justSwitchedOn in listOf(false, true)) {

@@ -28,6 +28,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
+import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -374,10 +375,10 @@ class HomeServerModelTest {
     @Test
     fun `each kind of failure is told apart`() = runTest {
         val troubles = mapOf(
-            401 to Trouble.KEY_REFUSED, 403 to Trouble.KEY_REFUSED,
+            401 to Trouble.KEY_REFUSED,
             429 to Trouble.LIMIT_REACHED, 503 to Trouble.LIMIT_REACHED,
-            400 to Trouble.REQUEST_REFUSED, 404 to Trouble.REQUEST_REFUSED,
-            302 to Trouble.NOT_REACHABLE, 500 to Trouble.NOT_REACHABLE,
+            400 to Trouble.REQUEST_REFUSED, 403 to Trouble.REQUEST_REFUSED, 404 to Trouble.REQUEST_REFUSED, 500 to Trouble.REQUEST_REFUSED,
+            302 to Trouble.NOT_REACHABLE, 502 to Trouble.NOT_REACHABLE,
         )
         for ((status, trouble) in troubles) {
             server.enqueue(MockResponse(code = status, body = """{"error": {"message": "The reason for status $status."}}"""))
@@ -402,6 +403,12 @@ class HomeServerModelTest {
     }
 
     @Test
+    fun `a server that needs too long is told apart from one that is switched off`() = runTest {
+        server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
+        assertEquals(Trouble.TOO_SLOW, troubleOf(HomeServerModel(HomeNetwork("127.0.0.1"), server.port, "", "small-model", patience = Duration.ofMillis(300))))
+    }
+
+    @Test
     fun `something else that answers is not a language model`() = runTest {
         for (page in listOf("<html>Printer ready.</html>", """{"status": "ok"}""", """{"choices": []}""", "[]", "")) {
             server.enqueue(MockResponse(body = page))
@@ -419,8 +426,8 @@ class HomeServerModelTest {
 
     @Test
     fun `without a name the first model is asked and looked up only once`() = runTest {
-        server.enqueue(MockResponse(code = 500))
-        server.enqueue(MockResponse(body = """{"object": "list", "data": [{"id": "first:8b", "object": "model"}, {"id": "second"}]}"""))
+        server.enqueue(MockResponse(code = 502))
+        server.enqueue(MockResponse(body = """{"object": "list", "data": [{"id": "second"}, {"id": "first:8b", "object": "model"}]}"""))
         repeat(2) { server.enqueue(says("Hello.")) }
         val model = homeModel(token = "secret", model = " ")
         assertEquals(Trouble.NOT_REACHABLE, troubleOf(model))
@@ -435,12 +442,20 @@ class HomeServerModelTest {
 
     @Test
     fun `everything on the server can be chosen`() = runTest {
-        server.enqueue(MockResponse(body = """{"object": "list", "data": [{"id": "gemma"}, {"object": "model"}, {"id": "whisper"}]}"""))
-        assertEquals(listOf("gemma", "whisper"), homeModel(token = "secret").offered().map { it.id })
+        val all = """{"object": "list", "data": [{"id": "whisper"}, {"object": "model"}, {"id": "parakeet-cpp-bundle-standard"}, {"id": "gemma"}]}"""
+        server.enqueue(MockResponse(body = all))
+        assertEquals(listOf("gemma", "whisper"), homeModel(token = "secret").offered().map { it.id }, "but not what the hub installs for sounds")
         val request = server.takeRequest()
         assertEquals("/v1/models" to "Bearer secret", request.target to request.headers["Authorization"])
         server.enqueue(MockResponse(body = """{"error": "this is a printer"}"""))
         assertEquals(Trouble.NOT_REACHABLE, assertFailsWith<AssistantUnavailable> { homeModel().offered() }.trouble)
+    }
+
+    @Test
+    fun `Ollama names the newest model first, and that stays so`() = runTest {
+        val all = """{"object": "list", "data": [{"id": "qwen3:8b", "created": 1700000002}, {"id": "all-minilm", "created": 1700000001}]}"""
+        server.enqueue(MockResponse(body = all))
+        assertEquals(listOf("qwen3:8b", "all-minilm"), homeModel().offered().map { it.id })
     }
 
     @Test
