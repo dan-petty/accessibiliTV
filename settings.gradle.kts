@@ -7,6 +7,8 @@ pluginManagement {
                 includeGroupByRegex("com\\.google.*")
             }
         }
+        // Google's copy of Maven Central, which often turns away the shared addresses of GitHub's machines.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -22,6 +24,7 @@ dependencyResolutionManagement {
                 includeGroupByRegex("com\\.google.*")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }
