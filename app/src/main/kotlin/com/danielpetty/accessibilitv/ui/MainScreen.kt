@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -54,9 +56,17 @@ fun MainScreen(home: Home) {
     /** Package name of the app whose own page is open. */
     var openApp by rememberSaveable { mutableStateOf<String?>(null) }
     var insidePage by remember { mutableStateOf(false) }
+    var comesBack by remember { mutableStateOf(false) }
     val chosen = remember { FocusRequester() }
     val page = remember { FocusRequester() }
     val pages = rememberSaveableStateHolder()
+
+    fun open(app: String?) {
+        // The focus waits outside while one page takes the place of another. That also makes the first one remember its row.
+        chosen.requestFocus()
+        comesBack = app == null
+        openApp = app
+    }
 
     // Back leads from a page to the list, and from there out of the app.
     BackHandler(enabled = insidePage) { chosen.requestFocus() }
@@ -67,21 +77,32 @@ fun MainScreen(home: Home) {
             if (it != place) openApp = null
             place = it
         }
-        Box(Modifier.weight(1f).fillMaxHeight().focusRequester(page).onFocusChanged { insidePage = it.hasFocus }) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .onFocusChanged { insidePage = it.hasFocus }
+                .focusRequester(page)
+                // A page begins at the top or where it was left, and not at the row that happens to be next to the list.
+                .focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Right) page.requestFocus() } }
+                .focusGroup(),
+        ) {
             val app = openApp
             if (app != null) {
                 AppPlace(home, app)
-                BackHandler { openApp = null }
-                // The page underneath knows which row was pressed.
-                DisposableEffect(Unit) { onDispose { if (openApp == null && insidePage) page.requestFocus() } }
+                BackHandler { open(null) }
             } else {
                 pages.SaveableStateProvider(place) {
                     when (place) {
                         Place.PROTECTION -> ProtectionPlace(home)
-                        Place.LOUD -> LoudPlace(home) { openApp = it }
-                        Place.APPS -> AppsPlace(home) { openApp = it }
-                        Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { place = Place.APPS })
+                        Place.LOUD -> LoudPlace(home, ::open)
+                        Place.APPS -> AppsPlace(home, ::open)
+                        Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
                         Place.ABOUT -> AboutPage()
+                    }
+                    LaunchedEffect(Unit) {
+                        if (comesBack) page.requestFocus()
+                        comesBack = false
                     }
                 }
             }
@@ -93,7 +114,7 @@ fun MainScreen(home: Home) {
 private fun Places(place: Place, chosen: FocusRequester, needsCare: Place?, onChoose: (Place) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier.width(232.dp).fillMaxHeight().padding(start = 40.dp, top = 28.dp).focusRestorer(chosen),
+        modifier = Modifier.width(232.dp).fillMaxHeight().padding(start = 40.dp, top = 28.dp).focusRestorer(chosen).focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(

@@ -71,8 +71,16 @@ class ScreensTest {
 
         press(Key.DirectionRight)
         focused().assertTextContains("1. Switch the protection on", substring = true)
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        press(Key.DirectionDown, times = 3)
+        back()
         focused().assertTextContains("Set-up", substring = true)
+
+        // The page is entered where it was left, and it is left for its own place and not for the nearest one.
+        press(Key.DirectionRight)
+        focused().assertTextContains("4. Turn surround sound off", substring = true)
+        press(Key.DirectionLeft)
+        focused().assertTextContains("Set-up", substring = true)
+        rule.onNodeWithText("4. Turn surround sound off").assertExists()
     }
 
     @Test
@@ -164,9 +172,9 @@ class ScreensTest {
         picture("loud")
         press(Key.DirectionCenter)
         focused().assertTextContains("Check the sound", substring = true)
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        back()
         focused().assertTextContains("siren", substring = true)
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        back()
         focused().assertTextContains("Loud moments", substring = true)
     }
 
@@ -216,6 +224,11 @@ class ScreensTest {
     }
 
     private fun focused() = rule.onNode(isFocused())
+
+    private fun back() {
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
 
     private fun press(key: Key, times: Int = 1) = repeat(times) {
         rule.onRoot().performKeyInput { pressKey(key) }
