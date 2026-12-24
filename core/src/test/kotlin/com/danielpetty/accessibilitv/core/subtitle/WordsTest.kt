@@ -5,9 +5,9 @@ import kotlin.test.assertEquals
 
 class WordsTest {
     @Test
-    fun `what a recogniser writes small gets its capital letters`() {
-        assertEquals("And so I said I'm in", inSentenceCase("and so i said i'm in"))
-        assertEquals("It is", inSentenceCase(" it  is "))
-        assertEquals("", inSentenceCase(""))
+    fun `what a recogniser writes small gets a capital I, and nothing that looks like the start of a sentence`() {
+        assertEquals("and so I said I'm in", withCapitalI("and so i said i'm in"))
+        assertEquals("it is", withCapitalI(" it  is "))
+        assertEquals("", withCapitalI(""))
     }
 }

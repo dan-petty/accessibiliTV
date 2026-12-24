@@ -33,6 +33,7 @@ import com.danielpetty.accessibilitv.core.subtitle.NoSpeech
 import com.danielpetty.accessibilitv.core.subtitle.SpeechEngine
 import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.core.subtitle.SubtitleMaker
+import com.danielpetty.accessibilitv.core.subtitle.charsPerLine
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.core.subtitle.tvUnderstands
 import com.danielpetty.accessibilitv.guard.orNull
@@ -141,8 +142,9 @@ class ListeningService : Service() {
         blocked.sound(samples, Guard.status.value, SystemClock.elapsedRealtime())
     }
 
-    /** Everything but the look of the subtitles, which can change without starting over. */
-    private fun Settings.forListening() = listOf(subtitles.copy(textScale = 1.0, atTop = false, backgroundOpacity = 0.0), learning.nameSounds, assistant, hub)
+    /** Everything but the look of the subtitles, which can change without starting over, unless less text fits on a line. */
+    private fun Settings.forListening() =
+        listOf(subtitles.copy(textScale = 1.0, atTop = false, backgroundOpacity = 0.0), subtitles.charsPerLine(), learning.nameSounds, assistant, hub)
 
     private suspend fun serve(settings: Settings, helpers: Helpers) = supervisorScope {
         val analyst = if (settings.learning.nameSounds) helpers.soundAnalyst() else null

@@ -5,6 +5,16 @@ import com.danielpetty.accessibilitv.core.settings.Subtitles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/** How many characters go on a line: fewer when the text is large, and half as many where they are twice as wide. */
+fun Subtitles.charsPerLine(): Int {
+    val width = if ((translateTo ?: speechLanguage).substringBefore('-').lowercase() in WIDE_WRITING) 2 else 1
+    return minOf(CaptionRules().maxChars, (WIDEST_LINE / textScale).toInt()) / width
+}
+
+/** What fits on nine tenths of a wide screen in the standard size, with some room for wide letters. */
+private const val WIDEST_LINE = 56
+private val WIDE_WRITING = setOf("zh", "yue", "ja", "ko")
+
 /** Makes the lines on the screen out of sound. Safe to use from any thread. */
 class SubtitleMaker(
     engine: SpeechEngine,
@@ -19,7 +29,7 @@ class SubtitleMaker(
     private val calm = style.pace == CaptionPace.CALM || care?.translates == true
     private val composer = CaptionComposer(
         pace = if (calm) CaptionPace.CALM else CaptionPace.LIVE,
-        rules = CaptionRules(waitForRepairMs = care?.deadlineMs ?: 0),
+        rules = CaptionRules(maxChars = style.charsPerLine(), waitForRepairMs = care?.deadlineMs ?: 0),
         engineRevises = engine.revises,
         expectRepairs = care != null,
     )

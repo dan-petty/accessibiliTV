@@ -3,16 +3,21 @@ package com.danielpetty.accessibilitv.guard
 import android.accessibilityservice.AccessibilityService
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Shader
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Button
 import android.widget.TextView
+import com.danielpetty.accessibilitv.core.guard.CheckStep
+import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
 import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
+import com.danielpetty.accessibilitv.core.subtitle.charsPerLine
 import com.danielpetty.accessibilitv.savePicture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -59,9 +64,59 @@ class OverlayTest {
         assertTrue("whoever makes the subtitles has fallen silent", windows().isEmpty())
     }
 
+    @Test
+    fun `a full line stays in one row in every size`() {
+        val text = "Somebody has to go out there and look at what is left of it"
+        for (scale in listOf(0.75, 1.0, 1.5, 1.75, 2.0)) for (pace in CaptionPace.entries) {
+            val style = Subtitles(textScale = scale, pace = pace)
+            overlay.showSubtitles(CaptionFrame(listOf(CaptionLine(text.take(style.charsPerLine())))), style)
+            layOut()
+            assertEquals("$scale, $pace", 1, lines().single().lineCount)
+        }
+    }
+
+    @Test
+    fun `live words stay where they are when more follow`() {
+        val words = listOf("And", "And so", "And so my fellow Americans", "And so my fellow Americans ask not")
+        fun places(pace: CaptionPace) = words.map { text ->
+            overlay.showSubtitles(CaptionFrame(listOf(CaptionLine(text))), Subtitles(pace = pace))
+            layOut()
+            placeOf(lines().single())
+        }
+        val live = places(CaptionPace.LIVE)
+        assertEquals(1, live.map { it.left }.distinct().size)
+        assertEquals(1, live.map { it.bottom }.distinct().size)
+        val middle = windows().single().width / 2f
+        places(CaptionPace.CALM).forEach { assertEquals(middle, it.exactCenterX(), 1f) }
+    }
+
+    @Test
+    fun `every answer of the sound check can be read`() {
+        overlay.showCheck(CheckStep.ASK, "Netflix")
+        layOut()
+        val answers = lines().filterIsInstance<Button>()
+        assertEquals(3, answers.size)
+        answers.forEach {
+            assertEquals(it.text.toString(), 1, it.lineCount)
+            assertTrue(it.text.toString(), placeOf(it).right <= windows().single().width)
+        }
+    }
+
     private fun windows(): List<View> = (shadowOf(service.getSystemService(WindowManager::class.java)) as ShadowWindowManagerImpl).views
     private fun params() = windows().single().layoutParams as WindowManager.LayoutParams
-    private fun lines() = (windows().single() as ViewGroup).let { group -> List(group.childCount) { group.getChildAt(it) as TextView } }.filter { it.visibility == View.VISIBLE }
+    private fun lines(): List<TextView> = textsIn(windows().single()).filter { it.visibility == View.VISIBLE }
+    private fun textsIn(view: View): List<TextView> = if (view is ViewGroup) List(view.childCount) { textsIn(view.getChildAt(it)) }.flatten() else listOf(view as TextView)
+    private fun placeOf(view: View) = Rect(0, 0, view.width, view.height).also { (windows().single() as ViewGroup).offsetDescendantRectToMyCoords(view, it) }
+
+    /** Gives the window the size that Android would give it. */
+    private fun layOut() {
+        val window = windows().single()
+        val screen = service.resources.displayMetrics
+        val width = params().width.let { if (it == WindowManager.LayoutParams.MATCH_PARENT) screen.widthPixels else it }
+        assertTrue("Android would choose a width of its own", width > 0)
+        window.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(screen.heightPixels, View.MeasureSpec.AT_MOST))
+        window.layout(0, 0, window.measuredWidth, window.measuredHeight)
+    }
 
     /** Subtitles over something like an evening sky. */
     private fun picture(name: String) {
@@ -69,8 +124,7 @@ class OverlayTest {
         val screen = service.resources.displayMetrics
         val width = screen.widthPixels
         val height = screen.heightPixels
-        window.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST))
-        window.layout(0, 0, window.measuredWidth, window.measuredHeight)
+        layOut()
         savePicture(name, width, height) { canvas ->
             val sky = LinearGradient(0f, 0f, 0f, height.toFloat(), intArrayOf(0xFF1D2B53.toInt(), 0xFF7E5A83.toInt(), 0xFFE8A87C.toInt(), 0xFF2B2A33.toInt()), floatArrayOf(0f, 0.45f, 0.72f, 0.73f), Shader.TileMode.CLAMP)
             canvas.drawPaint(Paint().apply { shader = sky })

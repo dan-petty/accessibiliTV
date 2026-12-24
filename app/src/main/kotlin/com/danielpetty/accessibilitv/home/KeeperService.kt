@@ -91,6 +91,7 @@ class KeeperService : Service() {
             onHomeScreen = status.app == homeScreen,
             playing = status.playing,
         )
+        if (step != CaptionRevival.Step.NONE) Log.i("Keeper", "Subtitles lack the sound of other apps: $step. In front is ${status.app}, home is $homeScreen")
         when (step) {
             CaptionRevival.Step.ASK -> Listening.ask(this)
             CaptionRevival.Step.REMIND -> if (settings.subtitles.enabled) {

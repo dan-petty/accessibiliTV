@@ -114,4 +114,14 @@ class SubtitleMakerTest {
         maker(Subtitles(describeSounds = false)).let { it.describe("siren"); assertTrue(it.shown().isEmpty()) }
         maker(Subtitles(describeSounds = true)).let { it.describe("siren"); assertEquals(listOf("[siren]"), it.shown()) }
     }
+
+    @Test
+    fun `large text and wide writing make shorter lines`() = runTest {
+        assertEquals(listOf(37, 37, 32, 28), listOf(1.0, 1.5, 1.75, 2.0).map { Subtitles(textScale = it).charsPerLine() })
+        assertEquals(18, Subtitles(translateTo = "zh-Hans").charsPerLine())
+        assertEquals(37, Subtitles(speechLanguage = "ja", translateTo = "de").charsPerLine())
+        val maker = maker(Subtitles(textScale = 2.0))
+        engine.speak("Somebody has to go out there and look")
+        assertEquals(listOf("Somebody has to go out there", "and look"), maker.shown())
+    }
 }

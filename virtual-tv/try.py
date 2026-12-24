@@ -226,7 +226,10 @@ def guard_dies():
     start_player(f"speech:6:{SPEECH},tone:20:{SPEECH + 14}")
     recorder.run(14)
     pid = guard()
-    said = tv(f"run-as {APP} kill -9 {pid} 2>&1; date +'%m-%d %H:%M:%S.%N'").strip()
+    # Before Android 14, a computer may not send the first of these signals.
+    said = tv(f"run-as {APP} kill -9 {pid} 2>&1 || run-as {APP} kill {pid} 2>&1; date +'%m-%d %H:%M:%S.%N'").strip()
+    time.sleep(0.2)
+    check(guard() != pid, "the guard has an accident")
     recorder.run(10)
     take = recorder.take("guard dies")
     match = re.search(r"(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})", said)
@@ -272,7 +275,12 @@ def restart():
     say(result.stdout)
     check(result.returncode == 0, "nothing is missing after a restart")
     time.sleep(20)
+    home = tv("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").strip().splitlines()[-1:]
+    say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
+    check("accessibilitv" in tv("dumpsys media_projection"), "subtitles are back by themselves")
     check(rises(bang("after a restart")) < 8, "a loud sound is held down after a restart")
+    start_player(f"speech:30:{SPEECH}")
+    time.sleep(15)
     picture("restarted")
 
 
@@ -295,12 +303,14 @@ def trial(title, run, *words):
 
 
 def keep_log(name):
-    """What our own processes said, and whatever crashed."""
+    """What our own processes said, what Android said about them, and whatever crashed."""
     log = tv("logcat -d", seconds=300)
     pids = re.findall(r"Start proc (\d+):com\.danielpetty", log)
     ours = re.compile(rf"^\S+ \S+ +(?:{'|'.join(pids) or 'none'}) ")
-    words = re.compile(r"AndroidRuntime|danielpetty.*(?:died|kill|crash|ANR)|audioserver.*(?:died|kill)|avc: +denied.*audio", re.I)
-    (OUT / f"{name}.txt").write_text("\n".join(line for line in log.splitlines() if ours.match(line) or words.search(line)))
+    words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
+    noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
+    lines = (line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line))
+    (OUT / f"{name}.txt").write_text("\n".join(lines))
 
 
 def main():

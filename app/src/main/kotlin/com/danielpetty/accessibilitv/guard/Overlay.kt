@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.guard
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -9,19 +10,24 @@ import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.danielpetty.accessibilitv.core.guard.CheckStep
+import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
 import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -31,10 +37,20 @@ import kotlin.math.roundToInt
 class Overlay(private val service: AccessibilityService, private val onAnswer: (wentQuiet: Boolean?) -> Unit) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val screen = service.resources.displayMetrics
+
+    /** Some TVs cut off a little at the edges. */
+    private val room = screen.widthPixels * 9 / 10
     private val handler = Handler(Looper.getMainLooper())
 
     private val subtitleLines = List(MOST_LINES) { TextView(service) }
-    private val subtitles = Layer(column().apply { subtitleLines.forEach(::addView) }, takesKeys = false)
+    private val subtitleBlock = column().apply { subtitleLines.forEach { addView(it, WRAP_CONTENT, WRAP_CONTENT) } }
+    private val subtitleArea = column().apply {
+        addView(subtitleBlock, WRAP_CONTENT, WRAP_CONTENT)
+        setPadding((screen.widthPixels - room) / 2, 0, (screen.widthPixels - room) / 2, 0)
+    }
+
+    // A window that always stays the same, so that only the words change while somebody reads.
+    private val subtitles = Layer(subtitleArea, takesKeys = false, fillsWidth = true)
 
     private val noticeText = text(18f)
     private val notice = Layer(card().apply { addView(noticeText) }, takesKeys = false).apply {
@@ -51,6 +67,7 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         handler.removeCallbacksAndMessages(subtitles)
         if (frame.isEmpty) return subtitles.hide()
         val size = screen.heightPixels * TEXT_HEIGHT * style.textScale.toFloat()
+        val margin = (size * 0.4f).roundToInt()
         subtitleLines.forEachIndexed { i, view ->
             val line = frame.lines.getOrNull(i)
             view.visibility = if (line == null) View.GONE else View.VISIBLE
@@ -60,14 +77,26 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
             view.setTextColor(Color.WHITE)
             view.setTypeface(Typeface.DEFAULT, if (line.isSound) Typeface.ITALIC else Typeface.NORMAL)
             view.setBackgroundColor(Color.argb((style.backgroundOpacity * 255).roundToInt(), 0, 0, 0))
-            view.setPadding((size * 0.4f).roundToInt(), 0, (size * 0.4f).roundToInt(), 0)
+            view.setPadding(margin, 0, margin, 0)
         }
-        subtitles.params.gravity = Gravity.CENTER_HORIZONTAL or if (style.atTop) Gravity.TOP else Gravity.BOTTOM
+        // The next word must not push the ones before it aside, so live lines begin where a full line would.
+        val live = style.pace == CaptionPace.LIVE
+        subtitleBlock.gravity = if (live) startOf(style.speechLanguage) else Gravity.CENTER_HORIZONTAL
+        subtitleBlock.minimumWidth = if (live) minOf(room, (size * FULL_LINE).roundToInt()) else 0
+        val edge = if (style.atTop) Gravity.TOP else Gravity.BOTTOM
+        subtitleArea.gravity = Gravity.CENTER_HORIZONTAL or edge
+        subtitleArea.minimumHeight = MOST_LINES * subtitleLines[0].paint.fontMetricsInt.run { bottom - top }
+        subtitles.params.gravity = edge
         subtitles.params.y = (screen.heightPixels * MARGIN).roundToInt()
         subtitles.show()
         // Whoever makes the subtitles may stop without a word.
         handler.postDelayed(subtitles::hide, subtitles, SUBTITLE_MS)
     }
+
+    /** The side on which a line begins in this language. */
+    @SuppressLint("RtlHardcoded")
+    private fun startOf(language: String) =
+        if (TextUtils.getLayoutDirectionFromLocale(Locale.forLanguageTag(language)) == View.LAYOUT_DIRECTION_RTL) Gravity.RIGHT else Gravity.LEFT
 
     /** Words that may still change are fainter. */
     private fun styled(line: CaptionLine): CharSequence {
@@ -127,7 +156,7 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         setOnKeyListener { _, key, event ->
             (key == KeyEvent.KEYCODE_BACK).also { if (it && event.action == KeyEvent.ACTION_UP) onAnswer(null) }
         }
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
             setMargins(dp(8), dp(16), dp(8), 0)
         }
     }
@@ -155,10 +184,13 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
 
     private fun dp(value: Int) = (value * screen.density).roundToInt()
 
-    private inner class Layer(private val view: View, takesKeys: Boolean) {
+    private inner class Layer(private val view: View, takesKeys: Boolean, private val fillsWidth: Boolean = false) {
         private var isShown = false
+
+        /** What the window looks like now. Moving it is work for the whole TV. */
+        private val current = WindowManager.LayoutParams()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            MATCH_PARENT, WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 // The remote belongs to the app underneath, except while there is a question.
@@ -169,9 +201,17 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         /** Nothing that goes wrong with a window may take the guard down with it. */
         fun show() {
             orNull("Drawing over the screen") {
-                if (isShown) windows.updateViewLayout(view, params) else windows.addView(view, params)
+                if (!fillsWidth) params.width = widthOfContent()
+                val isDifferent = current.copyFrom(params) != 0
+                if (!isShown) windows.addView(view, params) else if (isDifferent) windows.updateViewLayout(view, params)
                 isShown = true
             }
+        }
+
+        /** Left to itself, Android folds the content of a window into the width of a small dialog. */
+        private fun widthOfContent(): Int {
+            view.measure(View.MeasureSpec.makeMeasureSpec(room, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            return view.measuredWidth
         }
 
         fun hide() {
@@ -183,6 +223,9 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
     companion object {
         /** Size of the text of subtitles, as a share of the height of the screen, about the same as in most players. */
         const val TEXT_HEIGHT = 0.053f
+
+        /** Width of a line with as much text as fits on it, in sizes of that text. */
+        private const val FULL_LINE = 19f
 
         /** From the edge of the screen, as a share of its height. */
         private const val MARGIN = 0.08f

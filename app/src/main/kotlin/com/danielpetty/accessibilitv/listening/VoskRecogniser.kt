@@ -3,7 +3,7 @@ package com.danielpetty.accessibilitv.listening
 import android.content.Context
 import android.os.Process
 import com.danielpetty.accessibilitv.core.subtitle.Recogniser
-import com.danielpetty.accessibilitv.core.subtitle.inSentenceCase
+import com.danielpetty.accessibilitv.core.subtitle.withCapitalI
 import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.LogLevel
@@ -43,7 +43,7 @@ class VoskRecogniser(context: Context) : Recogniser {
         model.close()
     }
 
-    private fun String.field(name: String) = inSentenceCase(JSONObject(this).optString(name))
+    private fun String.field(name: String) = withCapitalI(JSONObject(this).optString(name))
 
     companion object {
         /** The folder in the assets of the app. */
