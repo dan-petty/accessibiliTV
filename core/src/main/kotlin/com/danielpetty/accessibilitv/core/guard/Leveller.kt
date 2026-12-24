@@ -12,17 +12,21 @@ import kotlin.math.min
  * gain that this app has already earned. After a long quiet stretch it drifts back slowly, and never above 0.
  */
 class Leveller {
-    /** Gain for the programme as a whole. */
+    /** Gain for the programme as a whole, ahead of the compressor. */
     private var programme = 0.0
 
-    /** Extra, short-lived gain for a loud event. Never above 0. */
-    private var event = 0.0
+    /**
+     * Extra, short-lived gain for a loud event, behind the limiter. Never above 0. The effect has held the event down by
+     * then, so a few decibels are enough to bring the rest of it close to speech. Ahead of the compressor it would take as
+     * many as the event is too loud, and the words after it would be lost until the gain is back.
+     */
+    var eventDb = 0.0
+        private set
 
     /** The gain this app had when it last sounded normal. */
     var earned = 0.0
         private set
 
-    private var ducking = false
     private var hotFor = 0.0
     private var calmFor = 0.0
     private var overFor = 0.0
@@ -31,7 +35,7 @@ class Leveller {
     private var quietFor = 0.0
 
     private var maxGain = 0.0
-    val gainDb: Double get() = (programme + event).coerceIn(LOWEST_GAIN_DB, maxGain)
+    val gainDb: Double get() = programme.coerceIn(LOWEST_GAIN_DB, maxGain)
 
     /** Another app plays now. [known] is the gain that suited it last time, or null. It never starts out louder. */
     fun switchApp(known: Double?) {
@@ -42,18 +46,26 @@ class Leveller {
 
     /**
      * One step. [target] is the loudness speech should have, in LUFS, and [liftDb] how far quiet speech may be raised.
-     * [speech] says that someone has spoken in the last few seconds. During an advertisement ([isAd]) the earned gain is
-     * kept, so that the programme comes back at the right level.
+     * [leftDb] is about what compressor and limiter leave of the last half second, relative to [target]. [speech] says that
+     * someone has spoken in the last few seconds. During an advertisement ([isAd]) the earned gain is kept, so that the
+     * programme comes back at the right level.
      */
-    fun tick(seconds: Double, target: Double, loudness: Loudness, profile: SoundProfile, liftDb: Double, speech: Boolean, isAd: Boolean): Double {
+    fun tick(
+        seconds: Double,
+        target: Double,
+        loudness: Loudness,
+        leftDb: Double,
+        profile: SoundProfile,
+        liftDb: Double,
+        speech: Boolean,
+        isAd: Boolean,
+    ): Double {
         maxGain = liftDb
         programme = min(programme, liftDb)
         earned = min(earned, liftDb)
         if (loudness.now <= target - SILENCE_BELOW_TARGET_DB) {
             // Silence says nothing about the programme, but the loud event is over.
-            ducking = false
-            calmFor += seconds
-            if (calmFor >= CALM_S - TINY) event = min(0.0, event + RELEASE_PER_SECOND * seconds)
+            letEventGo(seconds)
             hotFor = 0.0
             overFor = 0.0
             backFor = 0.0
@@ -62,38 +74,26 @@ class Leveller {
             return gainDb
         }
 
-        // A loud event is turned down fast and released soon.
+        // A loud event is turned down fast and released soon. How fast the gain itself moves is up to the controller.
         val level = loudness.now + programme
-        val wanted = if (level > target + profile.jumpDb - 1) min(0.0, target + profile.landDb - level) else 0.0
-        hotFor = if (level + event > target + profile.jumpDb) hotFor + seconds else 0.0
-        val unmistakable = level + event > target + profile.jumpDb + UNMISTAKABLE_DB
-        if (unmistakable || hotFor >= 0.2 - TINY) ducking = true
-        if (wanted >= event - TINY) ducking = false
-        if (ducking) {
-            event = max(wanted, event - (if (unmistakable) DUCK_AT_ONCE_PER_SECOND else DUCK_PER_SECOND) * seconds)
-            calmFor = 0.0
-        } else if (wanted > event + TINY) {
-            calmFor += seconds
-            // What stays loud between its peaks is let go only as far as it fits. Otherwise the sound would pump.
-            val fits = max(event, target + TOLERANCE_DB - loudness.lastSecond - programme)
-            if (calmFor >= CALM_S - TINY) event = min(min(wanted, fits), event + RELEASE_PER_SECOND * seconds)
-        } else {
-            calmFor = 0.0
-        }
+        val wanted = if (level > target + profile.jumpDb - 1) min(0.0, profile.landDb - leftDb) else 0.0
+        hotFor = if (level > target + profile.jumpDb) hotFor + seconds else 0.0
+        val certain = hotFor >= 0.2 - TINY || level > target + profile.jumpDb + UNMISTAKABLE_DB
+        calmFor = if (wanted > eventDb) calmFor + seconds else 0.0
+        if (wanted < eventDb && certain || calmFor >= CALM_S - TINY) eventDb = wanted
 
         // The programme as a whole follows more slowly. While a loud event is being turned down there is no hurry, and once
         // it is over it no longer counts.
         val average = loudness.lastThreeSeconds + programme
         val over = min(average, loudness.lastSecond + programme) > target + TOLERANCE_DB
         overFor = if (over) overFor + seconds else 0.0
-        val distance = loudness.lastSecond + earned - target
-        if (overFor >= (if (event < -EVENT_AT_WORK_DB) 2 else 1) - TINY) {
-            val step = min(LEVEL_DOWN_PER_SECOND * seconds, max(0.0, average - target))
-            programme -= step
-            event = min(0.0, event + step)
+        // Half a second is enough to hear that the loud part is over. The words after it should not be lost.
+        val distance = loudness.now + earned - target
+        if (overFor >= (if (eventDb < 0) 3 else 1) - TINY) {
+            programme -= min(LEVEL_DOWN_PER_SECOND * seconds, max(0.0, average - target))
             backFor = 0.0
             speechFor = 0.0
-        } else if (programme < earned && distance <= TOLERANCE_DB && event > -0.1) {
+        } else if (programme < earned && distance <= TOLERANCE_DB && eventDb == 0.0) {
             speechFor = 0.0
             // Without knowing that someone speaks, only sound that ends up close to the target counts as dialogue.
             if (speech || distance >= -DIALOGUE_DB) {
@@ -116,6 +116,17 @@ class Leveller {
         return gainDb
     }
 
+    /** One step without a reading. The programme keeps its gain. A loud event counts as over, because nobody hears it go on. */
+    fun tickBlind(seconds: Double): Double {
+        letEventGo(seconds)
+        return gainDb
+    }
+
+    private fun letEventGo(seconds: Double) {
+        calmFor += seconds
+        if (calmFor >= CALM_S - TINY) eventDb = 0.0
+    }
+
     private fun clearTimers() {
         hotFor = 0.0
         calmFor = 0.0
@@ -135,16 +146,12 @@ class Leveller {
         private const val TOLERANCE_DB = 2.0
 
         private const val DIALOGUE_DB = 6.0
-        private const val EVENT_AT_WORK_DB = 3.0
 
         /** This far above the trigger there is no need to wait and see. */
         private const val UNMISTAKABLE_DB = 2.0
-        private const val DUCK_PER_SECOND = 40.0
-        private const val DUCK_AT_ONCE_PER_SECOND = 200.0
         private const val CALM_S = 0.4
-        private const val RELEASE_PER_SECOND = 12.0
         private const val LEVEL_DOWN_PER_SECOND = 3.0
-        private const val BACK_PER_SECOND = 8.0
+        private const val BACK_PER_SECOND = 12.0
         private const val FORGET_PER_SECOND = 1.0 / 20
         private const val LONG_QUIET_S = 30.0
         private const val DRIFT_PER_SECOND = 0.1

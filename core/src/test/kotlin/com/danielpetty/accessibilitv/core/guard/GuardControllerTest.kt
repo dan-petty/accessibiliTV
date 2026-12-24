@@ -110,6 +110,15 @@ class GuardControllerTest {
     }
 
     @Test
+    fun `a meter that fails during a loud sound does not leave everything turned down`() {
+        val controller = GuardController()
+        controller.run(5.0) { Moment(it, protection(), rmsDb = speechDb) }
+        val during = controller.run(1.0, fromMs = 5_000) { Moment(it, protection(), rmsDb = speechDb + 20) }
+        assertTrue(during.trimDb < -1, "the loud sound is turned down by ${-during.trimDb} dB")
+        assertEquals(0.0, controller.run(3.0, fromMs = 6_000) { Moment(it, protection(), rmsDb = null) }.trimDb, 1e-9)
+    }
+
+    @Test
     fun `whatever comes in, the effect only ever gets finite and limited values`() {
         val odd = listOf(Double.NaN, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, -200.0, -30.0, 0.0, 40.0)
         val random = Random(4)

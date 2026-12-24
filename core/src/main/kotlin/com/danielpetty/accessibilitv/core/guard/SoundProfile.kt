@@ -22,15 +22,20 @@ data class Band(
  * How firmly sound is held down for one [Strength]. Every level is relative to the loudness of normal speech.
  *
  * The values come from simulations of Android's sound effect with speech, noise, tones, sirens, explosions, screams and
- * loud advertisements. GuardLoopTest repeats them. Frequencies from 2 to 6 kHz, where hearing is most sensitive and screams
- * and alarms sit, are held down harder than the rest.
+ * loud advertisements, which GuardLoopTest repeats, and with recordings of everyday sounds. Speech has more than four fifths
+ * of its power below 800 Hz. Crying babies, cats, birds, alarms and breaking glass have most of theirs above, where hearing
+ * is also more sensitive. So everything from there on is held down much harder.
  */
 data class SoundProfile(
+    /**
+     * Every strength has the same borders between its bands. Android fixes the number of bands when the effect is built, and
+     * it forgets what it is holding down when a border moves.
+     */
     val bands: List<Band>,
     val limiterDb: Double,
     /** Sound this far above speech is an event that the leveller turns down at once. */
     val jumpDb: Double,
-    /** Where the leveller brings such an event. */
+    /** Where the leveller brings what the limiter has left of such an event. */
     val landDb: Double,
     /** How fast the leveller may lift quiet speech, in dB a second. */
     val liftPerSecond: Double,
@@ -46,29 +51,32 @@ data class SoundProfile(
             Strength.GENTLE -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 6.0, 2.0, 8.0, 20.0, 300.0),
-                    Band(2_000.0, 5.0, 3.0, 8.0, 10.0, 300.0),
-                    Band(6_000.0, -2.0, 3.0, 6.0, 5.0, 200.0),
-                    Band(20_000.0, -4.0, 3.0, 6.0, 5.0, 200.0),
+                    Band(800.0, 5.0, 3.0, 8.0, 10.0, 300.0),
+                    Band(2_000.0, 0.0, 12.0, 6.0, 6.0, 250.0),
+                    Band(6_000.0, -4.0, 12.0, 6.0, 5.0, 200.0),
+                    Band(20_000.0, -6.0, 12.0, 6.0, 5.0, 200.0),
                 ),
-                limiterDb = 6.0, jumpDb = 8.0, landDb = 5.0, liftPerSecond = 1.0,
+                limiterDb = 6.0, jumpDb = 8.0, landDb = 3.0, liftPerSecond = 1.0,
             )
             Strength.STANDARD -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 3.0, 3.0, 6.0, 15.0, 300.0),
-                    Band(2_000.0, 2.0, 4.0, 6.0, 8.0, 300.0),
-                    Band(6_000.0, -6.0, 5.0, 6.0, 2.0, 150.0),
-                    Band(20_000.0, -8.0, 5.0, 6.0, 2.0, 150.0),
+                    Band(800.0, 2.0, 4.0, 6.0, 8.0, 300.0),
+                    Band(2_000.0, -3.0, 12.0, 6.0, 4.0, 200.0),
+                    Band(6_000.0, -7.0, 12.0, 6.0, 2.0, 150.0),
+                    Band(20_000.0, -9.0, 12.0, 6.0, 2.0, 150.0),
                 ),
-                limiterDb = 3.0, jumpDb = 6.0, landDb = 2.0, liftPerSecond = 1.0,
+                limiterDb = 3.0, jumpDb = 6.0, landDb = 0.0, liftPerSecond = 1.0,
             )
             Strength.STRONG -> SoundProfile(
                 bands = listOf(
                     Band(250.0, 0.0, 4.0, 6.0, 10.0, 300.0),
-                    Band(2_000.0, -1.0, 5.0, 6.0, 5.0, 300.0),
-                    Band(6_000.0, -9.0, 8.0, 6.0, 1.0, 150.0),
-                    Band(20_000.0, -11.0, 8.0, 6.0, 1.0, 150.0),
+                    Band(800.0, -1.5, 5.0, 6.0, 5.0, 300.0),
+                    Band(2_000.0, -6.0, 12.0, 6.0, 3.0, 200.0),
+                    Band(6_000.0, -10.0, 12.0, 6.0, 1.0, 150.0),
+                    Band(20_000.0, -12.0, 12.0, 6.0, 1.0, 150.0),
                 ),
-                limiterDb = 1.0, jumpDb = 5.0, landDb = 1.0, liftPerSecond = 0.5,
+                limiterDb = 1.0, jumpDb = 5.0, landDb = -1.0, liftPerSecond = 0.5,
             )
         }
     }

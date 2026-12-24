@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.settings.Strength
+import kotlin.math.max
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -38,14 +39,25 @@ class GuardLoopTest {
             "whistle" to TestSounds.tone(2.0, 3_000.0, loud),
             "siren" to TestSounds.siren(2.0, loud),
             "scream" to TestSounds.scream(2.0, loud, seed = 7),
+            "cry" to TestSounds.cry(2.0, loud),
             "roar" to TestSounds.pink(2.0, loud, seed = 3),
             "hiss" to TestSounds.hiss(2.0, loud, seed = 4),
             "rumble" to TestSounds.rumble(2.0, loud, seed = 4),
         )
-        val allowed = mapOf(Strength.GENTLE to 9.5, Strength.STANDARD to 5.0, Strength.STRONG to 3.5)
+        val allowed = mapOf(Strength.GENTLE to 7.5, Strength.STANDARD to 4.5, Strength.STRONG to 3.5)
         for ((strength, limit) in allowed) for ((name, sound) in sounds) {
             val run = runGuard(speech.lasting(2.0) + sound, fixed = protection(strength))
             assertTrue(loudest(run.after, 2.0, 4.0) <= limit, "$strength lets ${loudest(run.after, 2.0, 4.0)} dB of a $name through")
+        }
+    }
+
+    /** The leveller hardly takes this for an event, so the effect has to do it alone. */
+    @Test
+    fun `a cry only ten decibels above speech is held down as well`() {
+        val allowed = mapOf(Strength.GENTLE to 7.5, Strength.STANDARD to 5.0, Strength.STRONG to 3.0)
+        for ((strength, limit) in allowed) {
+            val run = runGuard(speech.lasting(2.0) + TestSounds.cry(2.0, speechLevel + 10), fixed = protection(strength))
+            assertTrue(loudest(run.after, 2.0, 4.0) <= limit, "$strength lets ${loudest(run.after, 2.0, 4.0)} dB through")
         }
     }
 
@@ -71,6 +83,15 @@ class GuardLoopTest {
             assertTrue(average(run.after, 5.0, 7.0) <= 2.5, "+$louder: first two seconds ${average(run.after, 5.0, 7.0)} dB")
             assertEquals(0.5, average(run.after, 8.0, 17.0), 1.0, "+$louder: the rest")
             assertEquals(average(undisturbed, 2.0, 5.0), average(run.after, 19.0, 22.0), 1.5, "+$louder: speech is back afterwards")
+        }
+    }
+
+    @Test
+    fun `the words after a loud advertisement are back within a second and a half`() {
+        for (strength in Strength.entries) {
+            val run = runGuard(speech.lasting(5.0) + advert.gain(10.0) + speech.lasting(4.0), fixed = protection(strength))
+            val lost = average(run.before, 18.5, 19.5) - average(run.after, 18.5, 19.5)
+            assertTrue(lost <= 1.5, "$strength makes them $lost dB too quiet")
         }
     }
 
@@ -103,12 +124,32 @@ class GuardLoopTest {
     }
 
     @Test
+    fun `the words right after a blast are not lost`() {
+        val blast = TestSounds.explosion(2.0, speechLevel + 20, seed = 6).part(0.0, 1.0)
+        for (strength in Strength.entries) {
+            val run = runGuard(speech.lasting(4.0) + blast + speech.lasting(3.0), fixed = protection(strength))
+            val lost = average(run.before, 5.5, 6.5) - average(run.after, 5.5, 6.5)
+            assertTrue(lost <= 5, "$strength makes them $lost dB too quiet")
+        }
+    }
+
+    @Test
     fun `it also works on devices whose meter hears the sound after the effect`() {
         for (louder in listOf(0.0, 6.0, 13.0)) {
             val run = runGuard(speech.lasting(5.0) + advert.gain(louder) + speech.lasting(6.0), meterAfterEffect = true)
             assertTrue(average(run.after, 5.0, 7.0) <= 3.0, "+$louder: first two seconds ${average(run.after, 5.0, 7.0)} dB")
             assertEquals(0.0, average(run.after, 8.0, 17.0), 2.5, "+$louder: the rest")
             assertEquals(average(run.before, 19.0, 22.0), average(run.after, 19.0, 22.0), 3.0, "+$louder: speech is back afterwards")
+        }
+    }
+
+    @Test
+    fun `turning something down does not make it look louder to a meter behind the effect`() {
+        for (louder in listOf(10.0, 12.0)) {
+            var believed = -100.0
+            val sound = speech.lasting(4.0) + advert.gain(louder).lasting(2.0) + speech.lasting(2.0)
+            runGuard(sound, meterAfterEffect = true, onTick = { controller, _ -> believed = max(believed, controller.momentDb ?: believed) })
+            assertTrue(believed <= louder, "+$louder dB is taken for $believed dB")
         }
     }
 

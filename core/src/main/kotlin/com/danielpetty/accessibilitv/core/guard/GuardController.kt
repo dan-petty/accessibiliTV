@@ -1,6 +1,8 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.audio.SILENCE_DB
+import com.danielpetty.accessibilitv.core.audio.dbToPower
+import com.danielpetty.accessibilitv.core.audio.powerToDb
 import com.danielpetty.accessibilitv.core.settings.ActiveProtection
 import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
 import kotlin.math.max
@@ -54,7 +56,9 @@ class GuardController(
     private var limiterThreshold = 0.0
     private var inputGain = 0.0
     private var trim = 0.0
-    private var current: EffectSetting? = null
+
+    /** What the effect was told in the last ticks, newest last, as far back as a meter behind it can still hear. */
+    private val told = ArrayDeque<EffectSetting>()
 
     /** Loudness of the last three seconds ahead of the guard, relative to normal speech. Null without a reading. */
     val loudnessDb: Double? get() = loudness?.lastThreeSeconds?.minus(SPEECH_LUFS)
@@ -90,13 +94,18 @@ class GuardController(
             loudness = windows.add(if (rmsDb <= PathWatch.NOTHING_DB) SILENCE_DB else rmsDb - volumeDb, moment.channels)
         }
         momentDb = loudness?.now?.minus(SPEECH_LUFS)?.takeIf { rmsDb != null }
-        leftDb = (momentDb ?: 0.0) + (if (rmsDb == null) 0.0 else current?.run { levelBehind(rmsDb) - rmsDb } ?: 0.0)
+        leftDb = (momentDb ?: 0.0) + (if (rmsDb == null) 0.0 else told.lastOrNull()?.run { levelBehind(rmsDb) - rmsDb } ?: 0.0)
 
         val protection = moment.protection
         val profile = SoundProfile.of(protection.strength)
         val levelled = if (protection.enabled) {
             val heard = loudness.takeIf { rmsDb != null }
-            if (heard == null) leveller.gainDb else leveller.tick(seconds, SPEECH_LUFS, heard, profile, protection.liftDb, moment.speech, moment.isAd)
+            if (heard == null) {
+                leveller.tickBlind(seconds)
+            } else {
+                // Without the trim, because that is where the leveller's answer to a loud event goes.
+                leveller.tick(seconds, SPEECH_LUFS, heard, leftDb - trim, profile, protection.liftDb, moment.speech, moment.isAd)
+            }
         } else {
             0.0
         }
@@ -118,19 +127,29 @@ class GuardController(
             limiterThresholdDb = limiterThreshold + volumeDb,
             inputGainDb = inputGain,
             trimDb = trim,
-        ).also { current = it }
+        ).also {
+            told.addLast(it)
+            if (told.size > METER_TICKS + ANSWER_TICKS) told.removeFirst()
+        }
     }
 
     private fun levelAheadOfEffect(moment: Moment): Double? {
         val reading = moment.rmsDb?.takeUnless { it.isNaN() } ?: return null
-        val effect = current
+        val effect = told.lastOrNull()
         return when {
             !moment.meterAfterEffect || effect == null || reading <= PathWatch.NOTHING_DB -> reading
             // Behind a muted effect there is nothing left to judge by.
             effect.trimDb < -MAX_REDUCTION_DB -> null
-            else -> effect.levelAhead(reading)
+            else -> effect.copy(inputGainDb = heard { it.inputGainDb }, trimDb = heard { it.trimDb }).levelAhead(reading)
         }
     }
+
+    /**
+     * A gain as the meter has heard it over the last half second. Judged by the newest gain alone, whatever is being turned
+     * down would look louder and louder, and would be turned down even more.
+     */
+    private fun heard(gainDb: (EffectSetting) -> Double): Double =
+        powerToDb(told.dropLast(ANSWER_TICKS).ifEmpty { told }.map { dbToPower(gainDb(it)) }.average())
 
     private fun moveTrim(moment: Moment, seconds: Double): Double {
         if (moment.elapsedMs >= freshUntilMs) freshDb = 0.0
@@ -138,7 +157,8 @@ class GuardController(
         if (!protection.enabled) return moveTo(trim, 0.0, down = 0.0, up = TRIM_UP_PER_SECOND * seconds)
         if (protection.mute) return moveTo(trim, MUTE_DB, down = MUTE_PER_SECOND * seconds, up = 0.0)
         val learned = if (moment.learnedDuckDb.isNaN()) 0.0 else max(0.0, moment.learnedDuckDb)
-        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + max(freshDb, learned))
+        // What was turned down in advance does not have to be turned down again when it comes.
+        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + maxOf(freshDb, learned, -leveller.eventDb))
         // Coming back from silence starts at a level that can just be heard, so there is no long gap.
         val from = if (wanted > trim) max(trim, -MAX_REDUCTION_DB) else trim
         return moveTo(from, wanted, down = TRIM_DOWN_PER_SECOND * seconds, up = TRIM_UP_PER_SECOND * seconds)
@@ -155,6 +175,12 @@ class GuardController(
         /** Thresholds that no sound can reach. The effect stays in place when protection is off, but does nothing. */
         const val OPEN_THRESHOLD_DB = 20.0
         const val MUTE_DB = -90.0
+
+        /** The meter's half second. */
+        private const val METER_TICKS = 11
+
+        /** A new setting reaches the effect about a tenth of a second after the reading it answers. */
+        private const val ANSWER_TICKS = 2
 
         private const val CENTRE_ONLY_DB = 3.0
         private const val LOWEST_VOLUME_DB = -60.0

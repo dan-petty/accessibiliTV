@@ -111,6 +111,21 @@ object TestSounds {
     }.atLoudness(lufs)
 
     /**
+     * The held cry of a baby, a cat or a rooster, of the kind that is hardest to hold down: most of its sound lies in one or
+     * two overtones between 1 and 2 kHz.
+     */
+    fun cry(seconds: Double, lufs: Double): Sound {
+        var phase = 0.0
+        val buzz = DoubleArray((seconds * RATE).toInt()) { i ->
+            phase += (560 + 30 * sin(2 * PI * 6 * i / RATE)) / RATE
+            if (phase >= 1) phase -= 1.0
+            1 - 2 * phase
+        }
+        val voice = filtered(buzz, bandPass(1_700.0, 3.0))
+        return mono(seconds) { voice[it] }.atLoudness(lufs)
+    }
+
+    /**
      * Something that behaves like speech to a compressor: a buzzing voice of changing pitch, shaped by vowel resonances,
      * in syllables with hissing consonants and short pauses.
      */
