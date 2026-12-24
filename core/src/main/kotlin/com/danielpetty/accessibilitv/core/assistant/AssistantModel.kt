@@ -39,6 +39,9 @@ enum class Trouble {
 
     /** The service understood the request and turned it down, for example because it does not know the model. */
     REQUEST_REFUSED,
+
+    /** It answers, but later than live subtitles can wait. */
+    TOO_SLOW,
 }
 
 /** Thrown by an [AssistantModel] when it cannot be asked. [message] is for a log or a details line. */

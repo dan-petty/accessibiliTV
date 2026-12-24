@@ -79,7 +79,7 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
         } catch (e: AssistantUnavailable) {
             // What was decided before the connection failed is still valid, so it is reported and not lost.
             val problem = when (e.trouble) {
-                Trouble.NOT_REACHABLE -> WishProblem.NOT_REACHABLE
+                Trouble.NOT_REACHABLE, Trouble.TOO_SLOW -> WishProblem.NOT_REACHABLE
                 Trouble.KEY_REFUSED -> WishProblem.KEY_REFUSED
                 Trouble.LIMIT_REACHED -> WishProblem.LIMIT_REACHED
                 Trouble.REQUEST_REFUSED -> WishProblem.REQUEST_REFUSED

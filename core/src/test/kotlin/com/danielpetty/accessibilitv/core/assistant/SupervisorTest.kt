@@ -72,7 +72,7 @@ class SupervisorTest {
 
     @Test
     fun `the person learns why the assistant could not be asked`() = runTest {
-        for (trouble in Trouble.entries) {
+        for (trouble in Trouble.entries - Trouble.TOO_SLOW) {
             val outcome = Supervisor(Script(fail = AssistantUnavailable(trouble, "no")), apps).fulfil("mute adverts", Settings())
             assertEquals(trouble.name, outcome.problem?.name)
         }

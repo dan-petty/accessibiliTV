@@ -43,4 +43,15 @@ private fun editDistances(a: List<String>, b: List<String>): IntArray {
     return row
 }
 
+/** True for a word that ends a sentence, and not for "Mr." or an initial. */
+internal fun endsSentence(word: String): Boolean {
+    val end = word.trimEnd('"', '\'', '\u201D', '\u2019', ')', '\u00BB')
+    return when (end.lastOrNull()) {
+        '?', '!', '\u2026' -> true
+        '.' -> end.length > 2 && end.bare() !in ABBREVIATIONS
+        else -> false
+    }
+}
+
+private val ABBREVIATIONS = setOf("mr", "mrs", "ms", "dr", "st", "prof", "sr", "jr", "vs", "no", "gen", "col", "sgt", "lt", "capt", "rev", "sen", "rep", "gov")
 private val WHITESPACE = Regex("\\s+")

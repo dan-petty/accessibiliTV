@@ -1,0 +1,117 @@
+package com.danielpetty.accessibilitv.core.subtitle
+
+import com.danielpetty.accessibilitv.core.assistant.AssistantModel
+import com.danielpetty.accessibilitv.core.assistant.ToolSpec
+import com.danielpetty.accessibilitv.core.settings.CaptionPace
+import com.danielpetty.accessibilitv.core.settings.Subtitles
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SubtitleMakerTest {
+    private class FakeEngine : SpeechEngine {
+        override val revises = false
+        lateinit var ears: SpeechEvents
+        var pauses = 0
+        var isClosed = false
+
+        override fun open(events: SpeechEvents): SpeechSession {
+            ears = events
+            return object : SpeechSession {
+                override fun hear(samples: ShortArray) = Unit
+                override fun pause() {
+                    pauses++
+                }
+
+                override fun close() {
+                    isClosed = true
+                }
+            }
+        }
+
+        fun speak(text: String) = wordsOf(text).let { words -> for (n in 1..words.size) ears.heard(words.take(n).joinToString(" ")) }
+    }
+
+    private class Translator(private val takesMs: Long) : AssistantModel {
+        override fun startConversation(instructions: String, tools: List<ToolSpec>) = error("nobody talks to it")
+        override suspend fun answerAsJson(instructions: String, question: String, schema: JsonObject): JsonObject {
+            delay(takesMs)
+            return buildJsonObject { put("text", "Hola a todos.") }
+        }
+    }
+
+    private val engine = FakeEngine()
+
+    private fun TestScope.maker(style: Subtitles, care: PhraseCare? = null) = SubtitleMaker(engine, style, care, backgroundScope, { currentTime })
+    private fun SubtitleMaker.shown() = frame().lines.map { (it.text + " " + it.tentative).trim() }
+
+    @Test
+    fun `live words are on the screen at once`() = runTest {
+        val maker = maker(Subtitles(pace = CaptionPace.LIVE))
+        engine.speak("Hello there")
+        assertEquals(listOf("Hello there"), maker.shown())
+    }
+
+    @Test
+    fun `calm subtitles show a sentence while the speaker goes on`() = runTest {
+        val maker = maker(Subtitles(pace = CaptionPace.CALM))
+        engine.speak("The storm is over. Now we")
+        assertEquals(listOf("The storm is over."), maker.shown())
+    }
+
+    @Test
+    fun `a translation waits for the whole sentence even when live words were asked for`() = runTest {
+        val care = PhraseCare(Translator(takesMs = 1_000), Translator(takesMs = 0), "es")
+        backgroundScope.launch { care.stayReady() }
+        testScheduler.runCurrent()
+        val maker = maker(Subtitles(pace = CaptionPace.LIVE), care)
+        engine.speak("Hello everybody")
+        assertTrue(maker.shown().isEmpty())
+        engine.ears.finished("Hello everybody.")
+        testScheduler.runCurrent()
+        assertTrue(maker.shown().isEmpty(), "the other language is not shown first")
+        advanceTimeBy(1_001)
+        assertEquals(listOf("Hola a todos."), maker.shown())
+    }
+
+    @Test
+    fun `without the translator the spoken words are better than nothing`() = runTest {
+        val care = PhraseCare(Translator(takesMs = 60_000), Translator(takesMs = 0), "es")
+        backgroundScope.launch { care.stayReady() }
+        testScheduler.runCurrent()
+        val maker = maker(Subtitles(), care)
+        engine.ears.finished("Hello everybody.")
+        advanceTimeBy(care.deadlineMs + 1)
+        assertEquals(listOf("Hello everybody."), maker.shown())
+    }
+
+    @Test
+    fun `silence tells the engine that the phrase is over`() = runTest {
+        val maker = maker(Subtitles())
+        fun play(level: Int, ms: Long) = repeat((ms / 20).toInt()) {
+            maker.hear(ShortArray(320) { i -> (if (i % 2 == 0) level else -level).toShort() })
+            advanceTimeBy(20)
+        }
+        play(level = 3_000, ms = 1_000)
+        engine.speak("Hello there")
+        play(level = 0, ms = 3_000)
+        assertEquals(1, engine.pauses)
+    }
+
+    @Test
+    fun `sounds are only described when the person wants that`() = runTest {
+        maker(Subtitles(describeSounds = false)).let { it.describe("siren"); assertTrue(it.shown().isEmpty()) }
+        maker(Subtitles(describeSounds = true)).let { it.describe("siren"); assertEquals(listOf("[siren]"), it.shown()) }
+    }
+}

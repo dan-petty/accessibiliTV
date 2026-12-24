@@ -1,0 +1,137 @@
+package com.danielpetty.accessibilitv.core.subtitle
+
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class LocalSpeechTest {
+    /** Understands one word for each piece of sound, whose first sample is its number. Phrases end after five words. */
+    private class FakeRecogniser(private val eachTakesMs: Long = 0) : Recogniser {
+        val isClosed = AtomicBoolean()
+        val samples = AtomicInteger()
+        private var words = mutableListOf<String>()
+        private var said = ""
+
+        override fun accept(samples: ShortArray): Boolean {
+            Thread.sleep(eachTakesMs)
+            this.samples.addAndGet(samples.size)
+            words += samples.toList().chunked(PIECE).map { "w${it.first()}" }
+            said = words.joinToString(" ")
+            return (words.size >= 5).also { if (it) words = mutableListOf() }
+        }
+
+        override fun words() = said
+        override fun finish() = words.joinToString(" ").also { words = mutableListOf() }
+        override fun close() = isClosed.set(true)
+    }
+
+    private class Notes : SpeechEvents {
+        val all = ConcurrentLinkedQueue<String>()
+        override fun heard(phrase: String) {
+            all += phrase
+        }
+
+        override fun finished(phrase: String) {
+            all += "$phrase."
+        }
+
+        override fun stateChanged(state: SpeechState) {
+            all += state.name
+        }
+
+        fun waitFor(what: String) {
+            val end = System.nanoTime() + 5_000_000_000
+            while (what !in all && System.nanoTime() < end) Thread.sleep(2)
+            assertTrue(what in all, "waited for $what, but there was only $all")
+        }
+    }
+
+    private fun piece(number: Int) = ShortArray(PIECE) { number.toShort() }
+    private fun nowMs() = System.nanoTime() / 1_000_000
+
+    @Test
+    fun `words come one by one, and a pause finishes the phrase`() {
+        val notes = Notes()
+        val recogniser = FakeRecogniser()
+        LocalSpeech(::nowMs) { recogniser }.open(notes).use { session ->
+            notes.waitFor("LISTENING")
+            session.hear(piece(1))
+            notes.waitFor("w1")
+            session.hear(piece(2))
+            notes.waitFor("w1 w2")
+            session.pause()
+            notes.waitFor("w1 w2.")
+        }
+        val end = nowMs() + 5_000
+        while (!recogniser.isClosed.get() && nowMs() < end) Thread.sleep(2)
+        assertTrue(recogniser.isClosed.get(), "the thread closes what it has opened")
+    }
+
+    @Test
+    fun `sound from before it was ready is not made up for`() {
+        val ready = CountDownLatch(1)
+        val notes = Notes()
+        LocalSpeech(::nowMs) { ready.await(5, TimeUnit.SECONDS); FakeRecogniser() }.open(notes).use { session ->
+            repeat(50) { session.hear(piece(9)) }
+            ready.countDown()
+            notes.waitFor("LISTENING")
+            session.hear(piece(1))
+            notes.waitFor("w1")
+        }
+    }
+
+    @Test
+    fun `without a recogniser it says so`() {
+        for (fault in listOf(IllegalStateException("no model"), UnsatisfiedLinkError("no library"))) {
+            val notes = Notes()
+            LocalSpeech(::nowMs) { throw fault }.open(notes).use { notes.waitFor("NOT_USABLE") }
+        }
+    }
+
+    @Test
+    fun `a TV that is a little slow skips sound, and one that is far too slow gives up`() {
+        val notes = Notes()
+        val slow = FakeRecogniser(eachTakesMs = 20)
+        var clock = 0L
+        LocalSpeech({ clock }) { slow }.open(notes).use { session ->
+            notes.waitFor("LISTENING")
+            repeat(15) { session.hear(piece(it)) }
+            notes.waitFor("BEHIND")
+            assertTrue("NOT_USABLE" !in notes.all)
+            // Once a minute is no reason to give up.
+            repeat(4) {
+                clock += 61_000
+                val before = notes.all.count { it == "BEHIND" }
+                repeat(15) { session.hear(piece(it)) }
+                val end = nowMs() + 5_000
+                while (notes.all.count { it == "BEHIND" } == before && nowMs() < end) Thread.sleep(2)
+            }
+            assertTrue("NOT_USABLE" !in notes.all, "${notes.all}")
+            repeat(200) { session.hear(piece(it % 100)); Thread.sleep(1) }
+            notes.waitFor("NOT_USABLE")
+        }
+    }
+
+    @Test
+    fun `nothing is reported after closing`() {
+        repeat(50) {
+            val notes = Notes()
+            val session = LocalSpeech(::nowMs) { FakeRecogniser() }.open(notes)
+            notes.waitFor("LISTENING")
+            repeat(20) { session.hear(piece(it)) }
+            session.close()
+            val count = notes.all.size
+            Thread.sleep(3)
+            assertEquals(count, notes.all.size)
+        }
+    }
+
+    private companion object {
+        const val PIECE = 3_200
+    }
+}

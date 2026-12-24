@@ -49,7 +49,7 @@ class PhraseBreaker(private val maxChars: Int, private val maxLines: Int) {
         val before = words[end - 1]
         val after = words[end].bare()
         return when {
-            before.last() in SENTENCE_END -> 0.0
+            endsSentence(before) -> 0.0
             before.last() in CLAUSE_END -> 0.5
             before.bare() in KEEP_WITH_NEXT -> 4.0
             after in GOOD_START -> 1.0
@@ -62,7 +62,6 @@ class PhraseBreaker(private val maxChars: Int, private val maxLines: Int) {
     private companion object {
         const val LINE_COST = 3.0
         const val UNEVEN_COST = 6.0
-        const val SENTENCE_END = ".?!…"
         const val CLAUSE_END = ",;:—–"
         val KEEP_WITH_NEXT = setOf(
             "a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these", "those", "of", "to", "in", "on",
