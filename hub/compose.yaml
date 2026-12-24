@@ -1,0 +1,66 @@
+# The optional computer in the home. README.md explains it, setup.sh prepares and starts it.
+name: accessibilitv-hub
+
+# The ports are open to the whole home, because the TV has to reach them. 0.0.0.0 leaves out IPv6, where a home often has
+# public addresses and an open port could be reached from outside.
+services:
+  # Words for live subtitles.
+  subtitles:
+    build: .
+    image: accessibilitv-subtitles:0.4.0-cpu
+    restart: unless-stopped
+    cap_drop: [ALL]
+    ports:
+      - "0.0.0.0:8080:8080"
+    environment:
+      NEMO_SPEECH_HTTP_API_KEY: ${SUBTITLES_PASSWORD:?Run setup.sh first}
+    volumes:
+      - subtitles-models:/models
+    # Without the detector, the server ends lines in the middle of words. Batching is meant for many listeners, and after
+    # two overlapping connections it leaves a computer without a graphics card slow. Every connection occupies a thread
+    # and a slot, and a TV that loses its Wi-Fi holds on to both for five minutes. The usual 16 slots were too many for a
+    # graphics card with 4 GB.
+    command: >-
+      serve --host 0.0.0.0 --no-ui --threads 16
+      --asr-model ${SUBTITLES_MODEL}
+      --asr.streaming.rnnt_right_context=${SUBTITLES_RIGHT_CONTEXT}
+      --vad-model /opt/silero.gguf --endpointing --vad-based-eou
+      --asr.batching.enabled=false --asr.batching.state_arena_slots=4
+    healthcheck:
+      test: [CMD, nemo-speech, health, --quiet]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+
+  # Says what a loud sound was, and can run the language model.
+  localai:
+    image: localai/localai:v5.3.1
+    init: true
+    restart: unless-stopped
+    # Gives way when the processor is busy: subtitles cannot wait, the name of a sound can.
+    cpu_shares: 256
+    ports:
+      - "0.0.0.0:8081:8080"
+    environment:
+      LOCALAI_AUTH: "true"
+      LOCALAI_REGISTRATION_MODE: invite
+      # The lists of models and engines as they were at this release, because the usual ones change every day.
+      LOCALAI_GALLERIES: '[{"name":"localai","url":"github:mudler/LocalAI/gallery/index.yaml@v5.3.1"}]'
+      LOCALAI_BACKEND_GALLERIES: '[{"name":"localai","url":"github:mudler/LocalAI/backend/index.yaml@v5.3.1"}]'
+    volumes:
+      - localai-models:/models
+      - localai-backends:/backends
+      - localai-data:/data
+      - localai-configuration:/configuration
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10m
+
+volumes:
+  subtitles-models:
+  localai-models:
+  localai-backends:
+  localai-data:
+  localai-configuration:

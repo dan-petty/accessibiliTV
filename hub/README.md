@@ -1,0 +1,181 @@
+# A computer in your home that helps accessibiliTV
+
+This folder turns a computer in your home into a helper for the TV. It can do two things:
+
+- write live subtitles for what the TV plays, and
+- say what a loud sound was, for example a siren or applause.
+
+You do not need it. **The protection from loud and sudden sound runs on the TV alone and never waits for this computer.**
+When the computer is off, slow or gone, only what it adds is missing.
+
+## What you need
+
+- A computer with Linux that is switched on while you watch. This folder is not made for Windows or a Mac.
+- An Intel or AMD processor with AVX2, or a 64-bit ARM processor. Many older Celeron, Pentium and NAS processors have no
+  AVX2: `grep -c avx2 /proc/cpuinfo` then shows 0.
+- [Docker Engine](https://docs.docker.com/engine/install/) with its Compose plugin.
+- About 20 GB of free disk space. This is a cautious guess. The two models take 1.8 GB of it.
+
+A graphics card is not needed, but it makes the subtitles faster. It has to be an NVIDIA RTX 20 or newer in a computer with an
+Intel or AMD processor, and it needs the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+
+### Is the computer fast enough?
+
+The subtitles are made in pieces of 160 ms. The computer keeps up when it needs clearly less time than that for each piece.
+
+| Computer | Time for one piece | Measured by |
+|---|---|---|
+| NVIDIA RTX 4090 | 2.3 ms | [NVIDIA][nvidia] |
+| Intel Core i7-11700K, 8 threads | 27 ms | [NVIDIA][nvidia], probably with a program built for exactly this processor |
+| Intel Xeon Platinum 8370C, 4 threads | 58 to 61 ms | [a user][user], with an older version of the program used here |
+
+So four quick processor cores are enough for one TV. Nobody has published figures for an Intel N100, a Raspberry Pi or a NAS.
+Once everything is installed, you can measure your own computer (see [Check](#check)).
+
+A word appears on the screen about 0.7 seconds after it was spoken, and sometimes after more than a second. That is what
+[another project][delay] measured with a similar model on an RTX 3090. Nobody has measured it on a TV yet. In the same test,
+about 5 of 100 words were wrong in clear speech. With music under the voice it was about 9 of 100, but only longer pieces of
+560 ms were tried there, so expect no better with the short ones.
+
+To name a loud sound and write down the words in it, a quick processor needs well under a second. For 10 seconds of sound,
+others measured 0.1 seconds [for the name][sounds] and 0.3 seconds [for the words][words]. The first answer after a start takes
+longer, because the model is loaded then.
+
+[nvidia]: https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.4.0/BENCHMARK.md
+[user]: https://github.com/NVIDIA/NeMo-Speech.cpp/issues/107
+[delay]: https://github.com/tucktuckg00se/MULTI/blob/e186a05c4d0e85f66f48394f70e3a66732896388/docs/m0/findings/S4-streaming-asr.md
+[sounds]: https://github.com/mudler/ced.cpp/blob/736a4ee46a31d4ff38b41add65ce0f2cf1aaa05f/README.md
+[words]: https://github.com/mudler/parakeet.cpp/blob/01abde80dd018570f7590bf59fcb46a495e8c0c2/benchmarks/BENCHMARK.md
+
+## Start
+
+Copy this folder to the computer and open a terminal in it. If Docker works only with `sudo` on your computer, enter `sudo -s`
+first. Then every command in this file works as it is written, until you close the terminal.
+
+With an NVIDIA graphics card, enter this first:
+
+```sh
+echo "COMPOSE_FILE=compose.yaml:compose.nvidia.yaml" >> .env
+```
+
+If you watch in another language than English, enter this first. The model for it knows 32 languages and regional variants, and
+it makes fewer mistakes with pieces of 320 ms, which is what the 3 stands for.
+
+```sh
+echo "SUBTITLES_MODEL=nemotron-3.5" >> .env
+echo "SUBTITLES_RIGHT_CONTEXT=3" >> .env
+```
+
+Then start everything:
+
+```sh
+./setup.sh
+```
+
+The script makes passwords and keeps them in the file `.env`, which only you can read. It downloads the programs and the two
+models, starts both servers and shows what to enter on the TV. The first run takes a while, because it downloads several
+gigabytes. From then on, the servers start whenever Docker starts, which is normally together with the computer.
+
+## Connect a TV
+
+At its end, `./setup.sh` shows an address, two ports, a password and a code. Enter them in accessibiliTV.
+
+The code works once and only for ten minutes. For another TV, or if you were too late, `./pair.sh` makes a new one.
+
+Give the computer a fixed address in the settings of your router. Otherwise the TV may not find it again one day.
+
+If another program already uses port 8080 or 8081, change the first of the two port numbers in `compose.yaml`, for example to
+`"0.0.0.0:8090:8080"`, and run `./setup.sh` again.
+
+## Check
+
+- `docker compose ps` shows `healthy` for both servers when they work.
+- `http://<address>:8080/ready`, opened on another device in your home, shows `"ready":true`.
+- `docker compose run --rm subtitles doctor` lists the processor and, if the subtitles can use it, the graphics card.
+
+This measures how fast your computer writes subtitles. If you chose another model, enter its name instead of `nemotron-en`.
+
+```sh
+docker compose run --rm subtitles bench asr /opt/speech.wav --model nemotron-en --mode stream --concurrency 1
+```
+
+`RTFx` says how many times faster than the speaker the computer is. Below 1 it cannot keep up. Above 2 it also has time for
+other work.
+
+When something does not work, `docker compose logs subtitles` and `docker compose logs localai` show the reason. When there is
+no code for the TV, the answer of LocalAI tells why:
+
+- `an invite code is required to register`: somebody else made the first account, which owns LocalAI. [Start over](#start-over).
+- `invalid email or password`: the file `.env` is not the one that LocalAI was set up with. [Start over](#start-over).
+- `too many requests`: wait a minute.
+- `too many pending pairing codes`: wait ten minutes.
+
+## Add a language model
+
+accessibiliTV can use a language model that turns your wishes into settings and repairs subtitles. This computer can run one
+too. The TV reaches it with the same address, port and code as the names of sounds.
+
+```sh
+docker compose run --rm localai models install gemma-4-e2b-it-qat-q4_0
+docker compose restart localai
+```
+
+With a graphics card, take `gemma-4-e4b-it`, which is larger and understands more. Next to the subtitles, it is a tight fit on a
+card with 8 GB. For a short answer, expect roughly 4 seconds from the small model and 12 seconds from the large one on a
+processor, and 1 second from the large one on an RTX 4090. These are estimates from speeds that Google published for another
+program, LiteRT-LM.
+
+Any other server that speaks the OpenAI format works as well. [Ollama](https://ollama.com), for example, answers in the home
+network on port 11434 when it is started with `OLLAMA_HOST=0.0.0.0:11434`. It has no password, so everybody in your home
+network can use it.
+
+## Update
+
+Get the new version of this folder, keep your file `.env`, and run `./setup.sh` again. Passwords, models and connected TVs
+stay. Nothing here updates itself.
+
+## Start over
+
+This makes new passwords, for example because a TV should no longer have access. The models stay, and every TV has to be
+connected again. If you added lines to `.env` yourself, add them again before the last command.
+
+```sh
+docker compose down
+docker volume rm accessibilitv-hub_localai-data
+rm .env
+./setup.sh
+```
+
+## Remove
+
+This removes the servers, the models and the passwords:
+
+```sh
+docker compose down --volumes --rmi all
+rm .env
+```
+
+If you changed to a graphics card after the first start, some parts from before are still there. Then enter
+`docker compose --file compose.yaml down --volumes --rmi all` as well, before the last command.
+
+Docker also keeps what it downloaded to build the image for the subtitles. `docker builder prune` frees that space. For other
+programs it only means that their next build takes longer.
+
+## What it keeps, and who can hear what
+
+- **Your sound stays at home.** The TV sends it to this computer, and this computer sends it nowhere. It uses the internet to
+  download programs and models. LocalAI also looks a few times a day whether its lists of models and engines have changed.
+- **Sound and words are not kept.** LocalAI writes a sound to a temporary file and deletes it after the answer. What stays is
+  its owner account, a list of the connected TVs, and when they asked for words or for the language model, but not what was said.
+- **Others in your home network could listen in.** The sound and the passwords travel through it without encryption. Use this
+  only in a network where you trust everybody.
+- **Keep it out of the internet.** Do not forward its ports in your router, and do not put it on a rented server. Docker opens
+  its ports past the firewall `ufw`.
+
+## Who made the parts
+
+The subtitles come from [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache 2.0) with a Nemotron model (NVIDIA
+Open Model License) and the voice detector Silero (MIT). The names of sounds come from
+[LocalAI](https://github.com/mudler/LocalAI) (MIT) with
+[a bundle of five models](https://huggingface.co/mudler/parakeet-cpp-gguf), each under a licence of its own.

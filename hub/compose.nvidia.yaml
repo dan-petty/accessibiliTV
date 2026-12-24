@@ -1,0 +1,24 @@
+# Added to compose.yaml by the line COMPOSE_FILE in .env, for a computer with an NVIDIA graphics card.
+services:
+  subtitles:
+    build:
+      args:
+        BACKEND: cuda
+    image: accessibilitv-subtitles:0.4.0-cuda
+    deploy: &graphics-card
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  localai:
+    image: localai/localai:v5.3.1-gpu-nvidia-cuda-12
+    deploy: *graphics-card
+    volumes:
+      # LocalAI keeps an engine that is already there, even one that does not use the card. So the card has its own folder.
+      - localai-backends-nvidia:/backends
+
+volumes:
+  localai-backends-nvidia:
