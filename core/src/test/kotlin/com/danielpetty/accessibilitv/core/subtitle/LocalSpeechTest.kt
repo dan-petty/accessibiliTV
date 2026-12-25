@@ -75,6 +75,26 @@ class LocalSpeechTest {
     }
 
     @Test
+    fun `words that the recogniser withdraws again are over as well`() {
+        val notes = Notes()
+        val unsure = object : Recogniser {
+            override fun accept(samples: ShortArray) = false
+            override fun words() = "the"
+            override fun finish() = ""
+            override fun close() = Unit
+        }
+        LocalSpeech(::nowMs) { unsure }.open(notes).use { session ->
+            notes.waitFor("LISTENING")
+            session.hear(piece(1))
+            notes.waitFor("the")
+            session.pause()
+            notes.waitFor(".")
+            session.pause()
+        }
+        assertEquals(1, notes.all.count { it == "." }, "nothing is finished that has not begun")
+    }
+
+    @Test
     fun `sound from before it was ready is not made up for`() {
         val ready = CountDownLatch(1)
         val notes = Notes()

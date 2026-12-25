@@ -25,6 +25,7 @@ class SubtitleMakerTest {
         override val revises = false
         lateinit var ears: SpeechEvents
         private var said = ""
+        var answers = true
         var pauses = 0
         var isClosed = false
 
@@ -34,6 +35,7 @@ class SubtitleMakerTest {
                 override fun hear(samples: ShortArray) = Unit
                 override fun pause() {
                     pauses++
+                    if (!answers) return
                     ears.finished(said)
                     said = ""
                 }
@@ -133,6 +135,26 @@ class SubtitleMakerTest {
                 assertTrue(maker.shown().isEmpty(), "$pace: ${maker.shown()}")
                 advanceTimeBy(20)
             }
+        }
+    }
+
+    @Test
+    fun `what a computer only answers after standby is about the evening before`() = runTest {
+        for (pace in CaptionPace.entries) {
+            val maker = maker(Subtitles(pace = pace))
+            maker.frame()
+            engine.answers = false
+            engine.speak("Ask not what your country")
+            maker.pause()
+            advanceTimeBy(8.hours)
+            assertTrue(maker.shown().isEmpty(), "$pace")
+            engine.ears.heard("Ask not what your country can do for you. Ask what")
+            assertTrue(maker.shown().isEmpty(), "$pace: ${maker.shown()}")
+            engine.ears.finished("Ask not what your country can do for you. Ask what you can do.")
+            assertTrue(maker.shown().isEmpty(), "$pace: ${maker.shown()}")
+            engine.speak("Good morning.")
+            engine.ears.finished("Good morning.")
+            assertEquals(listOf("Good morning."), maker.shown(), "$pace")
         }
     }
 

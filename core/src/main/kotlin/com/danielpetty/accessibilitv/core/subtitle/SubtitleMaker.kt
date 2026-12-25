@@ -36,20 +36,35 @@ class SubtitleMaker(
     private val pauses = PauseFinder()
     private var phrase = ""
     private var lastFrameMs: Long? = null
+
+    /** The phrase in progress began before the TV slept. The engine may only finish it after that. */
+    private var isFromBefore = false
     private val ears = Ears()
-    private val session = engine.open(if (calm) SentenceCutter(ears) else ears)
+    private val session = engine.open(WholePhrases(if (calm) SentenceCutter(ears) else ears))
+
+    /** Notices when the engine has finished a phrase, however many pieces a [SentenceCutter] makes of it. */
+    private inner class WholePhrases(private val next: SpeechEvents) : SpeechEvents by next {
+        override fun finished(phrase: String) {
+            next.finished(phrase)
+            synchronized(composer) {
+                this@SubtitleMaker.phrase = ""
+                isFromBefore = false
+            }
+        }
+    }
 
     private inner class Ears : SpeechEvents {
         override fun heard(phrase: String) = synchronized(composer) {
             if (phrase != this@SubtitleMaker.phrase) pauses.words(nowMs())
             this@SubtitleMaker.phrase = phrase
-            composer.heard(phrase, nowMs())
+            if (!isFromBefore) composer.heard(phrase, nowMs())
         }
 
         override fun finished(phrase: String) {
             val id = synchronized(composer) {
                 this@SubtitleMaker.phrase = ""
                 pauses.phraseEnded()
+                if (isFromBefore) return
                 composer.finished(phrase, nowMs())
             }
             if (calm && care != null && phrase.isNotBlank()) scope.launch {
@@ -79,7 +94,10 @@ class SubtitleMaker(
     fun frame(): CaptionFrame = synchronized(composer) {
         val now = nowMs()
         // Nobody has asked for a while, so the TV has slept, and what is left in here was said before that.
-        if (now - (lastFrameMs ?: now) > SLEPT_MS) composer.clear()
+        if (now - (lastFrameMs ?: now) > SLEPT_MS) {
+            composer.clear()
+            isFromBefore = phrase.isNotEmpty()
+        }
         lastFrameMs = now
         composer.frame(now)
     }

@@ -146,8 +146,10 @@ class LocalSpeech(
         }
 
         private fun end(words: String) {
+            // It can withdraw every word that it has reported.
+            val hasBegun = phrase.isNotEmpty()
             phrase = ""
-            if (words.isNotBlank()) report { finished(words) }
+            if (hasBegun || words.isNotBlank()) report { finished(words) }
         }
     }
 
