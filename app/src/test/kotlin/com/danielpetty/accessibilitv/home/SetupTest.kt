@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.home
 
+import android.app.NotificationManager
 import android.provider.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -35,6 +36,15 @@ class SetupTest {
         assertEquals("that one is there, and somebody has left it in a hurry", emptyList<String>(), opened())
         setup.changeSurround()
         assertEquals("the settings would only end once more", listOf(Settings.ACTION_SETTINGS), opened())
+    }
+
+    @Test
+    fun `the app knows whether it may say on the screen that the protection has stopped`() {
+        val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+        for (allowed in listOf(false, true)) {
+            notifications.setNotificationsEnabled(allowed)
+            assertEquals(allowed, setup.look().messages)
+        }
     }
 
     @Test

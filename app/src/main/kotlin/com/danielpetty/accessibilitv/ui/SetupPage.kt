@@ -34,7 +34,7 @@ private val LOUDNESS = listOfNotNull(
 @Composable
 fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, onSessions: () -> Unit, onSurround: () -> Unit, onCheckApps: () -> Unit) {
     Page("Set-up") {
-        item { Remark("A computer can do all of this except step 5: run scripts/setup-tv.sh from the project page. Or go through it here.") }
+        item { Remark("A computer can do all of this except step 5, with a script that github.com/dan-petty/accessibiliTV explains. Or go through it here.") }
         item {
             Step(
                 "1. Switch the protection on",
@@ -49,8 +49,9 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
                 "2. Let it see how loud the TV is",
                 "Android calls this \"record audio\", but the app never listens to the room. Without it, the app may not notice when sound goes past the protection. If the TV gives you a choice, take \"While using the app\", " +
                     "because \"Only this time\" does not last. Some TVs also ask about notifications. The app uses them to say that the protection has stopped. " +
-                    "If the TV no longer asks, allow it in its settings, under Apps.",
-                state.loudness,
+                    "If the TV no longer asks, allow it in its settings, under Apps." +
+                    if (state.loudness && !state.messages) "\nOnly its notifications are not allowed yet, so the screen cannot say when the protection has stopped." else "",
+                state.loudness && state.messages,
                 onLoudness,
             )
         }

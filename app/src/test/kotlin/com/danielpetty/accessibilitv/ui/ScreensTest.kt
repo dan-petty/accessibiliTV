@@ -353,7 +353,7 @@ class ScreensTest : RemoteControl() {
 
     @Test
     fun `the steps say what is done`() {
-        show { SetupSteps(SetupState(guard = true, loudness = true), {}, {}, {}, {}, {}) }
+        show { SetupSteps(SetupState(guard = true, loudness = true, messages = true), {}, {}, {}, {}, {}) }
         focus("3. Let it recognise advertisements")
         picture("setup")
     }

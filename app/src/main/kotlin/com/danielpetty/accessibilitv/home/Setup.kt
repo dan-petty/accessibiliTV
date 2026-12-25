@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.home
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
@@ -21,6 +22,8 @@ data class SetupState(
     val guard: Boolean = false,
     /** The guard may see how loud the TV is. */
     val loudness: Boolean = false,
+    /** The app may say on the screen that the protection has stopped. */
+    val messages: Boolean = false,
     /** The guard may see what other apps say about the thing that they are playing. */
     val sessions: Boolean = false,
     /** Apps are told to send plain stereo. */
@@ -53,6 +56,7 @@ class Setup(private val context: Context) {
     fun look() = SetupState(
         guard = switch.isOn,
         loudness = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        messages = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
         sessions = ComponentName(context, SessionListener::class.java) in listeners(),
         surroundOff = outputs.isSurroundOff(),
         revival = switch.canBeMoved,
