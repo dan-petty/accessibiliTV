@@ -49,8 +49,17 @@ interface Meter {
 
 /** The volume of the TV, in its own steps. Android keeps one for each output. */
 interface Volume {
-    /** The step on the output that [TvState.device] names in the same moment. 0 also means that the TV is muted. */
+    /** Call this once in each step of the guard. Returns the [step] of [output], which is the [TvState.device] in use. */
+    fun look(output: String, nowMs: Long): Int
+
+    /** The step at the last [look], or the one that Android has shown after a [set] since. 0 also means that the TV is muted. */
     val step: Int
+
+    /**
+     * Whether [step] belongs to the output in use for certain. When sound moves to another one, it can take a moment until
+     * step and name fit together again.
+     */
+    val isCertain: Boolean
 
     /** Level of one step in dB. The highest step is at or near 0. */
     fun dbOf(step: Int): Double
@@ -58,14 +67,20 @@ interface Volume {
     /** How far Android turns the sound down at [step] although the headphones set the volume themselves, see [MediaVolume.dbAnyway]. */
     fun dbAnyway(step: Int): Double
 
-    /** Asks for another step. On some connections Android ignores that, so look at [step] afterwards. */
+    /**
+     * Asks for another step. On some connections Android ignores that, so look at [step] afterwards. Does nothing when
+     * the volume has changed since the last [look], or when that was not certain.
+     */
     fun set(step: Int)
 
     /**
      * Silences all sound while [block] runs, and brings it back as it was. The silence is real when [block] starts, so
      * this may take a tenth of a second. It must not outlast this process, even if that ends halfway.
+     *
+     * There is no silence while it is not certain what would have to come back. Then [block] only runs if it cannot wait.
+     * Returns whether it has run.
      */
-    fun quietly(block: () -> Unit)
+    fun quietly(canWait: Boolean = false, block: () -> Unit): Boolean
 }
 
 /** A quiet steady tone that this app plays itself, to find out how an output behaves. */

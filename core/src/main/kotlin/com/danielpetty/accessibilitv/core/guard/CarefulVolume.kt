@@ -4,8 +4,11 @@ import kotlinx.serialization.Serializable
 
 /** Android's volume for media, as far as an ordinary app can use it. */
 interface MediaVolume {
-    /** The output that sound goes to right now. */
+    /** The output that sound goes to right now. When it moves, this can be the old one for a moment longer. */
     val output: String
+
+    /** Whether [output] is a moment behind right now. Android does not let an app notice that for every output. */
+    val isMoving: Boolean
 
     /** The step on that output, or 0 while sound is muted. */
     val step: Int
@@ -46,6 +49,9 @@ private const val UNKNOWN_STEP = 1
  * Android has one mute for all outputs but a step for each. So when headphones connect during such a moment, they are
  * muted as well, and the output they replace is left at 0. This class keeps track of both, even when the guard dies
  * halfway. It never gives an output a step that belongs to another one, because that could be far too loud.
+ *
+ * When sound moves to another output, its name and its step do not always change at the same moment. So a step that is new
+ * only counts once it has stayed for a while.
  */
 class CarefulVolume(
     private val media: MediaVolume,
@@ -54,31 +60,78 @@ class CarefulVolume(
     private val remember: (OwedSound) -> Unit = {},
     private val sleep: (Long) -> Unit = Thread::sleep,
 ) : Volume {
-    private val seen = mutableMapOf<String, Int>()
     private var output = media.output
+    private var nowMs = 0L
 
-    override val step: Int get() = media.step
+    /** Since when the output in use has the [step] that it has. At first, that is long enough. */
+    private var sinceMs = -CERTAIN_MS
+
+    override var step = media.step
+        private set
+
+    /** The last step of each output that was certain. The first one is, because nothing has moved yet since this app asked. */
+    private val known = mutableMapOf(output to step)
+
+    /** Sound was seen moving. Until then, a step that has not changed says nothing. */
+    private var movesUntilMs = 0L
+
+    override val isCertain get() = known[output] == step && nowMs >= movesUntilMs
 
     override fun dbOf(step: Int) = media.dbOf(step)
 
     override fun dbAnyway(step: Int) = media.dbAnyway(step)
 
-    /** Does nothing when the sound has just moved to another output, because the step was not meant for that one. */
+    override fun look(output: String, nowMs: Long): Int {
+        this.nowMs = nowMs
+        if (output != this.output) {
+            this.output = output
+            sinceMs = nowMs
+        }
+        see(media.step)
+        // Every output shows 0 while sound is muted. So whatever was known before, that alone says nothing.
+        if (owed != NOTHING && (if (step == 0) hasStayed else isCertain)) {
+            giveBack()
+            see(media.step)
+        }
+        return step
+    }
+
+    private fun see(now: Int) {
+        if (now != step) {
+            step = now
+            sinceMs = nowMs
+        }
+        if (hasStayed) known[output] = now
+    }
+
+    private val hasStayed get() = nowMs - sinceMs >= CERTAIN_MS
+
     override fun set(step: Int) {
-        if (media.output == output) media.set(step)
+        if (!isCertain) return
+        if (hasMoved()) {
+            // This was not meant for the new output, even if that has the same step.
+            movesUntilMs = nowMs + CERTAIN_MS
+        } else if (media.step == this.step) {
+            media.set(step)
+            if (media.step == step) known[output] = step
+        }
+        see(media.step)
     }
 
-    /** Call this before each step of the guard. [output] is the one that the guard is told about. */
-    fun startTick(output: String) {
-        this.output = output
-        giveBack(output)
-    }
+    private fun hasMoved() = media.isMoving || media.output != output
 
-    override fun quietly(block: () -> Unit) {
+    override fun quietly(canWait: Boolean, block: () -> Unit): Boolean {
         val step = media.step
-        if (step == 0 || media.output != output) return block()
+        // Only what is certain can be given back.
+        val isUnclear = step != 0 && (step != known[output] || hasMoved())
+        if (isUnclear && canWait) return false
+        if (isUnclear || step == 0) block() else inSilence(step, block)
+        return true
+    }
+
+    private fun inSilence(step: Int, block: () -> Unit) {
         val before = owed
-        owe(OwedSound(steps = owed.steps + (output to step), muted = seen.toMap()))
+        owe(OwedSound(steps = owed.steps + (output to step), muted = known.filterValues { it > 0 }))
         media.set(0)
         // Some TVs do not let apps change the volume at all. Waiting would only make things worse there.
         if (media.step != 0) {
@@ -91,18 +144,20 @@ class CarefulVolume(
             sleep(UNTIL_HELD_MS)
         } finally {
             // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
-            if (media.output == output && media.step in 1 until minOf(step, A_FEW_PRESSES)) media.set(step)
-            giveBack(media.output)
+            if (media.step in 1 until minOf(step, A_FEW_PRESSES) && !hasMoved()) media.set(step)
+            giveBack()
         }
     }
 
-    /** Ends the silence on [output], unless somebody has done so already. */
-    private fun giveBack(output: String) {
-        val step = media.step
-        // Sound may move between two questions. What does not belong together is left for next time.
-        if (media.output != output) return
+    /** Ends the silence on the [output] in use, unless somebody has done so already. */
+    private fun giveBack() {
+        // The next looks will tell what the new output has to get back.
+        if (hasMoved()) return
         val before = owed.on(output)
-        if (step == 0 && before != null) media.set(before) else seen[output] = step
+        if (media.step == 0 && before != null) {
+            media.set(before)
+            if (media.step == 0) return
+        }
         owe(OwedSound(steps = owed.steps - output))
     }
 
@@ -113,6 +168,11 @@ class CarefulVolume(
     }
 
     private companion object {
+        val NOTHING = OwedSound()
+
+        /** The names of all outputs are up to date again long before that. */
+        const val CERTAIN_MS = 250L
+
         /** Sound that Android has already mixed still has to run out. */
         const val UNTIL_SILENT_MS = 100L
 

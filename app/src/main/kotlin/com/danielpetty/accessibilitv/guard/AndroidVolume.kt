@@ -16,6 +16,7 @@ class AndroidVolume(private val audio: AudioManager, private val outputs: Output
         private set
 
     override val output: String get() = outputs.inUse().device
+    override val isMoving: Boolean get() = outputs.isMoving()
     override val step: Int get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
 
     override fun dbOf(step: Int): Double {

@@ -40,6 +40,27 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     var nowMs = 0L
     var app: String? = "film"
     var output = "HDMI"
+        set(value) {
+            if (value != field) {
+                before = field
+                movedAtMs = nowMs + sleptMs
+            }
+            field = value
+        }
+
+    /** Where the sound came out before it moved to [output], and when it moved. */
+    private var before = output
+    private var movedAtMs = -1_000_000L
+
+    /**
+     * For this long after a move, apps still find the name of the old output, or still get and set the volume of that one.
+     * According to Android's source, the second lasts a few microseconds at most. The guard copes with more, except when it
+     * has to end a silence just then.
+     */
+    var nameLateMs = 0L
+    var volumeLateMs = 0L
+    private val name get() = if (nowMs + sleptMs - movedAtMs < nameLateMs) before else output
+    private val deviceForVolume get() = if (nowMs + sleptMs - movedAtMs < volumeLateMs) before.removeSuffix(SURROUND) else device
 
     /** Android keeps a volume for each device, and does not care how that device takes surround sound. */
     private val device get() = output.removeSuffix(SURROUND)
@@ -293,8 +314,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     private inner class AndroidVolume : MediaVolume {
         /** A guard that has died does nothing any more. */
         var alive = true
-        override val output get() = device
-        override val step get() = if (muted) 0 else this@FakeTv.step
+        override val output get() = name.removeSuffix(SURROUND)
+        override val isMoving get() = name != this@FakeTv.output
+        override val step get() = if (muted) 0 else steps.getValue(deviceForVolume)
         override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep))
         override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step)
         override fun set(step: Int) {
@@ -303,7 +325,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             timesSet++
             setAtMs = nowMs
             tellSoundbar(step - this.step)
-            if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = step
+            if (volumePlace != VolumePlace.ELSEWHERE) steps[deviceForVolume] = step
             if (step == 0) timesMuted++
             muted = step == 0
         }
@@ -404,19 +426,18 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             }
             each()
             val tv = TvState(
-                soundDb != null, tunnelled || wantsTunnel, app, output, device,
-                awake = awake, others = alarmDb != null, wireless = "Bluetooth" in output, soundbar = soundbar != null,
+                soundDb != null, tunnelled || wantsTunnel, app, name, name.removeSuffix(SURROUND),
+                awake = awake, others = alarmDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
             )
             try {
-                volume.startTick(tv.device)
                 status = engine.tick(nowMs, tv, settings)
             } catch (e: GuardDied) {
                 diesWhileBuilding = false
                 restartGuard()
             }
             // This has to hold at every moment, whatever happens. An output that the guard sees for the first time while
-            // it is muted gets the lowest step.
-            steps.forEach { (device, step) ->
+            // it is muted gets the lowest step. Only what was set before a new name was known can be wrong for a moment.
+            if (nowMs - movedAtMs > nameLateMs + volumeLateMs) steps.forEach { (device, step) ->
                 val chosen = maxOf(1, chosenSteps.getValue(device))
                 assertTrue(step <= chosen, "the guard turned the volume of $device up to $step, but the person chose $chosen")
             }

@@ -189,7 +189,6 @@ class GuardLoop(
             // Android 13 refuses to change the volume of those that only know the keys of a remote control. That shows at once.
             soundbar = output.type in Outputs.SOUNDBARS && Build.VERSION.SDK_INT != Build.VERSION_CODES.TIRAMISU,
         )
-        volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)
         if (!learning.hasCallbacks(learn)) learning.post(learn)
         if (playing || status.check != null) busyUntilMs = nowMs + BUSY_MS

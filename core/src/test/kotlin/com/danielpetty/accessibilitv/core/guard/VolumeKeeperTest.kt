@@ -15,9 +15,11 @@ class VolumeKeeperTest {
         val keeper = VolumeKeeper()
         assertEquals(12, keeper.lower(15, byDb = 6.0, twoPerStep))
         assertTrue(keeper.isLowered)
-        assertEquals(15, keeper.giveBack(12))
+        assertEquals(15, keeper.goBackTo(12))
+        assertTrue(keeper.isLowered, "it is not back yet")
+        keeper.forget()
         assertFalse(keeper.isLowered)
-        assertNull(keeper.giveBack(15), "never past the level the person chose")
+        assertNull(keeper.goBackTo(15), "never past the level the person chose")
     }
 
     @Test
@@ -25,7 +27,7 @@ class VolumeKeeperTest {
         val keeper = VolumeKeeper()
         keeper.lower(15, byDb = 6.0, twoPerStep)
         assertTrue(keeper.changedByPerson(8))
-        assertNull(keeper.giveBack(8))
+        assertNull(keeper.goBackTo(8))
         assertFalse(keeper.isLowered)
     }
 
@@ -43,9 +45,9 @@ class VolumeKeeperTest {
         keeper.lower(15, byDb = 6.0, twoPerStep)
         assertFalse(keeper.changedByPerson(0))
         assertNull(keeper.lower(0, byDb = 6.0, twoPerStep))
-        assertNull(keeper.giveBack(0))
+        assertNull(keeper.goBackTo(0))
         assertEquals(LoweredVolume(15, 12), keeper.lowered)
-        assertEquals(15, keeper.giveBack(12))
+        assertEquals(15, keeper.goBackTo(12))
     }
 
     @Test
@@ -53,7 +55,7 @@ class VolumeKeeperTest {
         val keeper = VolumeKeeper()
         assertEquals(1, keeper.lower(3, byDb = 6.0, twoPerStep))
         assertTrue(keeper.changedByPerson(0))
-        assertNull(keeper.giveBack(1), "whoever then goes up to 1 wants 1")
+        assertNull(keeper.goBackTo(1), "whoever then goes up to 1 wants 1")
     }
 
     @Test
@@ -81,7 +83,7 @@ class VolumeKeeperTest {
             repeat(200) {
                 val asked = when (random.nextInt(3)) {
                     0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep)
-                    1 -> keeper.giveBack(volume)
+                    1 -> keeper.goBackTo(volume)?.also { keeper.forget() }
                     else -> {
                         // Android only reports a change when the step really is another one, and 0 can also mean "mute".
                         val pressed = random.nextInt(1, 31)

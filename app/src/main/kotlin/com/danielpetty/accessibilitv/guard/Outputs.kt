@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 
 /** Where sound comes out. [device] is a name for people, and also what the guard remembers the volume by. */
@@ -19,10 +20,34 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
     var last = Output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "TV")
         private set
 
+    private var movingSinceMs: Long? = null
+
+    /** Whether Android has ever said by itself where media goes. */
+    private var hasAnswered = false
+
     /** Keeps to the last answer when Android gives none. The guard asks at every step, and has to go on in any case. */
     fun inUse(): Output {
         orNull("Asking where sound goes") { device()?.let { last = describe(it) } }
         return last
+    }
+
+    /**
+     * Whether headphones have just come or gone and [inUse] does not know that yet. Android renews the list of what is
+     * connected a moment later than the volume. Before Android 13, only the usual kinds of headphones show that.
+     */
+    fun isMoving(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        movingSinceMs = if (orNull("Asking whether sound moves") { isListOld() } == true) movingSinceMs ?: now else null
+        // Whatever takes longer than that is no move, but a TV that is different.
+        return movingSinceMs.let { it != null && now - it < LONGEST_MOVE_MS }
+    }
+
+    @Suppress("DEPRECATION") // Whether headphones are connected does not say where sound goes. But that answer is never old.
+    private fun isListOld(): Boolean {
+        // This leaves out what is not on the list.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return audio.getAudioDevicesForAttributes(media).isEmpty()
+        val listed = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+        return audio.isBluetoothA2dpOn != (AudioDeviceInfo.TYPE_BLUETOOTH_A2DP in listed) || audio.isWiredHeadsetOn != listed.any { it in WIRED }
     }
 
     private fun describe(device: AudioDeviceInfo): Output {
@@ -48,7 +73,9 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
     private fun device(): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val routed = audio.getAudioDevicesForAttributes(media)
-            if (routed.isNotEmpty()) return routed.minBy { rank(it.type, VOLUME_ORDER) }
+            if (routed.isNotEmpty()) return routed.minBy { rank(it.type, VOLUME_ORDER) }.also { hasAnswered = true }
+            // What has only just connected gets its name in a moment.
+            if (hasAnswered && isMoving()) return null
         }
         // Older versions only say what is connected. Sound goes to whatever a person has put on, then to the cable.
         return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in KINDS }.minByOrNull { rank(it.type, ROUTING_ORDER) }
@@ -72,6 +99,8 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
             AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE,
         )
 
+        private const val LONGEST_MOVE_MS = 1_000L
+        private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
         private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
         private val KINDS = mapOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "TV speakers",

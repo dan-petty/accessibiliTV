@@ -16,5 +16,5 @@ fun turnDownWithoutGuard(volume: MediaVolume, byDb: Double, lowered: Map<String,
     val lower = if (alreadyLow || byDb <= 0) null else VolumeKeeper().lower(step, byDb, volume::dbOf)
     if (now > 0 && lower == null) return null
     volume.set(lower ?: step)
-    return lower?.takeIf { volume.step == it }?.let { LoweredVolume(from = step, to = it) }
+    return lower?.takeIf { volume.step == it }?.let { LoweredVolume(from = step, to = it, forNobody = true) }
 }
