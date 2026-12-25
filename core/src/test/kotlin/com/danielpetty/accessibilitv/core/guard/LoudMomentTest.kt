@@ -91,6 +91,41 @@ class LoudMomentTest {
     }
 
     @Test
+    fun `the first voices after a film with quiet ones are no loud moment, and a noise next to them is as loud as anywhere`() {
+        for (noiseDb in listOf(null, 14.0)) {
+            val tv = FakeTv(known).apply { soundDb = speechDb - 9 }
+            tv.run(420.0)
+            tv.soundDb = null
+            tv.run(2.0)
+            tv.app = "news"
+            tv.soundDb = speechDb + 3
+            tv.run(1.0)
+            if (noiseDb != null) tv.soundDb = speechDb + noiseDb
+            tv.run(1.0)
+            tv.soundDb = speechDb
+            tv.run(10.0)
+            tv.loudMoments.forEach { assertEquals(14.0, it.loudDb, 1.0) }
+            assertEquals(if (noiseDb == null) 0 else 1, tv.loudMoments.size, "$noiseDb")
+        }
+    }
+
+    @Test
+    fun `whoever stops the film because of a loud sound finds it in the list`() {
+        val tv = FakeTv(known).apply { soundDb = speechDb }
+        tv.run(10.0)
+        tv.soundDb = speechDb + 20
+        tv.run(0.8)
+        tv.soundDb = null
+        tv.run(1.0)
+        val moment = tv.loudMoments.single()
+        assertEquals(20.0, moment.loudDb, 2.0)
+        assertEquals(800.0, moment.durationMs.toDouble(), 150.0)
+        tv.choose(12)
+        tv.run(0.5)
+        assertTrue(tv.loudMoments.last().turnedDown, "it was too loud, and turned down before the film goes on")
+    }
+
+    @Test
     fun `what turns the voices down as well brings no sound closer to them`() {
         fun leftDb(change: Settings): Double {
             val tv = FakeTv(known).apply { soundDb = speechDb }

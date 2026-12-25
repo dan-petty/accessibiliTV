@@ -538,9 +538,15 @@ class GuardEngine(
     private fun noticeLoudness(tv: TvState, isAd: Boolean, learned: LearnedResponse?, nowMs: Long) {
         // The test tone and the silence of the checks are no part of any programme.
         val isProgramme = tv.playing && checkTrim == 0.0
-        controller.momentDb?.takeIf { isProgramme }?.let { learned?.hear(nowMs, it, meter) }
-        val loudDb = controller.loudDb.takeIf { isProgramme } ?: return spikes.reset().also { loud = null }
-        val finished = spikes.add(nowMs, loudDb)
+        val momentDb = controller.momentDb.takeIf { isProgramme }
+        if (momentDb == null) {
+            // Whoever stops a film because of a loud sound wants to find that in the list.
+            if (!tv.playing) loud?.let { lastLoud = it.copy(durationMs = nowMs - it.at).also(loudMoment) }
+            loud = null
+            return spikes.reset()
+        }
+        learned?.hear(nowMs, momentDb, meter)
+        val finished = spikes.add(nowMs, momentDb, controller.voicesDb)
         val now = finished ?: spikes.current ?: return
         // What is only noticed now may have begun a while ago. Then turning down since then came too late.
         val expected = aheadSinceMs.let { it != null && nowMs - it >= SpikeDetector.WINDOW_MS }

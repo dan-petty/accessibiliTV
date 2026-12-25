@@ -81,11 +81,11 @@ class GuardController(
     var momentDb: Double? = null
         private set
 
-    /** The same relative to speech in this programme, where that is quieter than normal. */
-    var loudDb: Double? = null
+    /** About how loud the voices are in this programme right now, relative to normal speech. Never above 0. */
+    var voicesDb = 0.0
         private set
 
-    /** About what the guard left of [loudDb]. */
+    /** About what the guard left of the last half second, relative to these voices. */
     var leftDb = 0.0
         private set
 
@@ -181,7 +181,7 @@ class GuardController(
         // What turns the voices down as well brings nothing closer to them.
         val withVoicesDb = max(trim, -protection.softenVoicesDb)
         momentDb = nowDb?.minus(beforeDb)
-        loudDb = momentDb?.minus(min(0.0, speechDb + lateDb - inputGain))
+        voicesDb = min(0.0, speechDb + lateDb - inputGain)
         leftDb = limitedDb - beforeDb - lateDb + trim - withVoicesDb
     }
 

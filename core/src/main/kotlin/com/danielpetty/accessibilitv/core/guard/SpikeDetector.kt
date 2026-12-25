@@ -32,17 +32,21 @@ class SpikeDetector {
     /** The sound that is loud right now, if any. */
     val current: LoudEvent? get() = event
 
-    /** Adds one reading, in dB relative to speech in the same programme. Returns a sound that has ended. */
-    fun add(nowMs: Long, levelDb: Double): LoudEvent? {
+    /**
+     * Adds one reading. Returns a sound that has ended. [speechDb] is the level of speech in the same programme. That is an
+     * estimate and can jump, but what came before stays as loud as it was.
+     */
+    fun add(nowMs: Long, levelDb: Double, speechDb: Double = 0.0): LoudEvent? {
         val elapsed = lastMs?.let { nowMs - it } ?: 0
         if (elapsed !in 0..GAP_MS) reset()
         lastMs = nowMs
         val power = dbToPower(levelDb)
         val before = background ?: levelDb.also { average = power }
-        val hot = levelDb > max(before, 0.0) + JUMP_DB
+        val hot = levelDb > max(before, speechDb) + JUMP_DB
+        val loudDb = levelDb - speechDb
 
-        val running = event ?: LoudEvent(nowMs, levelDb).takeIf { hot }
-        event = running?.copy(peakDb = max(running.peakDb, levelDb))
+        val running = event ?: LoudEvent(nowMs, loudDb).takeIf { hot }
+        event = running?.copy(peakDb = max(running.peakDb, loudDb))
         val lasted = nowMs - (running?.atMs ?: nowMs)
         val calmSince = if (hot && lasted < LONGEST_MS) null else calmSinceMs ?: nowMs
         calmSinceMs = calmSince
@@ -59,7 +63,7 @@ class SpikeDetector {
         average = keep * average + (1 - keep) * power
         background = when {
             finished != null && hot -> levelDb
-            levelDb > IGNORED_BELOW_DB -> powerToDb(average).coerceIn(before - DOWN_PER_SECOND * seconds, before + UP_PER_SECOND * seconds)
+            loudDb > IGNORED_BELOW_DB -> powerToDb(average).coerceIn(before - DOWN_PER_SECOND * seconds, before + UP_PER_SECOND * seconds)
             else -> before
         }
         return finished

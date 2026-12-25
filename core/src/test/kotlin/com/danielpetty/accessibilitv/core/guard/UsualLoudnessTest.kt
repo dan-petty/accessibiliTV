@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.audio.powerToDb
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +14,22 @@ class UsualLoudnessTest {
     private fun play(seconds: Int, db: (Int) -> Double) = repeat(seconds * 20) {
         nowMs += 50
         usual.hear(nowMs, db(it / 20))
+    }
+
+    /** Something begins after silence. The loudness of three seconds takes as long to get there. */
+    private fun begin(app: String?, db: Double, turnUpAfter: Int? = null) {
+        usual.newProgramme(app)
+        play(10) { -60.0 }
+        for (seconds in 0..3) {
+            if (seconds == turnUpAfter) usual.turnedUp(4.0)
+            play(1) { db + powerToDb(minOf(1.0, (seconds + 0.5) / 3)) }
+        }
+    }
+
+    private fun quietFilm() {
+        usual.newProgramme("film")
+        play(420) { -8.0 }
+        assertEquals(UsualLoudness.LOWEST_DB, usual.db)
     }
 
     @Test
@@ -63,6 +80,104 @@ class UsualLoudnessTest {
         val before = usual.db
         play(10) { 0.0 }
         assertEquals(before + 0.3, usual.db, 0.1)
+    }
+
+    @Test
+    fun `also when the limits are down as far as they go already`() {
+        quietFilm()
+        usual.newProgramme("other film")
+        play(20) { -8.0 }
+        usual.turnedUp(4.0)
+        play(30) { 5.0 }
+        assertEquals(-5.1, usual.db, 0.1)
+    }
+
+    @Test
+    fun `whoever turns the TV up in the first seconds of a film with quiet voices does not have to do it again`() {
+        for (app in listOf("news", "film")) for (seconds in 0..3) {
+            usual.startOver()
+            begin("news", 0.0)
+            play(60) { 0.0 }
+            begin(app, -8.0, turnUpAfter = seconds)
+            play(1) { -8.0 }
+            assertEquals(-4.0, usual.db, 0.3, "$app after $seconds seconds")
+        }
+    }
+
+    @Test
+    fun `turning the TV up in the first seconds of normal voices changes nothing`() {
+        for (seconds in 0..3) {
+            usual.startOver()
+            begin("news", 0.0, turnUpAfter = seconds)
+            play(5) { 0.0 }
+            assertEquals(0.0, usual.db, 0.2, "after $seconds seconds")
+        }
+    }
+
+    @Test
+    fun `mute does not make quiet voices look loud`() {
+        play(30) { -8.0 }
+        // For a moment, what was heard before the mute counts at the volume after it.
+        play(1) { 30.0 }
+        play(2) { -8.0 }
+        usual.turnedUp(6.0)
+        assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
+    }
+
+    @Test
+    fun `whoever only looks at something else for a while goes on with the same film`() {
+        quietFilm()
+        for ((app, seconds) in listOf("home" to 1, "clips" to 60, "home" to 10)) {
+            usual.newProgramme(app)
+            play(seconds) { 0.0 }
+        }
+        assertTrue(usual.db > -1, "${usual.db}")
+        usual.newProgramme("film")
+        play(5) { -8.0 }
+        assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
+        play(30) { 5.0 }
+        assertEquals(-5.1, usual.db, 0.1, "a loud scene")
+    }
+
+    @Test
+    fun `whoever only looks at a quiet film for a while goes on with normal voices`() {
+        usual.newProgramme("news")
+        play(300) { 0.0 }
+        usual.newProgramme("film")
+        play(20) { -8.0 }
+        usual.turnedUp(8.0)
+        assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
+        usual.newProgramme("news")
+        play(45) { 0.0 }
+        assertEquals(0.0, usual.db, 0.1)
+    }
+
+    @Test
+    fun `an app without a name is no other app`() {
+        quietFilm()
+        for (app in listOf(null, "film")) {
+            usual.newProgramme(app)
+            play(20) { 0.0 }
+        }
+        assertEquals(-4.8, usual.db, 0.1)
+    }
+
+    @Test
+    fun `after a soft opening, normal voices are still back within a minute`() {
+        quietFilm()
+        usual.newProgramme("series")
+        play(240) { -20.0 }
+        play(45) { 0.0 }
+        assertEquals(0.0, usual.db, 0.1)
+    }
+
+    @Test
+    fun `very quiet voices are no soft opening for ever`() {
+        quietFilm()
+        usual.newProgramme("other film")
+        play(420) { -12.0 }
+        play(30) { 5.0 }
+        assertEquals(-5.1, usual.db, 0.1)
     }
 
     @Test
@@ -122,6 +237,32 @@ class UsualLoudnessTest {
         assertEquals(usual.db, usual.latelyDb, "a quiet scene")
         play(30) { 10.0 }
         assertEquals(0.0, usual.latelyDb, "loud sounds are no voices")
+    }
+
+    @Test
+    fun `silence does not make it forget that normal voices are back`() {
+        quietFilm()
+        begin("film", 0.0)
+        play(15) { 0.0 }
+        assertEquals(0.0, usual.latelyDb, 0.5)
+        play(5) { -60.0 }
+        play(1) { -5.0 }
+        assertEquals(0.0, usual.latelyDb, 0.5)
+    }
+
+    @Test
+    fun `in another app, voices count as normal until it is known how loud they are`() {
+        quietFilm()
+        begin("news", 0.0)
+        assertEquals(0.0, usual.latelyDb, 0.1)
+        usual.newProgramme("film")
+        play(1) { -8.0 }
+        assertEquals(usual.db, usual.latelyDb, "that one is known")
+        usual.newProgramme("other film")
+        play(2) { -8.0 }
+        assertEquals(0.0, usual.latelyDb)
+        play(3) { -8.0 }
+        assertEquals(usual.db, usual.latelyDb)
     }
 
     @Test
