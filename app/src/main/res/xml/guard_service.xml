@@ -7,7 +7,6 @@
     android:canRetrieveWindowContent="false"
     android:description="@string/guard_description"
     android:isAccessibilityTool="true"
-    android:notificationTimeout="200"
     android:settingsActivity="com.danielpetty.accessibilitv.ui.MainActivity"
     android:summary="@string/guard_summary"
     tools:targetApi="31" />

@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.guard
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -46,9 +47,7 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        val app = event.packageName?.toString() ?: return
-        val keyboard = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
-        if (app != packageName && app != keyboard && app !in NOT_APPS) loop?.appInFront = app
+        appInFront(event)?.let { loop?.appInFront = it }
     }
 
     override fun onInterrupt() = Unit
@@ -105,8 +104,17 @@ class GuardService : AccessibilityService() {
 
     private companion object {
         const val REPORT_EVERY_MS = 250L
-
-        /** Windows that appear on top of an app, such as the volume bar. */
-        val NOT_APPS = setOf("android", "com.android.systemui")
     }
+}
+
+/** These parts of Android only show something on top of an app. */
+private val NOT_APPS = setOf("android", "com.android.systemui")
+
+/** The app that has come to the front, or null when [event] does not say so. This app itself does not count. */
+internal fun Context.appInFront(event: AccessibilityEvent): String? {
+    // Smaller windows lie on top of an app, such as the volume bar that some makers put on their TVs.
+    if (!event.isFullScreen) return null
+    val app = event.packageName?.toString() ?: return null
+    val keyboard = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
+    return app.takeUnless { it == packageName || it == keyboard || it in NOT_APPS }
 }
