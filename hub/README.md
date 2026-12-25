@@ -14,7 +14,8 @@ When the computer is off, slow or gone, only what it adds is missing.
 - An Intel or AMD processor with AVX2, or a 64-bit ARM processor. Many older Celeron, Pentium and NAS processors have no
   AVX2: `grep -c avx2 /proc/cpuinfo` then shows 0.
 - [Docker Engine](https://docs.docker.com/engine/install/) with its Compose plugin.
-- About 4 GB of free disk space, or 8 GB with the small [language model](#add-a-language-model).
+- About 3 GB of free disk space, or 8 GB with the small [language model](#add-a-language-model).
+- About half a gigabyte of free memory, or 4 GB with the small language model.
 
 A graphics card is not needed, but it makes the subtitles faster. It has to be an NVIDIA RTX 20 or newer in a computer with an
 Intel or AMD processor, and it needs the
@@ -31,19 +32,23 @@ The subtitles are made in pieces of 160 ms. The computer keeps up when it needs 
 | Intel Core i7-11700K, 8 threads | 27 ms | [NVIDIA][nvidia], probably with a program built for exactly this processor |
 | Intel Xeon Platinum 8370C, 4 threads | 58 to 61 ms | [a user][user], with an older version of the program used here |
 | Intel Xeon 6975P-C, 4 virtual processors | 74 ms | this project, on a [machine of GitHub](../.github/workflows/home-server.yml), with exactly what is in this folder |
+| AMD EPYC 7763, 4 virtual processors | 83 ms | this project, in the same way |
+| AMD EPYC 9V45, 4 virtual processors | 85 ms | this project, in the same way |
+| AMD EPYC 9V74, 4 virtual processors | 91 to 99 ms | this project, in the same way |
 
 So four quick processor cores are enough for one TV. Nobody has published figures for an Intel N100, a Raspberry Pi or a NAS.
 Once everything is installed, you can measure your own computer (see [Check](#check)).
 
-The computer in the last line was also asked in the same way as the TV does it. The last word before a pause was there in pale
-letters after at most 0.9 seconds, and for good after 1.0 to 1.5 seconds. With the model for other languages it took up to 1.6
-seconds. A real TV in a real home may take a little longer.
+The computers in the last four lines were also asked in the same way as the TV does it. The last word before a pause was there
+in pale letters after at most 1 second, and for good after 1.0 to 1.6 seconds. The model for other languages is about as fast.
+A real TV in a real home may take a little longer.
 
 In [another test][delay] with a similar model, about 5 of 100 words were wrong in clear speech. With music under the voice it
 was about 9 of 100, but only longer pieces of 560 ms were tried there, so expect no better with the short ones.
 
-To name a loud sound and write down the words in it, the same computer needed 1.5 seconds for 10 seconds of sound. The first
-answer after a start took 4 seconds, because the model is loaded then.
+A name for a loud sound took 0.2 seconds, and the first one after a start took 2 seconds, because the model is loaded then. For
+800 everyday sounds, mixed with speech as it happens on TV, about two of three names were right and one of seven was wrong.
+The rest passed for speech or music, or got no name.
 
 [nvidia]: https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.4.0/BENCHMARK.md
 [user]: https://github.com/NVIDIA/NeMo-Speech.cpp/issues/107
@@ -75,7 +80,7 @@ Then start everything:
 ```
 
 The script makes passwords and keeps them in the file `.env`, which only you can read. It downloads the programs and the two
-models, starts both servers and shows what to enter on the TV. The first run downloads about 2.5 GB, and more for a graphics
+models, starts both servers and shows what to enter on the TV. The first run downloads about 1.3 GB, and more for a graphics
 card. From then on, the servers start whenever Docker starts, which is normally together with the computer.
 
 ## Connect a TV
@@ -120,9 +125,10 @@ no code for the TV, the answer of LocalAI tells why:
 languages. In [the same test][delay], it got about 4 of 100 words wrong with music under the voice, where Nemotron got 9. But its
 words settled later, typically after 0.6 to 1.3 seconds and now and then after several.
 
-It needs an NVIDIA graphics card. On four processor cores, even a small model of Whisper could not keep up, and within a minute
-it was more than 20 seconds behind. It downloads about 10 GB, which take 16 GB on the disk. This project has only tried the
-commands below in that way, with a small model and without a card. The TV and Whisper do understand each other.
+It needs an NVIDIA graphics card. On four processor cores, only the smallest model, `tiny`, kept up: now and then its words came
+five seconds late, and some were wrong or missing. The next larger one, `base`, was more than 20 seconds behind within a minute.
+Whisper downloads about 10 GB, which take 16 GB on the disk. This project has only tried the commands below in that way, with
+these two models and without a card. The TV and Whisper do understand each other.
 
 This starts it in place of Nemotron, with the same password:
 
@@ -146,18 +152,27 @@ docker compose start subtitles
 
 ## Add a language model
 
-accessibiliTV can use a language model that turns your wishes into settings and repairs subtitles. This computer can run one
-too. The TV reaches it with the same address, port and code as the names of sounds.
+accessibiliTV can use a language model that turns your wishes into settings, and that repairs or translates subtitles. This
+computer can run one too. The TV reaches it with the same address, port and code as the names of sounds.
 
 ```sh
 docker compose run --rm localai models install gemma-4-e2b-it-qat-q4_0
 docker compose restart localai
 ```
 
-With a graphics card, take `gemma-4-e4b-it`, which is larger and understands more. Next to the subtitles, it is a tight fit on a
-card with 8 GB. For a short answer, expect roughly 4 seconds from the small model and 12 seconds from the large one on a
-processor, and 1 second from the large one on an RTX 4090. These are estimates from speeds that Google published for another
-program, LiteRT-LM.
+This is what the small model did on three machines of GitHub, with four virtual processors and no graphics card:
+
+- **A wish takes one to two minutes, and it often goes wrong.** The model did what was asked for in 7 of 12 cases. In most of the
+  others, it said that it had changed something although it had not. accessibiliTV then says plainly that nothing was changed,
+  so you can try again, use other words, or change the setting yourself.
+- **Repairing a line of subtitles takes 1.3 to 2.5 seconds**, and the TV waits no longer than 2.5. On the slowest of the three,
+  every fourth line came too late, and nearly every one while it also wrote the subtitles. accessibiliTV then shows the lines as
+  they were heard, and says that the computer is too slow. The model put three or four of 8 misheard lines right, and left the
+  8 correct ones alone.
+- **Translating a line takes about as long.** Of 16 lines, 14 were translated, and 2 stayed in English.
+
+Anything else that keeps the processor busy slows it down a lot. With a graphics card, take `gemma-4-e4b-it`, which is larger
+and understands more. Next to the subtitles, it is a tight fit on a card with 8 GB. This project has not tried it.
 
 Any other server that speaks the OpenAI format works as well. [Ollama](https://ollama.com), for example, answers in the home
 network on port 11434 when it is started with `OLLAMA_HOST=0.0.0.0:11434`. It has no password, so everybody in your home
@@ -200,7 +215,7 @@ programs it only means that their next build takes longer.
 - **Your sound stays at home.** The TV sends it to this computer, and this computer sends it nowhere. It uses the internet to
   download programs and models. LocalAI also looks a few times a day whether its lists of models and engines have changed.
 - **Sound and words are not kept.** LocalAI writes a sound to a temporary file and deletes it after the answer. What stays is
-  its owner account, a list of the connected TVs, and when they asked for words or for the language model, but not what was said.
+  its owner account, a list of the connected TVs, and when and how much they asked, but not what was said.
 - **Others in your home network could listen in.** The sound and the passwords travel through it without encryption. Use this
   only in a network where you trust everybody.
 - **Keep it out of the internet.** Do not forward its ports in your router, and do not put it on a rented server. Docker opens
