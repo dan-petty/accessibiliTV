@@ -1,16 +1,184 @@
 # accessibiliTV
 
-An app for Google TV that holds down sudden loud sounds in videos and advertisements, and writes subtitles over whatever
-is playing. It is made for people who find loud or sudden sound hard to bear.
+accessibiliTV is an app for Google TV that holds down sudden loud sounds in videos and advertisements. It can also write subtitles over whatever is playing. It is made for people who find loud or sudden sound hard to bear.
 
-**Status: being built.** There is no app to install yet. What exists so far is the tested core: loudness measurement,
-the guard that holds sudden sounds down and keeps itself in place, advert hints, subtitle layout, and the rules that stop
-a language model from ever weakening protection by itself.
+![The page "Protection" says that sudden loud sounds are held down](docs/pictures/protection.png)
+
+## What it does
+
+| | |
+| --- | --- |
+| Holds loud sounds down | A limiter sits in the sound path of the TV. It works inside the sound and not after it, and it needs no network |
+| Turns loud advertisements down | They come down close to the level of speech within about two seconds. Some apps show when an advertisement plays. There it is quieter from the start |
+| Gets to know what comes again | Advertisements and jingles repeat. Once it knows one, the TV is turned down shortly before its loud part, and not only when it is loud already. Recognising one takes two to three seconds |
+| Watches itself | When the sound of an app goes past the protection, it says so and turns the TV down for as long |
+| Lists loud moments | When it was, in which app, how loud it was and what was left of it |
+| Writes subtitles | The TV itself understands enough English for the gist. [A computer in your home](hub/README.md) does it far better, and in more languages |
+| Understands wishes | "The adverts in YouTube are too loud." Claude or a language model in your home makes settings out of that. It asks first when something could get louder |
+
+Subtitles and the assistant are off until you switch them on. The rest works from the start. The app never makes anything louder than it was, unless you ask for it.
+
+## How well it works
+
+Ten decibels more sound about twice as loud. This is how far sounds stand out above the speech around them, with the strength "Standard":
+
+| | Without the app | With it |
+| --- | --- | --- |
+| A sudden tone | 23 dB | 1 dB, its first moment 3 to 6 dB |
+| A sudden noise | 22 dB | 4 to 5 dB, its first moment 8 to 10 dB |
+| An advertisement that is 10 dB louder than the film | 10 dB | 4 dB for two seconds, then about 2 dB on average |
+| 2,000 recordings of everyday sounds ([ESC-50](https://github.com/karolpiczak/ESC-50)), loudest 0.4 seconds | 17 dB for half of them, 20 dB at most | 1 dB for half of them, 6 dB at most |
+| The sharpest hundredth of a second in the same recordings | 22 dB for half of them, 29 dB at most | 6 dB for half of them, 8 dB at most |
+
+The first three rows were measured on virtual TVs with Android 10 to 16. The recordings went through a simulation with Android's own sound engine. Nobody has tried the app on a real TV yet, or judged it by ear.
+
+Sounds that come again were tried in a simulation as well, with advertisements made of the same recordings. From the third time on, about three of four loud moments were turned down before they began, and came out about 4 dB quieter still. That leaves out whatever is loud within the first three seconds of an advertisement, because the app has to recognise it first. In twenty hours of programmes, the TV was turned down for nothing about five times, for a few seconds each and almost only in music that repeats itself. Different advertisements with the same music fool the app more often. When it was wrong too often, it only goes on with those sounds that came as expected three times in a row.
+
+## What you need
+
+- A TV, box or stick with Google TV or Android TV, Android 10 or later.
+- Once, for the set-up: a computer in the same network.
+
+## Install it
+
+1. On the TV, open Settings > System > About and press OK seven times on "Android TV OS build". Go back, open "Developer options" and switch on "USB debugging" or "Network debugging".
+2. Find the address of the TV under Settings > Network & Internet. It looks like `192.168.1.50`.
+3. On the computer, install Google's `adb`. On a Mac this is `brew install android-platform-tools`, on Ubuntu `sudo apt install adb`, and on Windows `winget install Google.PlatformTools`.
+4. Then, with the address of your TV:
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/dan-petty/accessibiliTV/main/scripts/setup-tv.sh
+   ```
+
+   ```sh
+   bash setup-tv.sh 192.168.1.50
+   ```
+
+   On Windows, use Git Bash for these two lines. The TV asks whether this computer may connect. Choose "Always allow".
+
+5. Play something in each app that you use for a few minutes. The page "Apps" in accessibiliTV then shows which ones go through the protection.
+
+The script downloads the newest [release](https://github.com/dan-petty/accessibiliTV/releases), installs it, allows what it needs and switches surround sound off, because that goes past the protection. As long as there is no release, it tells you so, and you can take a test version. At its end it lists what works and what does not. Run it again at any time, also to update the app.
+
+### Try a test version
+
+GitHub builds a test version from every change.
+
+1. Open the list of [finished builds](https://github.com/dan-petty/accessibiliTV/actions/workflows/ci.yml?query=event%3Apush+is%3Asuccess), sign in to GitHub and choose the build at the top.
+2. Under "Artifacts", download `accessibilitv-debug` and unpack it.
+3. Install the file:
+
+   ```sh
+   bash setup-tv.sh 192.168.1.50 app-debug.apk
+   ```
+
+A test version cannot be updated. Before you install another one, or a release, remove it with `adb uninstall com.danielpetty.accessibilitv.debug`.
+
+### When something does not work
+
+The page "Set-up" in the app shows what is missing, and so does this:
+
+```sh
+bash setup-tv.sh 192.168.1.50 --check
+```
+
+If that does not help, [open an issue](https://github.com/dan-petty/accessibiliTV/issues). Say which TV and which app it is, and add what this prints while the problem is there:
+
+```sh
+adb shell dumpsys activity service accessibilitv
+```
+
+### Remove it
+
+Uninstall it on the TV under Settings > Apps, like any other app. What the script allowed is gone with it. Only surround sound stays off, until you switch it on again in the sound settings.
+
+## What it cannot do
+
+- **The first instant of a sudden sound still stands out a little.** The app compares everything with the speech in the same programme. It cannot measure how loud it is in your room, and it is no hearing protection.
+- **Some sound goes past it.** Surround sound does, and so do some films in Netflix, the TV's own channels and anything on another HDMI input. The app notices most surround sound and such films, and then turns the TV itself down. With the TV's own channels and other HDMI inputs it often notices nothing. Then nothing is held down, and nothing warns you.
+- **Surround sound has to stay off.** While subtitles are on, films with Dolby or DTS sound may otherwise not start at all.
+- **It cannot turn a soundbar down** when the remote control changes the volume of the soundbar directly.
+- **It has no sure sign for advertisements.** YouTube and Prime Video usually give them away, Netflix, Pluto TV and Tubi do not. There, advertisements are held down like everything else.
+- **Many paid streaming apps keep their sound to themselves.** Android hands out silence then, and there are no subtitles. The app says so. The protection still works.
+- **After the TV restarts, subtitles may need your permission again.** The set-up script takes care of this on most TVs.
+
+## What it may do on the TV
+
+| Permission | What for |
+| --- | --- |
+| Accessibility service | Keeps the protection running and shows subtitles over other apps. It cannot read the screen |
+| Record audio | Android asks for this before it shows how loud the TV is. The app never listens to the room |
+| Access to notifications | Only with it does Android show what other apps say about the thing that they are playing, which gives advertisements away. The notifications themselves are turned away |
+| Change secure settings (`WRITE_SECURE_SETTINGS`) | Switches the protection back on after the TV has dropped it, and surround sound off |
+| Read system reports (`DUMP`) | Shows where Android sends the sound of each app. It covers reports of all parts of Android, and this app reads no other |
+| Hear what other apps play (`PROJECT_MEDIA`) | Only for subtitles, and only while they are on. The same permission would allow it to record the screen, which this app never does. Android 13 and later show a small sign at the top of the screen for as long |
+
+The last three can only be given for good by a computer. The app also works without them, but then you have to check each app yourself, and give your permission for subtitles after every restart.
+
+## What leaves the TV
+
+Nothing, unless you set up a computer in your home or an assistant.
+
+| Who | Gets what |
+| --- | --- |
+| The computer in your home | The sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. Nothing encrypts this inside your network |
+| Claude, if you choose it | Your wishes, your settings, the names of your apps, the list of loud moments, and lines of subtitles that it repairs or translates. Never any sound |
+
+The app is free, and so is everything at home. Anthropic bills your account for what Claude is asked. By our estimate, with the prices of December 2026, a wish costs about 4 cents, and repairing or translating an hour of subtitles less than 10 cents. Wishes go to Claude Opus 5.6 and subtitles to Claude Haiku 5.5, unless you choose other models. Anthropic keeps what Opus 5.6 was sent for 30 days.
+
+Keys and passwords are stored encrypted on the TV. The password for the computer in your home goes there unencrypted, like the sound. You type them on your phone, on a page that the TV itself serves in your home.
+
+Of a loud moment that comes again, the TV keeps a rough outline of pitch and loudness, and no recording. It forgets what has not come for sixty days, and all of it when you switch this off. Nothing of this app goes into Android's backup in the cloud, so a new TV starts with fresh settings.
+
+## How it is built
+
+| Folder | Contents |
+| --- | --- |
+| `core/` | Everything that decides something: loudness, the guard, subtitles, settings, and what an assistant may do. Plain Kotlin that knows nothing of Android |
+| `connect/` | Talks to other computers: Claude, language models and speech servers at home, and the phone |
+| `app/` | The Android app: the guard, the subtitle service and the screens |
+| `hub/` | Sets up the computer in your home |
+| `virtual-tv/` | Tries the app out on a virtual TV and measures what comes out |
+| `scripts/` | Sets a TV up, and makes the key for releases |
+
+The guard runs in a process of its own. It puts Android's own compressor and limiter on everything that the TV mixes, and Android then works inside the sound without any help from the app. Twenty times a second, the guard reads how loud the TV is, steers the limiter and checks that it is still there. If the guard dies, the rest of the app turns the TV down and brings it back.
+
+A language model is never part of this. It can only propose settings, and the app decides what it may change: anything that could let more sound through needs your yes.
 
 ## Test it
 
 You need JDK 21.
 
-```bash
+```sh
 ./gradlew :core:test :connect:test
 ```
+
+With the Android SDK, this also tests the app and draws a picture of each screen into `app/build/pictures`:
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+GitHub does both for every change. Its job "Try it on a virtual TV" installs the app on virtual TVs with different versions of Android, plays speech and loud sounds there, and measures what comes out of Android's mixer with and without the protection.
+
+## Make a release
+
+Run this once, on your own computer. It makes the key that signs every release and gives it to GitHub:
+
+```sh
+scripts/make-release-key.sh
+```
+
+From then on, a tag makes a release:
+
+```sh
+git tag v0.1.0
+```
+
+```sh
+git push origin v0.1.0
+```
+
+## License
+
+[MIT](LICENSE). What others have made is listed in [THIRD_PARTY_NOTICES.md](app/src/main/assets/THIRD_PARTY_NOTICES.md).
