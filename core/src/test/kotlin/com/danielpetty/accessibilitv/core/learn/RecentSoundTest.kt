@@ -30,5 +30,15 @@ class RecentSoundTest {
         assertEquals(0, RecentSound().between(0, 1_000).size)
     }
 
+    @Test
+    fun `nothing is left of what was heard before the TV slept`() {
+        val sound = RecentSound()
+        play(sound, 0, 5_000)
+        assertEquals(1_000, sound.between(4_000, 5_000).size / 16)
+        // It sleeps for a few seconds, and the recording runs again.
+        play(sound, 9_000, 9_500)
+        assertEquals(9_000 to 9_499, sound.between(8_000, 9_500).let { it.first() to it.last() })
+    }
+
     private infix fun Short.to(other: Short) = Pair(this, other)
 }

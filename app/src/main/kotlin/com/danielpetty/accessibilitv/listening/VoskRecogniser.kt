@@ -26,23 +26,22 @@ class VoskRecogniser(context: Context) : Recogniser {
         // A film must not stutter for its subtitles, so this thread steps back a little.
         Process.setThreadPriority(BEHIND_OTHERS)
         LibVosk.setLogLevel(LogLevel.WARNINGS)
-        model = unpackedModel(context)
-        recogniser = Recognizer(model, 16_000f)
-    }
-
-    /** Throws when there is no room for it. Vosk itself would go on until storage is full, and leave it like that. */
-    private fun unpackedModel(context: Context): Model {
         val storage = context.getExternalFilesDir(null) ?: throw IOException("There is no storage")
         val folder = File(storage, FOLDER)
         // Vosk writes this file last. After an accident it is missing or empty, and then the copy takes room and is good for nothing.
         if (File(folder, "$MODEL/uuid").length() == 0L) {
             folder.deleteRecursively()
+            // Vosk itself would go on until storage is full, and leave it like that.
             if (storage.usableSpace < ROOM_NEEDED) throw IOException("There is no room")
         }
-        return try {
-            Model(StorageService.sync(context, MODEL, FOLDER))
+        var loaded: Model? = null
+        try {
+            loaded = Model(StorageService.sync(context, MODEL, FOLDER))
+            recogniser = Recognizer(loaded, 16_000f)
+            model = loaded
         } catch (e: IOException) {
-            // Next time it begins with a clean copy.
+            // Something in the copy is damaged, so the next attempt begins with a new one.
+            loaded?.close()
             folder.deleteRecursively()
             throw e
         }
