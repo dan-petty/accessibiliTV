@@ -14,11 +14,12 @@ When the computer is off, slow or gone, only what it adds is missing.
 - An Intel or AMD processor with AVX2, or a 64-bit ARM processor. Many older Celeron, Pentium and NAS processors have no
   AVX2: `grep -c avx2 /proc/cpuinfo` then shows 0.
 - [Docker Engine](https://docs.docker.com/engine/install/) with its Compose plugin.
-- About 20 GB of free disk space. This is a cautious guess. The two models take 1.8 GB of it.
+- About 4 GB of free disk space, or 8 GB with the small [language model](#add-a-language-model).
 
 A graphics card is not needed, but it makes the subtitles faster. It has to be an NVIDIA RTX 20 or newer in a computer with an
 Intel or AMD processor, and it needs the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+The programs for it are much larger. 20 GB of free disk space should be enough then, but that is a guess.
 
 ### Is the computer fast enough?
 
@@ -29,24 +30,24 @@ The subtitles are made in pieces of 160 ms. The computer keeps up when it needs 
 | NVIDIA RTX 4090 | 2.3 ms | [NVIDIA][nvidia] |
 | Intel Core i7-11700K, 8 threads | 27 ms | [NVIDIA][nvidia], probably with a program built for exactly this processor |
 | Intel Xeon Platinum 8370C, 4 threads | 58 to 61 ms | [a user][user], with an older version of the program used here |
+| Intel Xeon 6975P-C, 4 virtual processors | 74 ms | this project, on a [machine of GitHub](../.github/workflows/home-server.yml), with exactly what is in this folder |
 
 So four quick processor cores are enough for one TV. Nobody has published figures for an Intel N100, a Raspberry Pi or a NAS.
 Once everything is installed, you can measure your own computer (see [Check](#check)).
 
-A word appears on the screen about 0.7 seconds after it was spoken, and sometimes after more than a second. That is what
-[another project][delay] measured with a similar model on an RTX 3090. Nobody has measured it on a TV yet. In the same test,
-about 5 of 100 words were wrong in clear speech. With music under the voice it was about 9 of 100, but only longer pieces of
-560 ms were tried there, so expect no better with the short ones.
+The computer in the last line was also asked in the same way as the TV does it. The last word before a pause was there in pale
+letters after at most 0.9 seconds, and for good after 1.0 to 1.5 seconds. With the model for other languages it took up to 1.6
+seconds. A real TV in a real home may take a little longer.
 
-To name a loud sound and write down the words in it, a quick processor needs well under a second. For 10 seconds of sound,
-others measured 0.1 seconds [for the name][sounds] and 0.3 seconds [for the words][words]. The first answer after a start takes
-longer, because the model is loaded then.
+In [another test][delay] with a similar model, about 5 of 100 words were wrong in clear speech. With music under the voice it
+was about 9 of 100, but only longer pieces of 560 ms were tried there, so expect no better with the short ones.
+
+To name a loud sound and write down the words in it, the same computer needed 1.5 seconds for 10 seconds of sound. The first
+answer after a start took 4 seconds, because the model is loaded then.
 
 [nvidia]: https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.4.0/BENCHMARK.md
 [user]: https://github.com/NVIDIA/NeMo-Speech.cpp/issues/107
 [delay]: https://github.com/tucktuckg00se/MULTI/blob/e186a05c4d0e85f66f48394f70e3a66732896388/docs/m0/findings/S4-streaming-asr.md
-[sounds]: https://github.com/mudler/ced.cpp/blob/736a4ee46a31d4ff38b41add65ce0f2cf1aaa05f/README.md
-[words]: https://github.com/mudler/parakeet.cpp/blob/01abde80dd018570f7590bf59fcb46a495e8c0c2/benchmarks/BENCHMARK.md
 
 ## Start
 
@@ -74,8 +75,8 @@ Then start everything:
 ```
 
 The script makes passwords and keeps them in the file `.env`, which only you can read. It downloads the programs and the two
-models, starts both servers and shows what to enter on the TV. The first run takes a while, because it downloads several
-gigabytes. From then on, the servers start whenever Docker starts, which is normally together with the computer.
+models, starts both servers and shows what to enter on the TV. The first run downloads about 2.5 GB, and more for a graphics
+card. From then on, the servers start whenever Docker starts, which is normally together with the computer.
 
 ## Connect a TV
 
@@ -117,8 +118,11 @@ no code for the TV, the answer of LocalAI tells why:
 
 [WhisperLiveKit](https://github.com/QuentinFuxa/WhisperLiveKit) makes the subtitles with Whisper, which knows about a hundred
 languages. In [the same test][delay], it got about 4 of 100 words wrong with music under the voice, where Nemotron got 9. But its
-words settled later, typically after 0.6 to 1.3 seconds and now and then after several. It needs an NVIDIA graphics card, and it
-downloads about 10 GB. Nobody has tried these commands with the TV yet.
+words settled later, typically after 0.6 to 1.3 seconds and now and then after several.
+
+It needs an NVIDIA graphics card. On four processor cores, even a small model of Whisper could not keep up, and within a minute
+it was more than 20 seconds behind. It downloads about 10 GB, which take 16 GB on the disk. This project has only tried the
+commands below in that way, with a small model and without a card. The TV and Whisper do understand each other.
 
 This starts it in place of Nemotron, with the same password:
 
