@@ -377,7 +377,8 @@ class ScreensTest : RemoteControl() {
         show { AboutPage("1.0", onNotices = {}) }
         press(Key.Tab)
         picture("about")
-        press(Key.DirectionDown, times = 7)
+        press(Key.DirectionDown, times = 8)
+        focused().assertTextContains("Licences", substring = true)
         picture("about-end")
     }
 }

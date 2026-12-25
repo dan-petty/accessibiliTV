@@ -5,8 +5,11 @@ import android.os.Looper
 import android.os.Messenger
 import android.os.PowerManager
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.link.FromGuard
+import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.link.sendText
+import com.danielpetty.accessibilitv.link.text
 import com.danielpetty.accessibilitv.storage.AppFiles
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -23,15 +26,17 @@ import java.time.Duration
 @Config(sdk = [34])
 class KeeperServiceTest {
     private val context = RuntimeEnvironment.getApplication()
+    private val note = AppFiles(context).keeperNote
     private val keeper = Messenger(Robolectric.buildService(KeeperService::class.java).create().get().onBind(null))
-    private val guard = Messenger(Handler(Looper.getMainLooper()))
+    private val told = mutableListOf<ToGuard>()
+    private val guard = Messenger(Handler(Looper.getMainLooper()) { message -> told.add(ToGuard.decode(message.text!!)) })
 
     private fun say(message: FromGuard) = keeper.sendText(message.encode(), answerTo = guard)
 
     /** The keeper works on a thread of its own. */
     private fun assertWanted(wanted: Boolean, why: String) {
-        repeat(100) { if (AppFiles(context).keeperNote.read().guardWanted != wanted) Thread.sleep(50) }
-        assertEquals(why, wanted, AppFiles(context).keeperNote.read().guardWanted)
+        repeat(100) { if (note.read().guardWanted != wanted) Thread.sleep(50) }
+        assertEquals(why, wanted, note.read().guardWanted)
     }
 
     private fun guardStops(isWanted: Boolean, why: String) {
@@ -50,5 +55,19 @@ class KeeperServiceTest {
         guardStops(isWanted = false, "somebody has switched it off")
         shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
         guardStops(isWanted = true, "nobody can do that while the TV sleeps")
+    }
+
+    @Test
+    fun `a volume that the watch has turned down goes to the guard, which brings it back`() {
+        guardStops(isWanted = true, "a TV that has just started did that by itself")
+        val lowered = mapOf("TV speakers" to LoweredVolume(from = 10, to = 6))
+        note.write(note.read().copy(turnedDown = lowered))
+        say(FromGuard.Status(GuardStatus()))
+        repeat(100) {
+            if (note.read().turnedDown.isNotEmpty()) Thread.sleep(50)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(ToGuard.TakeOver(lowered)), told)
+        assertEquals(emptyMap<String, LoweredVolume>(), note.read().turnedDown)
     }
 }

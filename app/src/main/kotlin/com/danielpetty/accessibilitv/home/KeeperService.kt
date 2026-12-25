@@ -120,6 +120,8 @@ class KeeperService : Service() {
         } catch (e: RemoteException) {
             return guardLost()
         }
+        // [GuardWatch] may have turned the TV down since this service has read its note.
+        note = note.copy(turnedDown = files.keeperNote.read().turnedDown + note.turnedDown)
         if (note.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(note.turnedDown))
         keep(note.copy(guardWanted = true, turnedDown = emptyMap()))
         GuardWatch(applicationContext).start()
