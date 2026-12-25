@@ -173,6 +173,7 @@ class GuardLoop(
             device = output.device,
             speech = nowMs - speechMs < SPEECH_LASTS_MS,
             minuteOfDay = minuteOfDay,
+            awake = power.isInteractive,
         )
         volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)
@@ -180,7 +181,7 @@ class GuardLoop(
         onStatus(status)
         return when {
             nowMs < busyUntilMs -> GuardController.TICK_MS
-            power.isInteractive -> IDLE_PAUSE_MS
+            tv.awake -> IDLE_PAUSE_MS
             else -> ASLEEP_PAUSE_MS
         }
     }

@@ -479,8 +479,8 @@ class GuardEngineTest {
     }
 
     @Test
-    fun `the output check makes way for a film and for the remote`() {
-        for (disturb in listOf<FakeTv.() -> Unit>({ soundDb = speechDb }, { choose(12) }, { choose(17) })) for (after in listOf(6.0, 7.0, 10.5)) {
+    fun `the output check makes way for a film, for the remote and for standby`() {
+        for (disturb in listOf<FakeTv.() -> Unit>({ soundDb = speechDb }, { choose(12) }, { choose(17) }, { awake = false })) for (after in listOf(6.0, 7.0, 10.5)) {
             val tv = FakeTv()
             tv.run(after)
             assertNotNull(tv.toneDb)
@@ -490,6 +490,16 @@ class GuardEngineTest {
             assertEquals(tv.chosen, tv.step)
             assertTrue(tv.saved.outputs.isEmpty())
         }
+    }
+
+    @Test
+    fun `no test tone plays in standby`() {
+        val tv = FakeTv().apply { awake = false }
+        tv.run(600.0) { assertNull(tv.toneDb) }
+        tv.awake = true
+        tv.run(4.0) { assertNull(tv.toneDb, "first the TV gets a moment to wake up") }
+        tv.run(20.0)
+        assertTrue(tv.saved.outputs.getValue("HDMI").heard)
     }
 
     /** How often the menus click while somebody walks through them, in milliseconds. */
@@ -531,6 +541,19 @@ class GuardEngineTest {
             if (traits?.heard == true) found++
         }
         assertTrue(found > 50, "it still finds something out in $found cases")
+    }
+
+    @Test
+    fun `clicks that have spoiled every try do not leave an output unknown for good`() {
+        repeat(20) { seed ->
+            val tv = FakeTv(chosenStep = 12).apply { volumePlace = headphones }
+            tv.browse(600.0, slow, Random(seed))
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            tv.soundDb = null
+            tv.run(60.0)
+            assertEquals(OutputTraits(headphones, heard = true), tv.saved.outputs["HDMI"], "seed $seed")
+        }
     }
 
     @Test
@@ -592,6 +615,26 @@ class GuardEngineTest {
         tv.run(10.0)
         val speech = tv.roomDb(speechDb)
         assertTrue(tv.roomDb(speechDb + 22) < speech + 10, "a loud sound is held down again")
+    }
+
+    @Test
+    fun `headphones that say late that they set the volume themselves do not stay too quiet`() {
+        for (late in listOf(1.0, 1.6, 3.0, 5.0, 8.0)) {
+            val tv = FakeTv(GuardMemory(outputs = known + ("Bluetooth" to OutputTraits(headphones, heard = true))), chosenStep = 12).apply {
+                reports = true
+                soundDb = speechDb
+            }
+            tv.run(60.0)
+            tv.output = "Bluetooth"
+            tv.mixer = 1
+            val before = tv.questions
+            tv.run(late)
+            tv.volumePlace = headphones
+            tv.run(30.0)
+            assertEquals(speechDb + tv.dbOfStep(12), tv.roomDb(speechDb), 2.0, "$late s late")
+            tv.run(600.0)
+            assertTrue(tv.questions - before <= 6, "${tv.questions - before} questions")
+        }
     }
 
     @Test
@@ -659,6 +702,41 @@ class GuardEngineTest {
         assertEquals(Coverage.BYPASSED, tv.status.coverage)
         assertEquals(false, tv.saved.goesThrough("film", "HDMI"))
         assertEquals(mapOf("film@HDMI" to false), tv.saved.soundChecks)
+    }
+
+    @Test
+    fun `a sound check that is repeated counts more than the one before`() {
+        for (deaf in listOf(false, true)) {
+            val tv = playing { refusesMeter = deaf }
+            tv.run(1.0)
+            for (wentQuiet in listOf(false, true, false, true)) {
+                tv.engine.startSoundCheck("film", tv.nowMs)
+                tv.run(1.0)
+                tv.engine.answerSoundCheck(wentQuiet)
+                tv.run(5.0)
+                assertEquals(if (wentQuiet) 15 else 12, tv.step, if (deaf) "without a meter" else "with a meter")
+            }
+        }
+    }
+
+    @Test
+    fun `without a meter, what was said about one video does not count for the next one`() {
+        val tv = playing {
+            refusesMeter = true
+            tunnelled = true
+        }
+        tv.run(10.0)
+        assertEquals(Coverage.BYPASSED, tv.status.coverage)
+        assertEquals(12, tv.step)
+        val sound = tv.soundDb
+        tv.soundDb = null
+        tv.tunnelled = false
+        tv.run(5.0)
+        assertEquals(12, tv.step, "a pause is no reason to go back up")
+        tv.soundDb = sound
+        tv.run(5.0)
+        assertEquals(Coverage.LIMITER_ONLY, tv.status.coverage)
+        assertEquals(15, tv.step)
     }
 
     @Test
@@ -749,6 +827,20 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `headphones that are muted for a while are not taken for an app that goes its own way`() {
+        val tv = FakeTv(GuardMemory(outputs = mapOf("HDMI" to OutputTraits(headphones, heard = true)))).apply {
+            volumePlace = headphones
+            soundDb = speechDb
+        }
+        tv.run(10.0)
+        tv.pressMute()
+        tv.run(60.0) { if (tv.nowMs > 10_100) assertEquals(Coverage.READY, tv.status.coverage) }
+        tv.pressMute()
+        tv.run(5.0) { assertEquals(15, tv.step) }
+        assertEquals(Coverage.PROTECTED, tv.status.coverage)
+    }
+
+    @Test
     fun `mute in the middle of a step does not silence the TV for good`() {
         val tv = playing { bypasses = true }
         tv.run(10.0)
@@ -827,6 +919,42 @@ class GuardEngineTest {
                 assertEquals(Coverage.BYPASSED, tv.status.coverage)
             }
         }
+    }
+
+    @Test
+    fun `keys that are pressed while a film starts do not hide that it goes past`() {
+        for (gapMs in listOf(150, 350, 700, 1_500)) {
+            val tv = playing { bypasses = true }
+            tv.run(60.0) {
+                if (tv.nowMs % gapMs < GuardController.TICK_MS) tv.clicksMs += tv.nowMs
+                if (tv.nowMs > 6_000) assertEquals(Coverage.BYPASSED, tv.status.coverage, "a key every $gapMs ms")
+            }
+            assertEquals(12, tv.step)
+        }
+    }
+
+    @Test
+    fun `a panel that opens over a film that goes past does not turn it back up`() {
+        val tv = playing { bypasses = true }
+        tv.run(10.0)
+        for (app in listOf("settings", "film", "settings", "film")) {
+            tv.app = app
+            tv.clicksMs += tv.nowMs + 50
+            tv.run(10.0) { assertEquals(12, tv.step) }
+        }
+    }
+
+    @Test
+    fun `a game with long silences between its sounds is left alone in the end`() {
+        val tv = playing()
+        fun play(seconds: Double, each: () -> Unit) = tv.run(seconds) {
+            tv.soundDb = if (tv.nowMs % 6_800 in 5_000..<5_800) speechDb else -200.0
+            each()
+        }
+        var turnedDown = false
+        play(60.0) { turnedDown = turnedDown || tv.step < 15 }
+        assertTrue(turnedDown, "at first it looks like a film that goes past")
+        play(600.0) { assertEquals(15, tv.step) }
     }
 
     @Test

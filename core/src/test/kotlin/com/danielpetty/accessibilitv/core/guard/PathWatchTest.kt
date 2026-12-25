@@ -2,9 +2,11 @@ package com.danielpetty.accessibilitv.core.guard
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PathWatchTest {
     private val fine = PathSigns(effectWorks = true, playing = true, meterWorks = true, levelDb = -30.0)
+    private val nothing = fine.copy(levelDb = -96.0)
 
     @Test
     fun `sound at the meter means protected`() {
@@ -14,7 +16,6 @@ class PathWatchTest {
     @Test
     fun `an app that plays while the meter stays at nothing is reported as bypassed after a moment`() {
         val watch = PathWatch()
-        val nothing = fine.copy(levelDb = -96.0)
         assertEquals(Coverage.READY, watch.update(nothing, 0))
         assertEquals(Coverage.READY, watch.update(nothing, PathWatch.MISSING_MS - 1))
         assertEquals(Coverage.BYPASSED, watch.update(nothing, PathWatch.MISSING_MS))
@@ -22,15 +23,33 @@ class PathWatchTest {
 
     /** After an app has sent its sound past the guard, until 10 seconds. */
     private fun past() = PathWatch().apply {
-        for (ms in 0L..10_000L step 50) update(fine.copy(levelDb = -96.0), ms)
+        for (ms in 0L..10_000L step 50) update(nothing, ms)
     }
 
     @Test
     fun `a click in a menu does not make up for a film that goes past`() {
         val watch = past()
         for (ms in 10_050L..60_000L step 50) {
-            val click = ms % 1_000 < 550
-            assertEquals(Coverage.BYPASSED, watch.update(if (click) fine else fine.copy(levelDb = -96.0), ms))
+            val click = fine.copy(onlyClicks = true).takeIf { ms % 1_000 < 550 }
+            assertEquals(Coverage.BYPASSED, watch.update(click ?: nothing, ms))
+        }
+    }
+
+    @Test
+    fun `neither does a chime now and then`() {
+        val watch = past()
+        for (ms in 10_050L..7_200_000L step 50) assertEquals(Coverage.BYPASSED, watch.update(if (ms % 60_000 < 1_500) fine else nothing, ms))
+    }
+
+    @Test
+    fun `short sounds with long silences between them show in the end that a game comes through`() {
+        for (soundMs in listOf(700, 1_200, 1_800)) {
+            val watch = PathWatch()
+            fun play(untilMs: Long, from: Long) = (from..untilMs step 50).count { watch.update(if (it % 6_300 < soundMs) fine else nothing, it) == Coverage.BYPASSED }
+            assertTrue(play(40_000, 0) > 0, "at first it looks like an app that goes past")
+            assertEquals(0, play(3_600_000, 40_050), "after that, silences of this length are nothing new")
+            watch.newSound()
+            assertTrue(play(3_610_000, 3_600_050) > 0, "something else may well go past")
         }
     }
 
@@ -38,15 +57,25 @@ class PathWatchTest {
     fun `neither do the clicks of someone who holds an arrow key`() {
         val watch = past()
         for (ms in 10_050L..60_000L step 50) assertEquals(Coverage.BYPASSED, watch.update(fine.copy(onlyClicks = true), ms))
-        assertEquals(Coverage.PROTECTED, PathWatch().update(fine.copy(onlyClicks = true), 0), "for an app that has done nothing yet, any sound is good news")
+    }
+
+    @Test
+    fun `clicks do not make up for a film that has not been heard yet`() {
+        val clicks = fine.copy(onlyClicks = true)
+        val watch = PathWatch()
+        assertEquals(Coverage.READY, watch.update(clicks, 0))
+        assertEquals(Coverage.BYPASSED, watch.update(clicks, PathWatch.MISSING_MS))
+        val heard = PathWatch()
+        heard.update(fine, 0)
+        for (ms in 50L..60_000L step 50) assertEquals(Coverage.PROTECTED, heard.update(clicks, ms), "quiet scenes are nothing new for a film that comes through")
     }
 
     @Test
     fun `sound that goes on, and the word of Android, show that an app comes through again`() {
         val byEar = past()
         assertEquals(Coverage.BYPASSED, byEar.update(fine, 10_050))
-        assertEquals(Coverage.BYPASSED, byEar.update(fine, 10_000 + PathWatch.PROOF_MS))
-        assertEquals(Coverage.PROTECTED, byEar.update(fine, 10_050 + PathWatch.PROOF_MS))
+        assertEquals(Coverage.BYPASSED, byEar.update(fine, 9_950 + PathWatch.PROOF_MS))
+        assertEquals(Coverage.PROTECTED, byEar.update(fine, 10_000 + PathWatch.PROOF_MS))
         assertEquals(Coverage.PROTECTED, past().update(fine.copy(path = SoundPath.GUARDED), 10_050))
         assertEquals(Coverage.PROTECTED, past().apply { startOver() }.update(fine, 10_050), "another app has done nothing yet")
     }
@@ -54,8 +83,8 @@ class PathWatchTest {
     @Test
     fun `neither a pause nor a lost meter shows that an app comes through again`() {
         val watch = past()
-        assertEquals(Coverage.READY, watch.update(fine.copy(levelDb = -96.0, playing = false), 10_050))
-        assertEquals(Coverage.BYPASSED, watch.update(fine.copy(levelDb = -96.0), 10_100))
+        assertEquals(Coverage.READY, watch.update(nothing.copy(playing = false), 10_050))
+        assertEquals(Coverage.BYPASSED, watch.update(nothing, 10_100))
         val deaf = fine.copy(meterWorks = false, levelDb = null)
         assertEquals(Coverage.BYPASSED, watch.update(deaf, 10_150))
         assertEquals(Coverage.BYPASSED, watch.update(deaf, 600_000))
@@ -65,9 +94,9 @@ class PathWatchTest {
     @Test
     fun `a pause does not count as missing sound`() {
         val watch = PathWatch()
-        watch.update(fine.copy(levelDb = -96.0), 0)
-        assertEquals(Coverage.READY, watch.update(fine.copy(levelDb = -96.0, playing = false), 60_000))
-        assertEquals(Coverage.READY, watch.update(fine.copy(levelDb = -96.0), 60_050))
+        watch.update(nothing, 0)
+        assertEquals(Coverage.READY, watch.update(nothing.copy(playing = false), 60_000))
+        assertEquals(Coverage.READY, watch.update(nothing, 60_050))
     }
 
     @Test
@@ -80,7 +109,7 @@ class PathWatchTest {
     @Test
     fun `silence is just silence when Android says that the sound goes through the guard`() {
         val watch = PathWatch()
-        val silent = fine.copy(levelDb = -96.0, path = SoundPath.GUARDED)
+        val silent = nothing.copy(path = SoundPath.GUARDED)
         watch.update(silent, 0)
         assertEquals(Coverage.READY, watch.update(silent, 600_000))
     }
@@ -88,7 +117,6 @@ class PathWatchTest {
     @Test
     fun `replacing effect and meter does not change anything by itself`() {
         val fresh = fine.copy(levelDb = null)
-        val nothing = fine.copy(levelDb = -96.0)
         val watch = PathWatch()
         assertEquals(Coverage.READY, watch.update(fresh, 0))
         watch.update(fine, 50)

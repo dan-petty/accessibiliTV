@@ -25,6 +25,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var bypasses = false
     var tunnelled = false
 
+    /** False in standby. */
+    var awake = true
+
     /** The app wants its sound tied to the picture, but does not get that. */
     var wantsTunnel = false
 
@@ -169,6 +172,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
 
         private fun atMeter(average: Double): Double {
+            // Android mutes in its mixer, also where the volume is applied later.
+            if (muted && volumePlace != VolumePlace.ELSEWHERE) return Double.NEGATIVE_INFINITY
             var level = average
             if (volumePlace == VolumePlace.BEFORE_EFFECT) level += volume.dbOf(volume.step)
             val held = setting
@@ -280,7 +285,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             answers -= due.toSet()
             due.forEach { it.second() }
             each()
-            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output, device)
+            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output, device, awake = awake)
             try {
                 volume.startTick(tv.device)
                 status = engine.tick(nowMs, tv, settings)

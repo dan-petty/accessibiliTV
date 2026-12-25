@@ -83,4 +83,6 @@ data class TvState(
     /** Someone has spoken in the last few seconds. Only known while subtitles are being made. */
     val speech: Boolean = false,
     val minuteOfDay: Int = 12 * 60,
+    /** False in standby. Not even a tone that nobody hears may play then, because it could wake a soundbar. */
+    val awake: Boolean = true,
 )

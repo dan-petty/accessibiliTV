@@ -37,7 +37,9 @@ class GuardEngine(
     private var gainsSavedMs = 0L
     private var output: String? = null
     private var device = ""
+    private var outputSinceMs = 0L
     private var app: String? = null
+    private var wasTunnelled = false
     private var idleSinceMs: Long? = null
 
     // The effect.
@@ -125,6 +127,7 @@ class GuardEngine(
     /** Something has started to play. */
     fun playerStarted(nowMs: Long) {
         controller.newSound(nowMs)
+        watch.newSound()
         lookedFor = null
     }
 
@@ -148,6 +151,7 @@ class GuardEngine(
         val key = GuardMemory.checkKey(soundCheck?.app ?: return, output.orEmpty())
         keep { it.copy(soundChecks = it.soundChecks + (key to wentQuiet)) }
         soundCheck = null
+        watch.startOver()
     }
 
     fun cancelSoundCheck() {
@@ -257,6 +261,7 @@ class GuardEngine(
             keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
             if (tv.device != device) settled = false
             if (output != null) outputsChanged(nowMs)
+            outputSinceMs = nowMs
             output = tv.output
             device = tv.device
         }
@@ -266,8 +271,13 @@ class GuardEngine(
             finder.startOver()
             watch.startOver()
         }
+        if (tv.playing) {
+            // What the player before this one has said about its sound is over with it.
+            if (wasTunnelled && !tv.tunnelled) watch.startOver()
+            wasTunnelled = tv.tunnelled
+        }
         // Nothing plays while someone walks through the menus either, but the clicks can be heard.
-        val quiet = !tv.playing && (level == null || hearsNothing())
+        val quiet = tv.awake && !tv.playing && (level == null || hearsNothing())
         idleSinceMs = if (quiet) idleSinceMs ?: nowMs else null
     }
 
@@ -348,8 +358,8 @@ class GuardEngine(
 
     private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb - it > CLICK_DB }
 
-    /** The volume is so low that quiet sound disappears on its way to the meter. */
-    private fun isFaint() = aheadOfMeterDb <= FAINT_DB
+    /** The volume is so low that quiet sound disappears on its way to the meter, or the TV is muted. */
+    private fun isFaint() = seenStep == 0 || aheadOfMeterDb <= FAINT_DB
 
     // ---- The way that sound takes
 
@@ -491,6 +501,8 @@ class GuardEngine(
             else -> return
         }
         saidAhead[output] = isAhead
+        // Headphones that have just connected may tell Android a little later that they set the volume themselves.
+        if (askedMs - outputSinceMs < NEW_OUTPUT_MS) finder.askAgain(askedMs)
         val traits = traitsOf(output)
         val corrected = traits.where(isAhead)
         if (corrected == traits) return
@@ -566,15 +578,17 @@ class GuardEngine(
     private fun runOutputCheck(step: Int, tv: TvState, nowMs: Long): Double {
         val running = outputCheck
         if (running == null) {
+            // Clicks can spoil every try. After the next film there is another chance.
+            if (tv.playing) outputCheckTries = 0
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && !keeper.isLowered && step > 1
-            if (idle && ready && tv.output !in checkedOutputs) startOutputCheck(step, nowMs)
+            if (idle && ready && tv.output !in checkedOutputs && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, nowMs)
             return 0.0
         }
         val elapsed = nowMs - running.startMs
         val part = running.check.step(elapsed)
-        // Someone who starts a film or presses a volume key comes first. The check can wait, and does not lose a try.
-        val interrupted = tv.playing || step != running.expected
+        // Someone who starts a film or presses a key comes first. The check can wait, and does not lose a try.
+        val interrupted = tv.playing || !tv.awake || step != running.expected
         if (interrupted) outputCheckTries--
         val disturbed = interrupted || generation != running.generation || part == null && !effect.answers()
         if (disturbed || part == null) {
@@ -600,7 +614,7 @@ class GuardEngine(
         // Effect and meter may sit on the wrong output, and this is the best moment to build them again: nothing plays.
         if (result == null) buildAgain(nowMs)
         shownBefore = result ?: shownBefore
-        if (isSure || isLast) checkedOutputs += output
+        if (isSure) checkedOutputs += output
         return if (isSure) result else check.guess.takeIf { isLast && output !in memory.outputs }
     }
 
@@ -671,6 +685,9 @@ class GuardEngine(
 
         /** After this long, a new volume has reached the sound for certain. */
         const val CHANGED_MS = 500L
+
+        /** By then, everything that connects has said what it can do. */
+        const val NEW_OUTPUT_MS = 10_000L
 
         /** Android rounds what it says. */
         const val SAME_DB = 1.5
