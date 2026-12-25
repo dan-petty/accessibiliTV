@@ -52,7 +52,7 @@ class ScreensTest : RemoteControl() {
 
         focus("Apps")
         focus("Set-up")
-        rule.onNodeWithText("4. Turn surround sound off").assertExists()
+        rule.onNodeWithText("1. Switch the protection on").assertExists()
 
         press(Key.DirectionRight)
         focused().assertTextContains("1. Switch the protection on", substring = true)
