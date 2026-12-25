@@ -1,11 +1,11 @@
 package com.danielpetty.accessibilitv.home
 
 import android.media.AudioManager
+import android.os.Binder
 import android.os.IBinder
-import android.os.IMessenger
-import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Parcel
 import android.os.PowerManager
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
@@ -35,12 +35,15 @@ class KeeperServiceTest {
     private val keeper = Messenger(service.onBind(null))
     private var guard = PretendGuard()
 
-    private class PretendGuard : IMessenger.Stub() {
+    /** What the keeper sees of a guard in another process. */
+    private class PretendGuard : Binder() {
         val told = CopyOnWriteArrayList<ToGuard>()
         private var heir: IBinder.DeathRecipient? = null
 
-        override fun send(message: Message) {
-            told += ToGuard.decode(message.text!!)
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            data.enforceInterface("android.os.IMessenger")
+            told += ToGuard.decode(data.readTypedObject(Message.CREATOR)!!.text!!)
+            return true
         }
 
         override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) {
