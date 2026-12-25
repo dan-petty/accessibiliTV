@@ -360,6 +360,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (step == 0) timesMuted++
             muted = step == 0
             mutedByPerson = false
+            asked()
         }
 
         private fun tellSoundbar(change: Int) {
