@@ -1526,6 +1526,36 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `headphones that connect while the guard dies do not get the volume of the TV`() {
+        for (wasMuted in listOf(false, true)) {
+            val tv = playing { nameLateMs = 200 }
+            tv.output = "Bluetooth"
+            tv.run(1.0)
+            tv.choose(4)
+            tv.run(3.0)
+            tv.output = "HDMI"
+            tv.run(3.0)
+            var hasDied = false
+            val diesNow = {
+                hasDied = true
+                tv.output = "Bluetooth"
+                val lowered = tv.turnDownWithoutGuard()
+                assertFalse(tv.muted)
+                assertTrue(tv.step in 1..3, "the headphones were at 4 and are at ${tv.step}")
+                assertTrue("HDMI" !in lowered, "the TV was not turned down")
+            }
+            if (wasMuted) {
+                tv.killEffect()
+                tv.duringSilence = diesNow
+                tv.run(1.2)
+            } else {
+                diesNow()
+            }
+            assertTrue(hasDied)
+        }
+    }
+
+    @Test
     fun `a TV that is turned down already is not turned down twice`() {
         val tv = playing { bypasses = true }
         tv.run(10.0)
@@ -1771,7 +1801,10 @@ class GuardEngineTest {
                         tv.volumeLateMs = 0
                         tv.output = listOf("HDMI", "Bluetooth").random(random)
                     }
-                    15 -> tv.restartGuard { tv.turnDownWithoutGuard() }
+                    15 -> {
+                        tv.volumeLateMs = 0
+                        tv.restartGuard { tv.turnDownWithoutGuard() }
+                    }
                     16 -> tv.reports = !tv.reports
                     17 -> tv.tunnelled = !tv.tunnelled
                     18 -> tv.mixer = random.nextInt(3)

@@ -1,6 +1,5 @@
 package com.danielpetty.accessibilitv.home
 
-import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
@@ -20,14 +19,15 @@ import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.guard.Outputs
+import com.danielpetty.accessibilitv.guard.playThrough
 import com.danielpetty.accessibilitv.link.sendText
 import com.danielpetty.accessibilitv.link.text
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
-import com.google.common.collect.ImmutableList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,7 +35,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
@@ -45,6 +44,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Config(sdk = [34])
 class KeeperServiceTest {
     private val context = RuntimeEnvironment.getApplication()
+    private val audio = context.getSystemService(AudioManager::class.java)
     private val note = context.home.note
     private val service = Robolectric.buildService(KeeperService::class.java).create().get()
     private val keeper = Messenger(service.onBind(null))
@@ -73,6 +73,9 @@ class KeeperServiceTest {
     /** The keeper works on a thread of its own. */
     private fun waitUntil(isSo: () -> Boolean) = repeat(100) { if (!isSo()) Thread.sleep(50) }
 
+    @Before
+    fun `the TV plays through its cable`() = audio.playThrough(AudioDeviceInfo.TYPE_HDMI)
+
     private fun assertWanted(wanted: Boolean, why: String) {
         waitUntil { note.read().guardWanted == wanted }
         assertEquals(why, wanted, note.read().guardWanted)
@@ -98,7 +101,6 @@ class KeeperServiceTest {
 
     @Test
     fun `a TV that switches the guard off is turned down at once, unless somebody has changed to another profile`() {
-        val audio = context.getSystemService(AudioManager::class.java)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
         shadowOf(context.getSystemService(UserManager::class.java)).setUserForeground(false)
         guardStops(isWanted = true, "a TV that has just started did that by itself")
@@ -136,7 +138,6 @@ class KeeperServiceTest {
 
     @Test
     fun `guards that die right after they were told of the volume do not make the TV quieter each time`() {
-        val audio = context.getSystemService(AudioManager::class.java)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
         fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
 
@@ -164,13 +165,10 @@ class KeeperServiceTest {
     /** Up to Android 12L, such a soundbar takes any change of the volume for one press of a key. */
     @Test
     fun `a soundbar that only knows the keys of a remote control stays where it is`() {
-        val audio = context.getSystemService(AudioManager::class.java)
         val files = AppFiles(context)
         fun isTurnedDown(version: Int, type: Int, traits: OutputTraits?): Boolean {
             ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", version)
-            val device = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
-            shadowOf(audio).setOutputDevices(listOf(device))
-            shadowOf(audio).setAudioDevicesForAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(), ImmutableList.of(device))
+            audio.playThrough(type)
             val name = Outputs(audio, context.contentResolver).inUse().name
             files.guardMemory.write(GuardMemory(outputs = if (traits == null) emptyMap() else mapOf(name to traits)))
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)

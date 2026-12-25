@@ -182,9 +182,9 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val memory = files.guardMemory.read()
     val before = volume.step
     val byDb = if (onlyKnowsKeys(outputs.inUse(), memory)) 0.0 else protection.lowerUnprotectedDb
-    val change = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read())
+    val lowered = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read())
     if (volume.step != before) Log.i("Keeper", "Nothing holds loud sounds down, so the volume of ${volume.output} went from $before to ${volume.step}")
-    return if (change == null) note else note.copy(turnedDown = note.turnedDown + (volume.output to change))
+    return note.copy(turnedDown = note.turnedDown + lowered)
 }
 
 /**

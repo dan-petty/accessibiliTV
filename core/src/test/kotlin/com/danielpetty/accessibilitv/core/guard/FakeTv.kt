@@ -440,8 +440,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** What the rest of the app does while the guard is gone. */
     fun turnDownWithoutGuard(before: Map<String, LoweredVolume> = emptyMap()): Map<String, LoweredVolume> {
-        val lowered = turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed) ?: return before
-        return before + (device to lowered)
+        return before + turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed) { nowMs += it }
     }
 
     fun run(seconds: Double, each: () -> Unit = {}) {
@@ -514,10 +513,10 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         beforeZero -= device
     }
 
-    /** The key "volume down". */
+    /** The key "volume down". At 0 it changes nothing, so nobody can notice it. */
     fun pressDown() {
         pressedAtMs = nowMs
-        if (muted || volumePlace == VolumePlace.ELSEWHERE) return
+        if (muted || step == 0 || volumePlace == VolumePlace.ELSEWHERE) return
         pressOnSoundbar(-1)
         steps[device] = if (soundbar == null || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) (step - 1).coerceAtLeast(0) else soundbarStep
         // For a soundbar that goes its own way, Android's number does not matter.

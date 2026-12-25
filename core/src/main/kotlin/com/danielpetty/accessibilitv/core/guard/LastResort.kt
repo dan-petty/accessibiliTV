@@ -5,16 +5,28 @@ package com.danielpetty.accessibilitv.core.guard
  * is back. Turning the volume down by [byDb] is the best that is left.
  *
  * [lowered] and [owed] say what is turned down or silent already. Returns what the guard has to undo later, see
- * [GuardEngine.takeOver], or null when that is nothing new.
+ * [GuardEngine.takeOver].
  */
-fun turnDownWithoutGuard(volume: MediaVolume, byDb: Double, lowered: Map<String, LoweredVolume>, owed: OwedSound): LoweredVolume? {
+fun turnDownWithoutGuard(
+    volume: MediaVolume,
+    byDb: Double,
+    lowered: Map<String, LoweredVolume>,
+    owed: OwedSound,
+    sleep: (Long) -> Unit = Thread::sleep,
+): Map<String, LoweredVolume> {
+    // Headphones that have just connected must not get the volume of the TV. Soon it is known where the sound goes.
+    repeat(MOST_LOOKS) { if (volume.isMoving) sleep(GuardController.TICK_MS) }
     val output = volume.output
     val now = volume.step
     // The guard may have died in a moment of silence. The sound comes back, but not as loud as it was.
-    val step = if (now > 0) now else owed.on(output) ?: return null
+    val step = if (now > 0) now else owed.on(output) ?: return emptyMap()
     val alreadyLow = lowered[output]?.to == step
     val lower = if (alreadyLow || byDb <= 0) null else VolumeKeeper().lower(step, byDb, volume::dbOf)
-    if (now > 0 && lower == null) return null
+    if (now > 0 && lower == null) return emptyMap()
     volume.set(lower ?: step)
-    return lower?.takeIf { volume.step == it }?.let { LoweredVolume(from = step, to = it, forNobody = true) }
+    if (lower == null || volume.step != lower) return emptyMap()
+    return mapOf(output to LoweredVolume(from = step, to = lower, forNobody = true))
 }
+
+/** Together, that is one second. */
+private const val MOST_LOOKS = 20

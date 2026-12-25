@@ -8,6 +8,7 @@ import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
 import android.os.Looper
@@ -19,6 +20,7 @@ import android.view.accessibility.AccessibilityManager
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.guard.GuardService
+import com.danielpetty.accessibilitv.guard.playThrough
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -104,6 +106,7 @@ class GuardWatchTest {
         shadowOf(context).setComponentNameAndServiceForBindService(guard, Binder())
         note.update { KeeperNote(guardWanted = true) }
         list = switchedOn
+        audio.playThrough(AudioDeviceInfo.TYPE_HDMI)
         volume = 6
     }
 
