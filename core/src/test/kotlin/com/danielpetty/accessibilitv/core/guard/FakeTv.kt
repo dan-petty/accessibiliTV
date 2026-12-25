@@ -497,6 +497,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     fun pressMute() {
         pressedAtMs = nowMs
         endedSilence = muted
+        // A soundbar can put its own number back in the meantime, and nobody sees that.
+        if (!muted) beforeZero[device] = step to chosen else if (step > 0) beforeZero -= device
         muted = !muted
         mutedByPerson = muted
     }

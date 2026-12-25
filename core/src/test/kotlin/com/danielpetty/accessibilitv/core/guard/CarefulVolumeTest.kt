@@ -205,6 +205,20 @@ class CarefulVolumeTest {
         }
     }
 
+    /** The remote only goes up from 0, step by step. But a voice assistant sets the step that somebody names. */
+    @Test
+    fun `a step that somebody names in a moment of silence stays, and a few presses of a key do not`() {
+        for (isSoundbar in listOf(false, true)) for (step in 1..15) {
+            android.set(10)
+            look()
+            look(afterMs = 300)
+            volume.quietly(isSoundbar = isSoundbar) { android.set(step) }
+            // A soundbar says how loud it is, whatever somebody has pressed.
+            val isTooLow = step < if (isSoundbar) 10 else 7
+            assertEquals(if (isTooLow) 10 else step, android.step, "$step, soundbar $isSoundbar")
+        }
+    }
+
     @Test
     fun `sound that Android does not give back at once comes back later`() {
         look()

@@ -1202,14 +1202,18 @@ class GuardEngineTest {
 
     @Test
     fun `volume up in a moment of silence does not leave the TV almost silent`() {
-        for (presses in 1..3) for (late in listOf(false, true)) {
-            val tv = playing { happensLate = late }
-            tv.run(3.0)
-            tv.duringSilence = { repeat(presses) { tv.pressUp() } }
-            tv.killEffect()
-            tv.run(2.0)
-            assertEquals(1, tv.timesMuted)
-            assertEquals(15, tv.step, "$presses presses")
+        for (late in listOf(false, true)) {
+            fun stepAfter(key: FakeTv.() -> Unit): Int {
+                val tv = playing { happensLate = late }
+                tv.run(3.0)
+                tv.duringSilence = { tv.key() }
+                tv.killEffect()
+                tv.run(2.0)
+                assertEquals(1, tv.timesMuted)
+                return tv.step
+            }
+            for (presses in 1..3) assertEquals(15, stepAfter { repeat(presses) { pressUp() } }, "$presses presses")
+            assertEquals(9, stepAfter { choose(9) }, "a voice assistant sets the step that somebody names")
         }
     }
 

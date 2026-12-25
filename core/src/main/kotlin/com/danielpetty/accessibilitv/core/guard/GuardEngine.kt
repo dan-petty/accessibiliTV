@@ -119,7 +119,7 @@ class GuardEngine(
      */
     private var listenedSteps = 0
 
-    /** Whether the protection was on when something was heard here last. Otherwise nothing of that was turned down for nothing. */
+    /** Whether the protection was on when something was heard last. Otherwise nothing of that was turned down for nothing. */
     private var wasHeldDown = true
 
     /** Outputs on which Android has no say in the volume, as far as a quick look can tell. */
@@ -389,7 +389,6 @@ class GuardEngine(
             shownStep = null
             passingSteps.clear()
             listenedSteps = 0
-            wasHeldDown = true
             doubtedStep = null
             needlessDb = memory.comesBack[tv.output] ?: 0.0
             needlessFadeDb = SLOW_FADE_DB
