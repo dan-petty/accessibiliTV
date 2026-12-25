@@ -36,6 +36,13 @@ class SettingsToolsTest {
     private fun applied(name: String, input: String, from: Settings = Settings()): Settings =
         assertIs<ToolOutcome.Apply>(tools.decide(call(name, input), from)).change.applyTo(from)
 
+    /** What the TV says about a call. */
+    private fun said(call: ToolCall, settings: Settings): String = when (val outcome = tools.decide(call, settings)) {
+        is ToolOutcome.Apply -> outcome.change.inWords(settings)
+        is ToolOutcome.AskFirst -> outcome.change.inWords(settings)
+        is ToolOutcome.Reject -> outcome.reason
+    }
+
     @Test
     fun `louder adverts in one app can be turned down further at once`() {
         val after = applied("set_ad_handling", """{"app":"youtube","action":"soften","soften_db":14}""")
@@ -75,26 +82,22 @@ class SettingsToolsTest {
 
     @Test
     fun `quiet speech is only raised while subtitles are on, and nobody is left in the dark about that`() {
-        val lift = call("set_protection", """{"lift_quiet_speech_db":6}""")
-        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on. They are off now", assertIs<ToolOutcome.AskFirst>(tools.decide(lift, Settings())).change.summary)
-        val withSubtitles = Settings(subtitles = Subtitles(enabled = true))
-        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on", assertIs<ToolOutcome.AskFirst>(tools.decide(lift, withSubtitles)).change.summary)
+        val lift = assertIs<ToolOutcome.AskFirst>(tools.decide(call("set_protection", """{"lift_quiet_speech_db":6}"""), Settings())).change
+        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on. They are off now", lift.inWords(Settings()))
+        assertEquals("Quiet speech: raised by up to 6 dB while subtitles are on", lift.inWords(Settings(subtitles = Subtitles(enabled = true))), "the same wish may switch them on")
 
-        val subtitles = call("set_subtitles", """{"enabled":true}""")
-        assertEquals("Subtitles: on", assertIs<ToolOutcome.Apply>(tools.decide(subtitles, Settings())).change.summary)
+        val subtitles = assertIs<ToolOutcome.Apply>(tools.decide(call("set_subtitles", """{"enabled":true}"""), Settings())).change
+        assertEquals("Subtitles: on", subtitles.inWords(Settings()))
         val lifting = Settings(protection = Protection(liftQuietSpeechDb = 4.0))
-        assertEquals("Subtitles: on. Quiet speech is raised by up to 4 dB while they are on", assertIs<ToolOutcome.AskFirst>(tools.decide(subtitles, lifting)).change.summary)
+        assertEquals("Subtitles: on. Quiet speech is raised by up to 4 dB while they are on", subtitles.inWords(lifting))
+        assertIs<ToolOutcome.AskFirst>(tools.decide(call("set_subtitles", """{"enabled":true}"""), lifting))
     }
 
     @Test
     fun `apps that keep a setting of their own are named`() {
         fun said(name: String, input: String, vararg rules: Pair<KnownApp, AppRule>): String {
             val settings = Settings(apps = rules.associate { (app, rule) -> app.packageName to rule } + ("gone.from.this.tv" to AppRule(Strength.GENTLE, adAction = AdAction.LEAVE)))
-            return when (val outcome = tools.decide(call(name, input), settings)) {
-                is ToolOutcome.Apply -> outcome.change.summary
-                is ToolOutcome.AskFirst -> outcome.change.summary
-                is ToolOutcome.Reject -> outcome.reason
-            }
+            return said(call(name, input), settings)
         }
         val mute = """{"app":null,"action":"mute"}"""
         val lower = """{"app":null,"soften_db":14}"""
@@ -120,8 +123,10 @@ class SettingsToolsTest {
     fun `a change is described by what it does`() {
         val outcome = tools.decide(call("set_quiet_hours", """{"enabled":true,"start":"21:30","end":"7:00","soften_db":6}"""), Settings())
         val change = assertIs<ToolOutcome.Apply>(outcome).change
-        assertEquals("Quiet hours: 21:30 to 07:00, everything turned down by 6 dB", change.summary)
+        assertEquals("Quiet hours: 21:30 to 07:00, everything turned down by 6 dB", change.inWords(Settings()))
         assertEquals(QuietHours(true, 21 * 60 + 30, 7 * 60, 6.0), change.applyTo(Settings()).quietHours)
+        assertEquals("Every value was null, so there was nothing to change.", said(call("set_app_care", """{"app":"YouTube","strength":null}"""), Settings()))
+        assertEquals("Every value was null, so there was nothing to change.", said(call("set_ad_handling", """{"app":null}"""), Settings()))
     }
 
     @Test

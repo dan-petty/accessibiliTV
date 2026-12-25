@@ -20,12 +20,12 @@ fun assistantHeadline(provider: AssistantProvider, isSetUp: Boolean, check: Assi
     val problem = check?.problem
     return when {
         provider == AssistantProvider.OFF ->
-            Headline(Mood.OFF, "Nobody helps yet", "The protection works without an assistant. With one, you can say in your own words what should be quieter.")
+            Headline(Mood.OFF, "Nobody helps yet", "The protection does not depend on an assistant. With one, you can say in your own words what should be quieter.")
         !isSetUp && atHome -> Headline(Mood.CARE, "No computer is connected yet", "Connect one on the page \"Home computer\".")
         !isSetUp -> Headline(Mood.CARE, "Claude needs a key", "You can enter it with your phone.")
         check == null -> Headline(Mood.OFF, "One moment", if (atHome) "Asking the computer in your home." else "Asking Claude.")
         problem != null -> Headline(Mood.CARE, problem.title(atHome), problem.advice(atHome))
-        check.models.isEmpty() -> Headline(Mood.CARE, "$who has no language model", "The protection works without it.")
+        check.models.isEmpty() -> Headline(Mood.CARE, "$who has no language model", "The protection does not depend on it.")
         model == null -> Headline(Mood.CARE, "The chosen model is not there any more", "Choose another one below.")
         else -> Headline(Mood.GOOD, "$who is ready", model.name)
     }

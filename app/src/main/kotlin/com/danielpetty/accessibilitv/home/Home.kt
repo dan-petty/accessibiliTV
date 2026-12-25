@@ -243,12 +243,11 @@ class Home(private val context: Context) {
         wishing?.cancel()
         // Whoever shows this wish next finds it there already.
         wishing = scope.launch(Dispatchers.Main.immediate, CoroutineStart.UNDISPATCHED) {
-            wishes.fulfil(text) { withContext(Dispatchers.IO) { ask(text) } }
+            wishes.fulfil(text) { from -> withContext(Dispatchers.IO) { ask(text, from) } }
         }
     }
 
-    private suspend fun ask(wish: String): WishOutcome {
-        val settings = chosen.value
+    private suspend fun ask(wish: String, settings: Settings): WishOutcome {
         val model = Helpers(settings, secret.filterNotNull().first()).assistant()
             ?: return WishOutcome("", emptyList(), emptyList(), WishProblem.KEY_REFUSED)
         val recent = loud.value.moments.asReversed().map { it.asLine(::label, ZoneId.systemDefault()) }

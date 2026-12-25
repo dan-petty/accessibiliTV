@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import com.danielpetty.accessibilitv.core.ads.AdPattern
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
@@ -103,7 +104,7 @@ class ScreensTest : RemoteControl() {
         var status by mutableStateOf<GuardStatus?>(null)
         var on by mutableStateOf(true)
         var isSaved by mutableStateOf(true)
-        show { ProtectionPage(status, on, "A film service with a rather long name", Settings(), isSaved) {} }
+        show { ProtectionPage(status, on, "A film service with a rather long name", Settings(), isSaved = isSaved) {} }
         picture("state-starting")
         for (coverage in Coverage.entries) {
             val pastIt = coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING
@@ -117,6 +118,18 @@ class ScreensTest : RemoteControl() {
         picture("state-not-saved")
         rule.runOnUiThread { on = false }
         picture("state-off")
+    }
+
+    @Test
+    fun `whoever comes from a film without protection is told so, although all is well by now`() {
+        var status by mutableStateOf(working)
+        val trouble = "Films sends its sound past the protection. Loud sounds in this app are not held down."
+        show { ProtectionPage(status, switchedOn = true, app = "Films", Settings(), trouble) {} }
+        assertFalse("this one goes through it", isThere(hasText(trouble)))
+        rule.runOnUiThread { status = working.copy(playing = false) }
+        rule.waitForIdle()
+        assertTrue(isThere(hasText(trouble)))
+        picture("state-went-past")
     }
 
     @Test

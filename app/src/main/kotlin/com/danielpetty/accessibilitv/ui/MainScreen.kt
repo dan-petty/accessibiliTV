@@ -150,7 +150,7 @@ fun MainScreen(home: Home) {
                     Extra.NOTICES -> NoticesPage()
                     Extra.WRITE_WISH -> WritePage("What should be different?", "Advertisements are too loud", ::make)
                     Extra.PHONE_WISH -> PhoneWish(home, ::make)
-                    Extra.WISH -> WishPlace(home, ::make, ::back)
+                    Extra.WISH -> WishPlace(home, ::back)
                     Extra.HELPER -> HelperPlace(home, ::open)
                     Extra.PHONE_KEY -> PhoneKey(home, ::back)
                     Extra.PHONE_MODEL -> PhoneModelPlace(home, ::back)
@@ -210,7 +210,8 @@ private fun ProtectionPlace(home: Home) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val setup by home.setupState.collectAsStateWithLifecycle()
     val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
-    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings = settings, isSaved = !isUnsaved, change = home::change)
+    val trouble = remember(status, setup, isUnsaved) { home.trouble() }
+    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings, trouble, isSaved = !isUnsaved, change = home::change)
 }
 
 @Composable
@@ -320,7 +321,7 @@ private fun ComputerPlace(home: Home, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun WishPlace(home: Home, onWish: (String) -> Unit, onBack: () -> Unit) {
+private fun WishPlace(home: Home, onBack: () -> Unit) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val wish by home.wishes.state.collectAsStateWithLifecycle()
     val guard by Guard.status.collectAsStateWithLifecycle()
@@ -329,7 +330,7 @@ private fun WishPlace(home: Home, onWish: (String) -> Unit, onBack: () -> Unit) 
     val state = wish ?: return LaunchedEffect(Unit) { onBack() }
     val atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER
     val trouble = remember(state, guard, isUnsaved) { home.trouble() }
-    WishPage(state, atHome, settings, trouble, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { onWish(state.wish) })
+    WishPage(state, atHome, settings, trouble, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { home.wish(state.wish) })
 }
 
 @Composable

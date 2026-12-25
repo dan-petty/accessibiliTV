@@ -24,6 +24,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.Headline
+import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.guard.headline
 import com.danielpetty.accessibilitv.core.guard.loudnessInWords
 import com.danielpetty.accessibilitv.core.settings.AdAction
@@ -35,15 +36,27 @@ import com.danielpetty.accessibilitv.core.settings.Strength
 import java.util.GregorianCalendar
 import kotlin.math.roundToInt
 
+/** [trouble] says why loud sounds may get through in the app that played last. */
 @Composable
-fun ProtectionPage(status: GuardStatus?, switchedOn: Boolean, app: String, settings: Settings, isSaved: Boolean = true, change: ((Settings) -> Settings) -> Unit) {
+fun ProtectionPage(
+    status: GuardStatus?,
+    switchedOn: Boolean,
+    app: String,
+    settings: Settings,
+    trouble: String? = null,
+    isSaved: Boolean = true,
+    change: ((Settings) -> Settings) -> Unit,
+) {
     val protection = settings.protection
     fun protect(edit: (Protection) -> Protection) = change { it.copy(protection = edit(it.protection)) }
     fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
     val clock = DateFormat.getTimeFormat(LocalContext.current)
     fun time(minute: Int): String = clock.format(GregorianCalendar(2000, 0, 1, minute / 60, minute % 60).time)
 
-    Page("Protection", pinned = { StatusCard(headline(status, switchedOn, app, isSaved), status?.takeIf { switchedOn }?.loudnessInWords()) }) {
+    val headline = headline(status, switchedOn, app, isSaved)
+    Page("Protection", pinned = { StatusCard(headline, status?.takeIf { switchedOn }?.loudnessInWords()) }) {
+        // The film that somebody has just left may have been without protection, although all is well while nothing plays.
+        if (trouble != null && headline.mood == Mood.GOOD && status?.playing == false) item { Remark(trouble) }
         item {
             SwitchRow("Hold loud sounds down", "In every app, as long as its sound goes through Android.", protection.enabled) { on -> protect { it.copy(enabled = on) } }
         }

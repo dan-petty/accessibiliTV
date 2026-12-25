@@ -2,9 +2,12 @@ package com.danielpetty.accessibilitv.core.assistant
 
 import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.settings.AdAction
+import com.danielpetty.accessibilitv.core.settings.AdHandling
+import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -22,9 +25,11 @@ class WishesTest {
     private val wishes = Wishes { edit -> settings.update(edit) }
     private val state get() = wishes.state.value!!
 
-    private val quieterAds = SettingsChange("Advertisements: turned down by 14 dB") { it.copy(ads = it.ads.copy(softenDb = 14.0)) }
-    private val mutedAds = SettingsChange("Advertisements: muted") { it.copy(ads = it.ads.copy(action = AdAction.MUTE)) }
-    private val gentle = SettingsChange("Protection: gentle") { it.copy(protection = it.protection.copy(strength = Strength.GENTLE)) }
+    private val quieterAds = change("Advertisements: turned down by 14 dB") { it.copy(ads = it.ads.copy(softenDb = 14.0)) }
+    private val mutedAds = change("Advertisements: muted") { it.copy(ads = it.ads.copy(action = AdAction.MUTE)) }
+    private val gentle = change("Protection: gentle") { it.copy(protection = it.protection.copy(strength = Strength.GENTLE)) }
+
+    private fun change(words: String, edit: (Settings) -> Settings) = SettingsChange({ words }, edit)
 
     private fun outcome(vararg changes: SettingsChange, ask: List<SettingsChange> = emptyList(), problem: WishProblem? = null) =
         WishOutcome("Here you are.", changes.toList(), ask, problem)
@@ -33,7 +38,7 @@ class WishesTest {
     fun `a wish changes what is safe, says so, and can be undone`() = runTest {
         wishes.fulfil("adverts are too loud") { outcome(quieterAds, mutedAds) }
         assertEquals(14.0 to AdAction.MUTE, settings.value.ads.softenDb to settings.value.ads.action)
-        assertEquals(listOf(quieterAds.summary, mutedAds.summary), state.done)
+        assertEquals(listOf(quieterAds, mutedAds), state.done)
         assertEquals("Here you are.", state.reply)
         assertEquals(Mood.GOOD, state.headline(atHome = false).mood)
         assertTrue(state.canBeUndone(settings.value))
@@ -49,7 +54,7 @@ class WishesTest {
         assertEquals("Do you agree?", state.headline(atHome = false).title)
         wishes.agree(state.needAgreement.single())
         assertEquals(Strength.GENTLE, settings.value.protection.strength)
-        assertEquals(listOf(quieterAds.summary, gentle.summary), state.done)
+        assertEquals(listOf(quieterAds, gentle), state.done)
         assertTrue(state.needAgreement.isEmpty())
         wishes.agree(gentle)
         assertEquals(2, state.done.size, "agreeing twice does nothing more")
@@ -66,7 +71,7 @@ class WishesTest {
         assertEquals(20.0, settings.value.ads.softenDb)
         assertEquals(listOf(quieterAds), state.needAgreement)
         assertTrue(state.done.isEmpty())
-        assertFalse(state.canBeUndone(Settings()))
+        assertFalse(state.canBeUndone(settings.value), "there is nothing to take back")
     }
 
     @Test
@@ -79,16 +84,19 @@ class WishesTest {
         assertEquals(now, settings.value)
     }
 
+    private suspend fun fiveMore(problem: WishProblem? = null, think: suspend () -> Unit = {}) = wishes.fulfil("adverts are still too loud") { from ->
+        think()
+        val now = from.ads.softenDb + 5
+        outcome(change("Advertisements: turned down by $now dB") { it.copy(ads = it.ads.copy(softenDb = now)) }, problem = problem)
+    }
+
     @Test
     fun `a wish that broke off halfway starts again from where it began`() = runTest {
-        suspend fun fiveMore(problem: WishProblem? = null) = wishes.fulfil("adverts are still too loud") {
-            val now = settings.value.ads.softenDb + 5
-            outcome(SettingsChange("Advertisements: turned down by $now dB") { it.copy(ads = it.ads.copy(softenDb = now)) }, problem = problem)
-        }
         fiveMore(WishProblem.NOT_REACHABLE)
         assertEquals(13.0, settings.value.ads.softenDb)
         fiveMore()
         assertEquals(13.0, settings.value.ads.softenDb)
+        assertEquals(listOf("Advertisements: turned down by 13.0 dB"), state.done.map { it.inWords(settings.value) }, "it was only done once")
         fiveMore()
         assertEquals(18.0, settings.value.ads.softenDb, "a wish that went well can be made again to get more of it")
         wishes.undo()
@@ -98,6 +106,71 @@ class WishesTest {
         settings.update { it.copy(subtitles = it.subtitles.copy(enabled = true)) }
         fiveMore()
         assertEquals(23.0, settings.value.ads.softenDb, "nothing is taken back once something else has been changed")
+    }
+
+    @Test
+    fun `whoever loses patience during the second try does not get twice as much`() = runTest {
+        fiveMore(WishProblem.NOT_REACHABLE)
+        val second = launch { fiveMore { awaitCancellation() } }
+        runCurrent()
+        fiveMore()
+        second.cancel()
+        runCurrent()
+        assertEquals(13.0, settings.value.ads.softenDb)
+        wishes.undo()
+        assertEquals(Settings(), settings.value)
+    }
+
+    @Test
+    fun `whoever makes a wish again keeps what it has made quieter already`() = runTest {
+        val switchedOn = change("The protection is switched on") { it.copy(protection = it.protection.copy(enabled = true)) }
+        val off = Settings(protection = Protection(enabled = false))
+        settings.value = off
+        wishes.fulfil("Explosions are too loud") { outcome(switchedOn, mutedAds, problem = WishProblem.NOT_REACHABLE) }
+        val safer = settings.value
+
+        val answer = CompletableDeferred<WishOutcome>()
+        val again = launch {
+            wishes.fulfil("Explosions are too loud") { from ->
+                assertEquals(off, from)
+                answer.await()
+            }
+        }
+        runCurrent()
+        assertEquals(safer, settings.value, "nothing gets louder while the assistant thinks")
+        again.cancel()
+        runCurrent()
+        assertEquals(safer, settings.value)
+        assertEquals(listOf(switchedOn, mutedAds), state.done)
+
+        wishes.fulfil("Explosions are too loud") { outcome(problem = WishProblem.TOO_SLOW) }
+        assertEquals(safer, settings.value)
+        assertEquals(listOf(switchedOn, mutedAds), state.done)
+
+        // This time it only wants the adverts to be a little quieter, and says nothing about the protection.
+        val softerAds = change("Advertisements: turned down by 14 dB") { it.copy(ads = AdHandling(AdAction.SOFTEN, 14.0)) }
+        wishes.fulfil("Explosions are too loud") { outcome(softerAds) }
+        assertEquals(safer, settings.value)
+        assertEquals(listOf(softerAds), state.needAgreement)
+        wishes.agree(softerAds)
+        assertEquals(listOf(switchedOn, softerAds), state.done, "only what is still true")
+        wishes.undo()
+        assertEquals(off, settings.value, "one undo leads back to where the first try began")
+    }
+
+    @Test
+    fun `a wish that is taken back while it is tried again does not come true later`() = runTest {
+        wishes.fulfil("quieter adverts") { outcome(quieterAds, problem = WishProblem.NOT_REACHABLE) }
+        val answer = CompletableDeferred<WishOutcome>()
+        launch { wishes.fulfil("quieter adverts") { answer.await() } }
+        runCurrent()
+        assertTrue(state.canBeUndone(settings.value))
+        wishes.undo()
+        assertEquals(Settings(), settings.value)
+        answer.complete(outcome(quieterAds))
+        runCurrent()
+        assertEquals(Settings(), settings.value)
+        assertNull(wishes.state.value)
     }
 
     @Test
@@ -127,7 +200,7 @@ class WishesTest {
         assertEquals(Settings(), settings.value)
         second.complete(outcome(mutedAds))
         runCurrent()
-        assertEquals(listOf(mutedAds.summary), state.done)
+        assertEquals(listOf(mutedAds), state.done)
     }
 
     @Test
@@ -147,13 +220,13 @@ class WishesTest {
         for (problem in WishProblem.entries) {
             settings.value = Settings()
             wishes.fulfil("quieter adverts") { outcome(quieterAds, problem = problem) }
-            assertEquals(listOf(quieterAds.summary), state.done)
+            assertEquals(listOf(quieterAds), state.done)
             for (atHome in listOf(true, false)) {
                 val headline = state.headline(atHome)
                 assertEquals(Mood.CARE, headline.mood)
                 assertFalse(atHome && "Claude" in headline.title + headline.detail, "$headline")
                 assertFalse(!atHome && "computer" in headline.title + headline.detail, "$headline")
-                assertFalse("as before" in headline.detail, "something is different now: $headline")
+                assertFalse("works" in headline.detail, "nobody knows here whether the protection works: $headline")
             }
         }
     }

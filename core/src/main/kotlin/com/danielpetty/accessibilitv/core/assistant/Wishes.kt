@@ -13,8 +13,8 @@ data class WishState(
     val isBusy: Boolean = true,
     /** In the words of the assistant. */
     val reply: String = "",
-    /** What has been changed, in the words of the TV. */
-    val done: List<String> = emptyList(),
+    /** What is different now. */
+    val done: List<SettingsChange> = emptyList(),
     /** What could let more sound through, and waits for the person to agree. */
     val needAgreement: List<SettingsChange> = emptyList(),
     val problem: WishProblem? = null,
@@ -23,7 +23,7 @@ data class WishState(
     val after: Settings? = null,
 ) {
     /** Only while nothing else has been changed since. */
-    fun canBeUndone(settings: Settings) = before != null && after == settings
+    fun canBeUndone(settings: Settings) = before != null && before != after && after == settings
 }
 
 /**
@@ -38,21 +38,25 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
     val state: StateFlow<WishState?> = latest.asStateFlow()
 
     /**
-     * Hands the wish to [ask] and makes the changes that are safe. An earlier wish that is still being worked on is given up.
-     * When the same wish broke off halfway before, it starts again from where it began then.
+     * Hands the wish and the settings that it starts from to [ask], and makes the changes that are safe. An earlier wish that is
+     * still being worked on is given up.
+     *
+     * When the same wish has done something before and then broke off, or is still being worked on, it starts from where it began
+     * then, so that "a little quieter" does not count twice. What it has done already stays as it is all the time, because taking
+     * that back could let more sound through.
      */
-    suspend fun fulfil(wish: String, ask: suspend () -> WishOutcome) {
-        if (latest.value?.let { it.wish == wish && it.problem != null } == true) undo()
+    suspend fun fulfil(wish: String, ask: suspend (Settings) -> WishOutcome) {
+        val now = changed { it }
+        val halfway = latest.value?.takeIf { it.wish == wish && (it.isBusy || it.problem != null) && it.canBeUndone(now) }
+        val begun = WishState(wish, done = halfway?.done.orEmpty(), before = halfway?.before, after = halfway?.after)
         val mine = Any()
         working = mine
-        latest.value = WishState(wish)
-        var outcome: WishOutcome? = null
+        latest.value = begun
+        var outcome = WishOutcome("", emptyList(), emptyList(), WishProblem.INCOMPLETE_ANSWER)
         try {
-            outcome = ask()
+            outcome = ask(begun.before ?: now)
         } finally {
-            if (working === mine) {
-                latest.value = outcome?.let { WishState(wish).with(it) } ?: WishState(wish, isBusy = false, problem = WishProblem.INCOMPLETE_ANSWER)
-            }
+            if (working === mine) latest.value = begun.with(outcome)
         }
     }
 
@@ -61,12 +65,7 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
         if (outcome.changes.isEmpty()) return answered
         var edit = SafeEdit(Settings(), emptyList())
         val before = changed { now -> now.makeSafely(outcome.changes).also { edit = it }.settings }
-        return answered.copy(
-            done = (outcome.changes - edit.needAgreement.toSet()).map { it.summary },
-            needAgreement = edit.needAgreement + outcome.needAgreement,
-            before = before,
-            after = edit.settings,
-        )
+        return answered.with(outcome.changes - edit.needAgreement.toSet(), before, edit.settings).copy(needAgreement = edit.needAgreement + outcome.needAgreement)
     }
 
     /** The person agrees to one of the changes that could let more sound through. */
@@ -74,18 +73,21 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
         val wish = latest.value?.takeIf { to in it.needAgreement } ?: return
         var after = Settings()
         val before = changed { now -> to.applyTo(now).also { after = it } }
-        latest.value = wish.copy(
-            done = wish.done + to.summary,
-            needAgreement = wish.needAgreement - to,
-            // Undoing leads back to where the wish began, unless something else has been changed since.
-            before = if (wish.after == before) wish.before else before,
-            after = after,
-        )
+        latest.value = wish.with(listOf(to), before, after).copy(needAgreement = wish.needAgreement - to)
     }
 
-    /** Puts everything back that the wish has changed, as long as nothing else has been changed since. */
+    /** [changes] have led from the settings [before] to the settings [after]. */
+    private fun WishState.with(changes: List<SettingsChange>, before: Settings, after: Settings) = copy(
+        done = (done + changes).filter { it.isIn(after) }.distinctBy { it.inWords(after) },
+        // Undoing leads back to where the wish began, unless something else has been changed since.
+        before = if (this.after == before) this.before else before,
+        after = after,
+    )
+
+    /** Puts everything back that the wish has changed, as long as nothing else has been changed since. Nobody works on it any more. */
     fun undo() {
         val wish = latest.value ?: return
+        working = null
         changed { now -> wish.before.takeIf { wish.canBeUndone(now) } ?: now }
         latest.value = null
     }
@@ -127,12 +129,16 @@ internal fun WishProblem.title(atHome: Boolean): String {
     }
 }
 
-internal fun WishProblem.advice(atHome: Boolean, changedSomething: Boolean = false): String = when (this) {
-    WishProblem.DECLINED, WishProblem.INCOMPLETE_ANSWER, WishProblem.TOO_MANY_STEPS ->
-        if (changedSomething) "Look at what is different now, or try it in other words." else "Try it in other words. The protection works as before."
-    WishProblem.NOT_REACHABLE -> if (atHome) "Is it switched on? The protection works without it." else "Is the TV online? The protection works without it."
-    WishProblem.TOO_SLOW -> if (atHome) "Perhaps a smaller model is fast enough. The protection works without it." else "Try it again later. The protection works without it."
-    WishProblem.KEY_REFUSED -> if (atHome) "Connect it again. The protection works without it." else "Enter the key again. The protection works without it."
-    WishProblem.LIMIT_REACHED -> "Try it again later. The protection works without it."
-    WishProblem.REQUEST_REFUSED -> "Perhaps it does not have the model that is chosen here. The protection works without it."
+internal fun WishProblem.advice(atHome: Boolean, changedSomething: Boolean = false): String {
+    // Whether the protection works right now is not known here.
+    val relief = "The protection does not depend on ${if (atHome) "it" else "Claude"}."
+    return when (this) {
+        WishProblem.DECLINED, WishProblem.INCOMPLETE_ANSWER, WishProblem.TOO_MANY_STEPS ->
+            if (changedSomething) "Look at what is different now, or try it in other words." else "Try it in other words."
+        WishProblem.NOT_REACHABLE -> if (atHome) "Is it switched on? $relief" else "Is the TV online? $relief"
+        WishProblem.TOO_SLOW -> if (atHome) "Perhaps a smaller model is fast enough. $relief" else "Try it again later. $relief"
+        WishProblem.KEY_REFUSED -> if (atHome) "Connect it again. $relief" else "Enter the key again. $relief"
+        WishProblem.LIMIT_REACHED -> "Try it again later. $relief"
+        WishProblem.REQUEST_REFUSED -> "Perhaps it does not have the model that is chosen here. $relief"
+    }
 }

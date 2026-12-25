@@ -39,7 +39,7 @@ class SupervisorTest {
         val model = Script(wants("set_ad_handling", """{"app":"YouTube","action":"soften","soften_db":14}"""), says("YouTube adverts are quieter now."))
         val outcome = Supervisor(model, apps).fulfil("ads on youtube are way too loud", Settings())
         assertEquals("YouTube adverts are quieter now.", outcome.reply)
-        assertEquals(listOf("Advertisements in YouTube: turned down by 14 dB"), outcome.changes.map { it.summary })
+        assertEquals(listOf("Advertisements in YouTube: turned down by 14 dB"), outcome.changes.map { it.inWords(Settings()) })
         assertTrue(outcome.needAgreement.isEmpty())
         assertTrue(model.results.single().content.startsWith("Done."))
         assertTrue("ads on youtube are way too loud" in model.said.single())
@@ -50,7 +50,7 @@ class SupervisorTest {
         val model = Script(wants("set_protection", """{"strength":"gentle","extra_care_db":null,"lift_quiet_speech_db":null}"""), says("Please confirm on the TV."))
         val outcome = Supervisor(model, apps).fulfil("I want more drama", Settings())
         assertTrue(outcome.changes.isEmpty())
-        assertEquals(listOf("Protection: gentle"), outcome.needAgreement.map { it.summary })
+        assertEquals(listOf("Protection: gentle"), outcome.needAgreement.map { it.inWords(Settings()) })
         assertTrue(model.results.single().content.startsWith("Not done yet."))
     }
 

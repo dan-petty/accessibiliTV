@@ -66,11 +66,13 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
             is ToolOutcome.Apply -> {
                 changes += outcome.change
                 current = outcome.change.applyTo(current)
-                ToolResult(call.id, "Done. ${outcome.change.summary}.")
+                val isIdle = !current.protection.enabled && call.name != SettingsTools.SET_SUBTITLES
+                val remark = if (isIdle) " The protection is switched off, so this only counts once it is on again." else ""
+                ToolResult(call.id, "Done. ${outcome.change.inWords(current)}.$remark")
             }
             is ToolOutcome.AskFirst -> {
                 needAgreement += outcome.change
-                ToolResult(call.id, "Not done yet. This could let more sound through, so the TV is asking the person to agree: ${outcome.change.summary}. Do not call it again.")
+                ToolResult(call.id, "Not done yet. This could let more sound through, so the TV is asking the person to agree: ${outcome.change.inWords(current)}. Do not call it again.")
             }
             is ToolOutcome.Reject -> ToolResult(call.id, outcome.reason, isError = true)
         }

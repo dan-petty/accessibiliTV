@@ -41,6 +41,8 @@ class AssistantScreensTest : RemoteControl() {
     private val claude = Settings(assistant = Assistant(AssistantProvider.CLAUDE))
     private val models = listOf(OfferedModel("claude-opus-5-6", "Claude Opus 5.6"), OfferedModel("claude-sonnet-5-6", "Claude Sonnet 5.6"), OfferedModel("claude-haiku-5-5", "Claude Haiku 5.5"))
 
+    private fun change(words: String) = SettingsChange({ words }) { it }
+
     @Test
     fun `a wish goes to the computer at home, comes back as a setting, and can be taken back`() {
         val server = MockWebServer().apply { dispatcher = ModelAtHome }
@@ -110,7 +112,7 @@ class AssistantScreensTest : RemoteControl() {
         )
         val wishes = mutableListOf<String>()
         show {
-            AssistantPage(settings, Helpers(settings, Keys("key")), AssistantCheck(models), WishState("Voices are too quiet", isBusy = false, needAgreement = listOf(SettingsChange("Quiet speech: lifted by 4 dB") { it })), { it }, { wishes += it }, {}) {
+            AssistantPage(settings, Helpers(settings, Keys("key")), AssistantCheck(models), WishState("Voices are too quiet", isBusy = false, needAgreement = listOf(change("Quiet speech: raised by 4 dB"))), { it }, { wishes += it }, {}) {
                 settings = it(settings)
             }
         }
@@ -174,7 +176,7 @@ class AssistantScreensTest : RemoteControl() {
 
     @Test
     fun `whatever could be louder waits for a yes`() {
-        val louder = SettingsChange("Protection: gentle") { it }
+        val louder = change("Protection: gentle")
         var wish by mutableStateOf(WishState("I want more drama"))
         val agreed = mutableListOf<SettingsChange>()
         var repeated = 0
@@ -188,11 +190,13 @@ class AssistantScreensTest : RemoteControl() {
         assertEquals(listOf(louder), agreed)
         focused().assertTextContains("I can let more of the drama through", substring = true)
         assertFalse(isThere(hasText(trouble)))
-        rule.runOnUiThread { wish = wish.copy(reply = "Explosions are held down more firmly now.", needAgreement = emptyList(), done = listOf("Protection: strong")) }
+        rule.runOnUiThread { wish = wish.copy(reply = "Explosions are held down more firmly now.", needAgreement = emptyList(), done = listOf(change("Protection: strong"))) }
         rule.waitForIdle()
         assertTrue("the change does nothing in that app", isThere(hasText(trouble)))
         picture("wish-trouble")
         rule.runOnUiThread { wish = WishState("I want more drama", isBusy = false, problem = WishProblem.NOT_REACHABLE) }
+        rule.waitForIdle()
+        assertTrue("nobody else says so when the assistant does not answer", isThere(hasText(trouble)))
         focus("Try again")
         picture("wish-problem")
         press(Key.DirectionCenter)

@@ -59,13 +59,14 @@ fun WishPage(
         items(state.done) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Tick()
-                Text(it, style = MaterialTheme.typography.titleMedium)
+                Text(it.inWords(settings), style = MaterialTheme.typography.titleMedium)
             }
         }
-        // The assistant should have said so too, but this must not depend on it.
-        if (trouble != null && state.done.isNotEmpty()) item { Remark(trouble) }
+        // The assistant should have said so too, but this must not depend on it, least of all when it gave no answer.
+        if (trouble != null && (state.done.isNotEmpty() || state.problem != null)) item { Remark(trouble) }
+        if (!settings.protection.enabled) item { Remark("The protection is switched off, so nothing is held down, whatever else is set.") }
         items(state.needAgreement) {
-            ActionRow(it.summary, "Choose this if you agree. Sounds could then get louder than now.") {
+            ActionRow(it.inWords(settings), "Choose this if you agree. Sounds could then get louder than now.") {
                 // This row is about to go away.
                 first.requestFocus()
                 onAgree(it)
