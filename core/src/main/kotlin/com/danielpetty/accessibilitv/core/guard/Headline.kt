@@ -85,9 +85,10 @@ fun Learned?.inWords(): String {
     if (sounds == 0) return "It knows none so far."
     val known = "It knows $sounds so far"
     return when {
-        acts -> "$known, and was right $came of the last $expected times."
+        trusted == sounds -> "$known, and was right $came of the last $expected times."
+        trusted > 0 -> "$known, and was right $came of the last $expected times. For now it only acts on $trusted of them, where it was right three times in a row."
         expected == 0 -> "$known, and does nothing before it has been right a few times."
-        else -> "$known, and was right $came of $expected times. It does nothing before it is right most of the time."
+        else -> "$known, and was right $came of $expected times. It does nothing before it is right more often."
     }
 }
 

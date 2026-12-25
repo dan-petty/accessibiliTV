@@ -7,6 +7,8 @@ import java.nio.file.Files
 import kotlin.io.path.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class KnownSoundsTest {
     @TempDir
@@ -60,14 +62,30 @@ class KnownSoundsTest {
     }
 
     @Test
-    fun `the guard acts when seven in ten of the latest twenty have come`() {
+    fun `the guard trusts every sound when seven in ten of the latest twenty predictions have come true`() {
         val sounds = known()
-        val sound = sound()
-        repeat(20) { sounds.judge(sound, came = false) }
-        repeat(13) { sounds.judge(sound, came = true) }
-        assertEquals(Learned(0, expected = 20, came = 13, acts = false), sounds.sumUp())
-        sounds.judge(sound, came = true)
-        assertEquals(Learned(0, expected = 20, came = 14, acts = true), sounds.sumUp())
+        val (known, new) = List(2) { sound() }.onEach(sounds::keep)
+        repeat(7) { listOf(true, true, false).forEach { sounds.judge(known, it) } }
+        sounds.judge(known, came = true)
+        assertEquals(Learned(2, expected = 20, came = 13, trusted = 0), sounds.sumUp())
+        sounds.judge(known, came = true)
+        assertEquals(Learned(2, expected = 20, came = 14, trusted = 2), sounds.sumUp())
+        assertTrue(sounds.trusts(new))
+    }
+
+    @Test
+    fun `a sound that came as expected three times in a row is trusted, whatever became of others`() {
+        val sounds = known()
+        val (right, wrong) = List(2) { sound() }.onEach(sounds::keep)
+        repeat(2) { sounds.judge(wrong, came = false) }
+        repeat(2) { sounds.judge(right, came = true) }
+        assertEquals(Learned(2, expected = 4, came = 2, trusted = 0), sounds.sumUp())
+        sounds.judge(right, came = true)
+        assertEquals(Learned(2, expected = 5, came = 3, trusted = 1), sounds.sumUp())
+        assertEquals(listOf(true, false), listOf(right, wrong).map(sounds::trusts))
+        assertEquals(1, known().sumUp().trusted, "it is still trusted after a restart")
+        sounds.judge(right, came = false)
+        assertFalse(sounds.trusts(right), "until it does not come")
     }
 
     @Test

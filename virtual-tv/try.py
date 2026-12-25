@@ -107,6 +107,15 @@ def mixer_report():
     return tv("dumpsys media.audio_flinger")
 
 
+def seconds_of(stamp):
+    """A time as Android writes it into its logs, in seconds."""
+    return datetime.datetime.strptime("2000-" + stamp, "%Y-%m-%d %H:%M:%S.%f").timestamp()
+
+
+# Says what time it is on the TV, in the same way.
+DATE = "date +'%m-%d %H:%M:%S.%N' | cut -c 1-18"
+
+
 def mixer_log(report):
     """When and how loud: a list of (seconds, decibels) for the last ten or twenty seconds."""
     steps = {}
@@ -117,10 +126,9 @@ def mixer_log(report):
             continue
         # Newer versions of Android keep a second log with one level for each second.
         for log in re.findall(r"Signal power history(?: \(resolution: 50\.0 ms\))?:\n(.*?)(?=Signal power history|\Z)", now, re.S):
-            for time_of_day, levels in re.findall(r"^\s*(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d):[ \[]*([-\d. ]+)", log, re.M):
-                start = datetime.datetime.strptime("2000-" + time_of_day, "%Y-%m-%d %H:%M:%S.%f").timestamp()
+            for stamp, levels in re.findall(r"^\s*(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d):[ \[]*([-\d. ]+)", log, re.M):
                 for i, level in enumerate(levels.split()):
-                    steps[start + i * STEP] = float(level)
+                    steps[seconds_of(stamp) + i * STEP] = float(level)
     return sorted(steps.items())
 
 
@@ -135,21 +143,24 @@ class Take:
         return [level for at, level in self.steps if start <= at < end]
 
     def level(self, start, end):
-        """Average level from one second to another, in decibels relative to full scale."""
+        """Average level from one second to another, in decibels relative to full scale. What was not measured passes no check."""
         levels = self.levels(start, end)
-        return 10 * math.log10(sum(10 ** (level / 10) for level in levels) / len(levels)) if levels else -math.inf
+        return 10 * math.log10(sum(10 ** (level / 10) for level in levels) / len(levels)) if levels else math.nan
 
     def loudest(self, start, end):
-        return max(self.levels(start, end), default=-math.inf)
+        return max(self.levels(start, end), default=math.nan)
+
+    def is_whole(self, seconds):
+        """Whether nothing is missing of a sound that is this long, and nothing else is on the recording."""
+        return len(self.steps) * STEP > seconds - 1 and self.steps[-1][0] < seconds + 1
 
 
 class Recorder:
     """Collects the log while something plays, because it only goes back a few seconds."""
 
     def __init__(self):
-        self.report = mixer_report()
-        old = mixer_log(self.report)
-        self.last = old[-1][0] if old else -math.inf
+        self.last = seconds_of(tv(DATE).strip())
+        self.report = ""
         self.steps = []
         self.seconds = 0
 
@@ -166,11 +177,14 @@ class Recorder:
                     self.last = at
 
     def take(self, name):
-        take = Take(self.steps)
+        steps = self.steps
+        # Now and then a TV puts its clock right. More time seems to have gone by then than there was.
+        if steps and steps[-1][0] - steps[0][0] > self.seconds + 1:
+            gap, jump = max((after[0] - before[0], i + 1) for i, (before, after) in enumerate(zip(steps, steps[1:])))
+            say(f"  the clock of the TV went ahead by {gap:.1f} seconds during \"{name}\"")
+            steps = steps[:jump] + [(at - gap + STEP, level) for at, level in steps[jump:]]
+        take = Take(steps)
         takes[name] = [[round(at, 3), level] for at, level in take.steps]
-        if len(take.steps) * STEP < 0.8 * self.seconds - 3:
-            say(f"  only {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured, see report-{name}.txt")
-            save_text(f"report-{name}", self.report)
         return take
 
 
@@ -178,11 +192,18 @@ def start_player(parts, *more):
     tv(f"am start -n {PLAYER}/.PlayerActivity --es play {parts} {' '.join(more)}")
 
 
-def play(name, parts, *more):
+def play(name, parts, tries=2):
+    """Plays something and returns what came out. When some of it was not measured, it plays it once more."""
+    seconds = sum(float(part.split(":")[1]) for part in parts.split(","))
     recorder = Recorder()
-    start_player(parts, *more)
-    recorder.run(sum(float(part.split(":")[1]) for part in parts.split(",")) + 3)
-    return recorder.take(name)
+    start_player(parts)
+    recorder.run(seconds + 3)
+    take = recorder.take(name)
+    if take.is_whole(seconds):
+        return take
+    say(f"  {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured instead of {seconds:.0f}, see report-{name}.txt")
+    save_text(f"report-{name}", recorder.report)
+    return play(name, parts, tries - 1) if tries > 1 else take
 
 
 def volume():
@@ -225,7 +246,10 @@ def processor_time(pid):
 
 
 def bang(name, kind="tone", begin=0):
-    """Eight seconds of speech, two of something loud, and speech again. The guard learns what it hears twice, so [begin] makes it new."""
+    """
+    Eight seconds of speech, two of something loud, and speech again. The guard learns what it hears twice, so [begin] makes it
+    new. The last seconds before the loud sound are equally loud when it is 0, 1 or 10.
+    """
     take = play(f"{name}, {kind}", f"speech:8:{SPEECH}:{begin},{kind}:2:{LOUD},speech:6:{SPEECH}")
     speech = take.level(4, 7.8)
     say(
@@ -292,7 +316,7 @@ def with_protection(plain):
 
 def lower_volume(step):
     set_volume(step)
-    check(rises(bang("at a lower volume", begin=3)) < 8, "a loud sound is held down at a lower volume as well")
+    check(rises(bang("at a lower volume", begin=1)) < 8, "a loud sound is held down at a lower volume as well")
 
 
 def advertisement():
@@ -305,22 +329,27 @@ def advertisement():
 
 def comes_again():
     """The same tune eight times, each time after other words. It gets loud after four seconds, and in the end the guard is ready for that."""
-    first = []
+    strange, known = [], []
     for i in range(8):
         begin = 3 * i % 11
         take = play(f"airing {i + 1}", f"speech:6:{SPEECH}:{begin},tune:4:{SPEECH},tune:5:{LOUD}:4,speech:4:{SPEECH}:{begin + 6}")
-        quiet = take.level(6.5, 9)
-        first.append(take.loudest(9.9, 10.3) - quiet)
-        say(f"  airing {i + 1}: first moment of the loud part {first[-1]:+.1f} dB, its first second {take.level(10, 11) - quiet:+.1f}, the rest {take.level(11, 14.8) - quiet:+.1f}")
+        quiet, ahead, first = take.level(6.5, 9), take.level(9.5, 9.85), take.loudest(9.9, 10.3)
+        say(
+            f"  airing {i + 1}: the tune {quiet:.1f} dB, right before it gets loud {ahead:.1f}, first moment of the loud part {first:.1f}, "
+            f"its first second {take.level(10, 11):.1f}, the rest {take.level(11, 14.8):.1f}"
+        )
+        # The guard hears the tune twice before it knows it, and has to be right three times before it does anything.
+        (strange if i < 5 else known).append((quiet, ahead, first))
     learned = re.search(r"learned=(null|Learned\(.*?\))", tv(f"dumpsys activity service {APP}"))
     say(f"  the guard says {learned and learned[1]}")
     say(f"  files: {tv(f'run-as {APP} ls -l files/sounds').strip()}")
     if learned and learned[1] == "null":
         say("  on this TV, the guard cannot tell how loud a sound was before the protection, so it learns nothing")
-    else:
-        check(learned and "acts=true" in learned[1], "the guard gets to know what comes again")
-        # It hears the tune twice before it knows it, and has to be right three times before it does anything.
-        check(first[-1] < statistics.median(first[:5]) - 2, "a loud sound that came before is turned down ahead of time")
+        return
+    check(learned and "trusted=0" not in learned[1], "the guard gets to know what comes again")
+    quiet, ahead, first = known[-1]
+    check(ahead < quiet - 3, "a loud sound that came before is turned down ahead of time")
+    check(first < statistics.median(first for _, _, first in strange) - 1.5, "its first moment is quieter than it was before that")
 
 
 def past_the_guard():
@@ -372,13 +401,12 @@ def guard_dies():
     recorder.run(14)
     pid = guard()
     # Before Android 14, a computer may not send the first of these signals.
-    said = tv(f"run-as {APP} kill -9 {pid} 2>&1 || run-as {APP} kill {pid} 2>&1; date +'%m-%d %H:%M:%S.%N'").strip()
+    said = tv(f"run-as {APP} kill -9 {pid} 2>&1 || run-as {APP} kill {pid} 2>&1; {DATE}").strip()
     time.sleep(0.2)
     check(guard() != pid, "the guard has an accident")
     recorder.run(10)
     take = recorder.take("guard dies")
-    match = re.search(r"(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})", said)
-    died = datetime.datetime.strptime("2000-" + match[1], "%Y-%m-%d %H:%M:%S.%f").timestamp() - take.began
+    died = seconds_of(said[-18:]) - take.began
     held = take.level(died - 3, died - 0.5)
     after = [(at - died, level - held) for at, level in take.steps if died - 0.5 <= at < died + 9]
     loud = [at for at, rise in after if rise > 3]
@@ -429,7 +457,8 @@ def standby():
     save_text("mixer-asleep", asleep)
     check(not listens(asleep), "nobody listens while the TV sleeps")
     press("WAKEUP")
-    take = play("after standby", f"tone:3:{LOUD},speech:9:{SPEECH}")
+    # Once more would not be right after standby.
+    take = play("after standby", f"tone:3:{LOUD},speech:9:{SPEECH}", tries=1)
     speech = take.level(5, 11.5)
     say(f"  right after standby: loud sound {take.level(0.5, 2.8) - speech:+.1f}, first moment {take.loudest(0, 0.3) - speech:+.1f}, loudest moment {take.loudest(0, 3.1) - speech:+.1f}")
     check(take.level(0.5, 2.8) - speech < 8 and take.loudest(0, 3.1) - speech < 11, "a loud sound right after standby is held down from its start")
@@ -459,7 +488,7 @@ def restart():
     say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
     say(tv(f"dumpsys activity service {APP}"))
     check("accessibilitv" in tv("dumpsys media_projection"), "subtitles are back by themselves")
-    check(rises(bang("after a restart", begin=5)) < 8, "a loud sound is held down after a restart")
+    check(rises(bang("after a restart", begin=10)) < 8, "a loud sound is held down after a restart")
     start_player(f"speech:30:{SPEECH}")
     time.sleep(15)
     picture("restarted")

@@ -91,7 +91,11 @@ class HeadlineTest {
         assertEquals("It knows none so far.", Learned(expected = 3, came = 1).inWords())
         for (watching in listOf(Learned(sounds = 4), Learned(sounds = 4, expected = 3, came = 2))) assertContains(watching.inWords(), "It knows 4 so far, and")
         assertContains(Learned(sounds = 4, expected = 3, came = 2).inWords(), "right 2 of 3 times. It does nothing before")
-        assertEquals("It knows 12 so far, and was right 18 of the last 20 times.", Learned(sounds = 12, expected = 20, came = 18, acts = true).inWords())
+        assertEquals("It knows 12 so far, and was right 18 of the last 20 times.", Learned(sounds = 12, expected = 20, came = 18, trusted = 12).inWords())
+        assertEquals(
+            "It knows 12 so far, and was right 9 of the last 20 times. For now it only acts on 2 of them, where it was right three times in a row.",
+            Learned(sounds = 12, expected = 20, came = 9, trusted = 2).inWords(),
+        )
     }
 
     @Test

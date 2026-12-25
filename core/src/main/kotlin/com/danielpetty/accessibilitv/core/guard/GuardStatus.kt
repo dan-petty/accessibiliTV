@@ -43,6 +43,6 @@ data class Learned(
     val expected: Int = 0,
     /** How often it came, and was about as loud as expected. */
     val came: Int = 0,
-    /** Enough of them came, so the guard turns the sound down before the next one. Until then it only watches. */
-    val acts: Boolean = false,
+    /** Of how many of the sounds the guard is sure enough to turn the TV down before they are loud. With the others it only watches. */
+    val trusted: Int = 0,
 )

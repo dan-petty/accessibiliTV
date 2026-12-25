@@ -7,6 +7,8 @@ import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import java.io.File
 import java.io.IOException
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * All sounds that have come again, and how well it was predicted so far when they are loud. Each sound has a small file of its
@@ -38,11 +40,20 @@ internal class KnownSounds(
         forgetOld()
     }
 
-    /** What the guard can say about all this. It acts once enough of the latest predictions have come true. */
-    fun sumUp(): Learned {
-        val came = cameTrue.count { it }
-        return Learned(files.size, cameTrue.size, came, acts = came >= ENOUGH && came >= MOSTLY * cameTrue.size)
-    }
+    /** Whether enough of the latest predictions have come true to trust the next one, whichever sound it is about. */
+    private val isMostlyRight get() = cameTrue.count { it }.let { it >= ENOUGH && it >= MOSTLY * cameTrue.size }
+
+    private val KnownSound.isProven get() = inARow >= ENOUGH
+
+    /**
+     * Whether the guard may turn the TV down before this [sound] is loud. When it was wrong about others, that does not count
+     * against a sound that came as expected again and again.
+     */
+    fun trusts(sound: KnownSound) = isMostlyRight || sound.isProven
+
+    /** What the guard can say about all this. */
+    fun sumUp() =
+        Learned(files.size, cameTrue.size, cameTrue.count { it }, trusted = if (isMostlyRight) files.size else files.keys.count { it.isProven })
 
     /** Adds a sound, or writes down what has changed about it. */
     fun keep(sound: KnownSound) {
@@ -68,9 +79,10 @@ internal class KnownSounds(
         val before = cameTrue
         cameTrue = (before + came).takeLast(LATEST)
         if (cameTrue != before) write { record.write(cameTrue) }
-        if (sound !in files || came && sound.missed == 0) return
-        sound.missed = if (came) 0 else sound.missed + 1
-        if (sound.missed == MOST_MISSED) forget(sound) else keep(sound)
+        val inARow = if (came) (max(sound.inARow, 0) + 1).coerceAtMost(ENOUGH) else min(sound.inARow, 0) - 1
+        if (sound !in files || inARow == sound.inARow) return
+        sound.inARow = inARow
+        if (inARow == -MOST_MISSED) forget(sound) else keep(sound)
     }
 
     fun forget(sound: KnownSound) {

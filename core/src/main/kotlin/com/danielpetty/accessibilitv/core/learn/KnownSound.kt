@@ -18,8 +18,8 @@ internal class KnownSound(
     val loudness: ByteArray,
     /** The day on which it was heard last, counted from 1970. */
     var heardOn: Long,
-    /** How often in a row it was not loud when that was expected. */
-    var missed: Int = 0,
+    /** How often in a row it was loud when that was expected. Below 0, how often in a row it was not. */
+    var inARow: Int = 0,
     /** Until when it was listened to for learning it, on the clock of the guard. */
     @Transient val learnedUntilMs: Long = 0,
 ) {

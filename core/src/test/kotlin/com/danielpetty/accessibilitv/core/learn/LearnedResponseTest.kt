@@ -60,14 +60,24 @@ class LearnedResponseTest {
 
     @Test
     fun `the guard first only watches whether loud moments come as expected`() {
-        assertEquals(Learned(1, expected = 2, came = 2, acts = false), beginning.status[2])
+        assertEquals(Learned(1, expected = 2, came = 2, trusted = 0), beginning.status[2])
         assertEquals(List(3) { emptyMap() }, beginning.expected.take(3))
     }
 
     @Test
     fun `after a few that came, it knows shortly before each loud moment and until it is over`() {
-        assertEquals(Learned(1, expected = 6, came = 6, acts = true), beginning.status[4])
+        assertEquals(Learned(1, expected = 6, came = 6, trusted = 1), beginning.status[4])
         assertExpectsWhatComes(beginning.expected[4])
+    }
+
+    @Test
+    fun `it knows that as well when it was wrong about many other sounds`() {
+        File(folder, "record.json").writeText("${List(20) { false }}")
+        val listener = Listener(folder)
+        val expected = (0..4).map { listener.play(Broadcasts.broadcast(it)) }
+        assertEquals(List(3) { emptyMap() }, expected.take(3))
+        assertExpectsWhatComes(expected[4])
+        assertEquals(Learned(1, expected = 20, came = 6, trusted = 1), listener.learned.status)
     }
 
     @Test
@@ -80,7 +90,7 @@ class LearnedResponseTest {
         val listener = Listener(Broadcasts.knownIn(folder))
         assertTrue(listener.play(Broadcasts.calmBroadcast(7)).isNotEmpty())
         listener.play(Broadcasts.calmBroadcast(8))
-        assertEquals(Learned(0, expected = 10, came = 6, acts = false), listener.learned.status)
+        assertEquals(Learned(0, expected = 10, came = 6), listener.learned.status)
         assertEquals(listOf("record.json"), folder.list()?.toList())
     }
 
@@ -202,7 +212,7 @@ class LearnedResponseTest {
         File(folder, "record.json").writeText("nonsense")
         val listener = Listener(folder)
         listener.learned.work()
-        assertEquals(Learned(1), listener.learned.status)
+        assertEquals(Learned(1, trusted = 1), listener.learned.status)
         assertEquals(setOf("1.json", "record.json"), folder.list()?.toSet())
     }
 

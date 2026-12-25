@@ -41,7 +41,7 @@ class ScreensTest : RemoteControl() {
         output = "HDMI ARC",
         loudnessDb = 7.0,
         gainDb = -5.0,
-        learned = Learned(sounds = 12, expected = 20, came = 18, acts = true),
+        learned = Learned(sounds = 12, expected = 20, came = 18, trusted = 12),
     )
 
     @Test

@@ -80,9 +80,8 @@ class LearnedResponse(
                 }
             }
             listener.surprises.compare()
-            val sum = listener.sounds.sumUp()
-            status = sum
-            airings = if (sum.acts) listener.airings.now else emptyList()
+            status = listener.sounds.sumUp()
+            airings = listener.airings.now.filter { listener.sounds.trusts(it.sound) }
         } catch (e: Throwable) {
             // Not even a lack of memory in here may take the guard down.
             over = true
