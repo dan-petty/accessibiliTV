@@ -62,6 +62,9 @@ class PhraseCareTest {
             "We had fish n' chips." to "We had fish and chips.",
             "He tied a not in the rope." to "He tied a knot in the rope.",
             "Quel est votre non ?" to "Quel est votre nom ?",
+            "I know pronounce you husband and wife." to "I now pronounce you husband and wife.",
+            "He know what he wants." to "He knows what he wants.",
+            "The end is insight." to "The end is in sight.",
         )) {
             model.answer = { line(said) }
             assertEquals(said, care.improve(heard))
@@ -93,6 +96,9 @@ class PhraseCareTest {
             "He is not a suspect in this case any more." to line("He is now a suspect in this case any more."),
             "You can't trust anybody who works in there." to line("You can trust anybody who works in there."),
             "Neither of them did it." to line("Either of them did it."),
+            "You should not." to line("You should know."),
+            "That is impossible." to line("That is possible."),
+            "Er ist unschuldig." to line("Er ist schuldig."),
             "Ich habe nicht auf ihn geschossen." to line("Ich habe noch auf ihn geschossen."),
             "Niemand war da." to line("Jemand war da."),
             "Ich habe niemanden gesehen." to line("Ich habe jemanden gesehen."),

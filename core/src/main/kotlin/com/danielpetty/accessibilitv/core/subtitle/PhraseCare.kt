@@ -111,11 +111,23 @@ class PhraseCare(
         val heard = lettersOf(phrase)
         val repaired = lettersOf(better)
         return better != phrase && abs(repaired.size - heard.size) <= MOST_LONGER && edits(heard, repaired) <= heard.size * 2 / 5 &&
-            heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && negations(better) >= negations(phrase)
+            heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && !losesNegation(phrase, better)
     }
 
-    private fun negations(text: String) =
-        WORD.findAll(text.lowercase().replace('’', '\'')).count { isNegation(it.value) } + text.count { it in "不没" }
+    private fun losesNegation(phrase: String, better: String): Boolean {
+        val heard = wordsOf(phrase)
+        val repaired = wordsOf(better)
+        fun gone(word: String) = (heard.count { it == word } - repaired.count { it == word }).coerceAtLeast(0)
+        fun new(word: String) = (repaired.count { it == word } - heard.count { it == word }).coerceAtLeast(0)
+        // It is no loss when one of these takes the place of the other.
+        val misheard = SOUND_ALIKE.entries.sumOf { (negation, word) -> minOf(gone(negation), new(word)) }
+        // "Insight" may well have been "in sight".
+        val together = repaired.joinToString("")
+        return repaired.count(::isNegation) + misheard < heard.count(::isNegation) || better.count { it in "不没" } < phrase.count { it in "不没" } ||
+            heard.any { it !in together && OPPOSITE.matchEntire(it)?.groupValues?.get(1) in repaired }
+    }
+
+    private fun wordsOf(text: String) = WORD.findAll(text.lowercase().replace('’', '\'')).map { it.value }.toList()
 
     private fun isNegation(word: String) = word in NEGATIONS || word.endsWith("n't") || word.length > 2 && BEGINNINGS.any(word::startsWith)
 
@@ -136,9 +148,11 @@ class PhraseCare(
             "ne", "pas", "non", "rien", "jamais",
             "nada", "nadie", "nunca", "jamás", "tampoco",
             "não", "nem", "не", "нет", "ни",
-            // These sound like "no", "not" and "non", so it is no loss when one takes the place of the other.
-            "know", "knot", "nom",
         )
+        val SOUND_ALIKE = mapOf("no" to "know", "not" to "knot", "non" to "nom")
+
+        /** "Impossible" and "unschuldig" without their first letters mean the opposite. */
+        val OPPOSITE = Regex("(?:un|in|im|il|ir)(\\p{L}{4,})")
 
         /** Of "keine", "niemanden", "n'ai", "aucune" and "ninguna". "Personne" is often heard where it was "personnes". */
         val BEGINNINGS = listOf("kein", "niemand", "n'", "aucun", "personne", "ningun", "ningún")

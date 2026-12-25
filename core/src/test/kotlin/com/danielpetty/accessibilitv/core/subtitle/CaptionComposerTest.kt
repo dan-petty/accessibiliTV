@@ -158,6 +158,20 @@ class CaptionComposerTest {
         assertEquals(emptyList(), composer.frame(4_100).shown())
     }
 
+    /** It would look as if there had been a second siren. */
+    @Test
+    fun `a description comes back after somebody has spoken, unless there was time to read it before`() {
+        for ((spokenMs, comesBack) in listOf(2_400L to true, 2_500L to false)) {
+            val composer = CaptionComposer(LIVE, CaptionRules(maxChars = 20), engineRevises = false)
+            composer.heard("Somebody has to go out there and look", 0)
+            composer.sound("siren", 500, showBy = 10_000)
+            fun isDescribed(nowMs: Long) = composer.frame(nowMs).lines.any { it.isSound }
+            assertEquals((0L until spokenMs step 100).associateWith { it >= 1_500 }, (0L until spokenMs step 100).associateWith(::isDescribed))
+            composer.heard("Somebody has to go out there and look, right now", spokenMs)
+            assertEquals(comesBack, (spokenMs..10_000 step 100).any(::isDescribed), "somebody speaks after $spokenMs ms")
+        }
+    }
+
     @Test
     fun `a description that comes too late for its sound is not shown`() {
         val composer = CaptionComposer(LIVE, CaptionRules(maxChars = 20), engineRevises = false)

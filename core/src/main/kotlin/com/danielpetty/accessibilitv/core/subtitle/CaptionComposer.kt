@@ -129,6 +129,8 @@ class CaptionComposer(
         val sound = sound ?: return CaptionFrame(speech)
         // Speech comes first. A description takes a line that speech leaves free, or the older one once there was time to read it.
         if (speech.size == rules.maxLines && !isRead(nowMs)) {
+            // Whoever had time to read it would take it for another sound when it comes back.
+            if (nowMs - (sound.shownSince ?: nowMs) >= READABLE_MS) this.sound = null
             sound.shownSince = null
         } else if (sound.shownSince == null && nowMs <= sound.showBy) {
             sound.shownSince = nowMs
@@ -211,5 +213,6 @@ class CaptionComposer(
     private companion object {
         const val NEVER = Long.MIN_VALUE / 2
         const val SOUND_MS = 2_500L
+        const val READABLE_MS = 1_000L
     }
 }
