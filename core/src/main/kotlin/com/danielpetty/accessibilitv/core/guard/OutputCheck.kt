@@ -32,7 +32,15 @@ data class OutputTraits(
  * of a steady tone does not. The rest only counts when there is enough of it, when it is steady, and when it has dropped
  * by just as much as it should, or not at all.
  */
-class OutputCheck(private val volumeAccepted: Boolean, private val volumeDropDb: Double) {
+class OutputCheck(
+    private val volumeAccepted: Boolean,
+    /** How far the lower volume turns the tone down when it comes before the effect. */
+    private val volumeDropDb: Double,
+    /** The same when it comes after the effect, but Android helps the headphones at such a low step. See [Volume.dbAnyway]. */
+    private val dropAnywayDb: Double = 0.0,
+    /** When both would drop alike, the tone tells by its level: below this the volume comes before the effect. */
+    private val middleDb: Double = 0.0,
+) {
     enum class Step(val trimDb: Double, val volumeLowered: Boolean) {
         PLAIN(0.0, false),
         TRIMMED(TRIM_DB, false),
@@ -59,33 +67,39 @@ class OutputCheck(private val volumeAccepted: Boolean, private val volumeDropDb:
      */
     val guess = OutputTraits(volumePlace = if (volumeAccepted) VolumePlace.BEFORE_EFFECT else VolumePlace.ELSEWHERE)
 
+    /** Whether the meter hears what the effect does, or null when that is not clear. */
+    val meterAfterEffect: Boolean?
+        get() {
+            val dropDb = (level(Step.PLAIN) ?: return null) - (level(Step.TRIMMED) ?: return null)
+            return if (isAbout(dropDb, -TRIM_DB)) true else false.takeIf { isAbout(dropDb, 0.0) }
+        }
+
     /** What the readings say, or null when they do not fit together. */
     fun result(): OutputTraits? {
-        val (plain, trimmed, again, lowered) = readings.values.map { level(it) ?: return null }
-        if (minOf(plain, trimmed, again, lowered) <= PathWatch.NOTHING_DB || abs(plain - again) > STEADY_DB) return null
-        val meterAfterEffect = hasDropped(plain - trimmed, -TRIM_DB) ?: return null
-        val volumeBefore = hasDropped(again - lowered, volumeDropDb)
+        val (plain, _, again, lowered) = Step.entries.map { level(it) ?: return null }
+        if (abs(plain - again) > STEADY_DB) return null
+        val dropDb = again - lowered
+        val isBefore = isAbout(dropDb, volumeDropDb)
+        val isAfter = isAbout(dropDb, dropAnywayDb) || isAbout(dropDb, 0.0)
         val place = when {
             !volumeAccepted -> VolumePlace.ELSEWHERE
-            volumeBefore == null -> return null
-            else -> if (volumeBefore) VolumePlace.BEFORE_EFFECT else VolumePlace.AFTER_EFFECT
+            isBefore && isAfter -> if (plain < middleDb) VolumePlace.BEFORE_EFFECT else VolumePlace.AFTER_EFFECT
+            isBefore -> VolumePlace.BEFORE_EFFECT
+            isAfter -> VolumePlace.AFTER_EFFECT
+            else -> return null
         }
-        return OutputTraits(place, meterAfterEffect, heard = true)
+        return OutputTraits(place, meterAfterEffect ?: return null, heard = true)
     }
 
     /** Other sound can only add to the tone, so the lowest reading is the best one. */
-    private fun level(readings: List<Double?>): Double? {
-        val clean = readings.filterNotNull()
-        if (clean.isEmpty() || clean.size * 2 < readings.size) return null
-        return clean.min().takeIf { clean.max() - it <= STEADY_DB }
+    private fun level(step: Step): Double? {
+        val all = readings.getValue(step)
+        val clean = all.filterNotNull()
+        if (clean.isEmpty() || clean.size * 2 < all.size) return null
+        return clean.min().takeIf { it > PathWatch.NOTHING_DB && clean.max() - it <= STEADY_DB }
     }
 
-    /** True when a level has dropped by [whole], false when it has not dropped at all, and null for anything else. */
-    private fun hasDropped(byDb: Double, whole: Double): Boolean? = when {
-        abs(byDb - whole) <= STEADY_DB -> true
-        abs(byDb) <= STEADY_DB -> false
-        else -> null
-    }
+    private fun isAbout(byDb: Double, expectedDb: Double) = abs(byDb - expectedDb) <= STEADY_DB
 
     companion object {
         const val STEP_MS = 1_500L

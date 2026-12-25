@@ -109,4 +109,20 @@ data class EffectSetting(
         val room = 3.5 * ln1p(exp((limiterThresholdDb - 0.75 - inputGainDb - levelAhead) / 3.5))
         return limiterThresholdDb - 0.7 - room
     }
+
+    /** The same, but a steady tone of [toneDb] comes out as it is, except for the [trimDb]. The limits go up no further than that takes. */
+    fun lettingThrough(toneDb: Double, trimDb: Double): EffectSetting {
+        val lowestDb = toneDb + CLEAR_OF_LIMITS_DB
+        return EffectSetting(
+            bands = bands.map { it.copy(thresholdDb = max(it.thresholdDb, lowestDb)) },
+            limiterThresholdDb = max(limiterThresholdDb, lowestDb),
+            inputGainDb = 0.0,
+            trimDb = trimDb,
+        )
+    }
+
+    private companion object {
+        /** The compressor and the limiter leave alone what stays this far below them. */
+        const val CLEAR_OF_LIMITS_DB = 10.0
+    }
 }

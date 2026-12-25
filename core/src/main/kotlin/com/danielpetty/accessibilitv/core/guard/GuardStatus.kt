@@ -27,7 +27,10 @@ data class GuardStatus(
     /** Nothing is heard from an app whose sound came through before. It may go past the guard, or just be silent. */
     val isDoubtful: Boolean = false,
     val check: CheckStep? = null,
-    /** Null while the guard does not learn: the person does not want it, its meter sits behind the effect, or it has failed. */
+    /**
+     * Null while the guard does not learn: the person does not want it, its meter sits behind the effect, it can only guess
+     * how loud everything is, or it has failed.
+     */
     val learned: Learned? = null,
 ) {
     /** Something plays that the guard cannot hold down. */

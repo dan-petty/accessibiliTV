@@ -76,6 +76,32 @@ class GuardControllerTest {
         }
     }
 
+    /** Otherwise the gain would come back within seconds when somebody turns the TV up to make up for it. */
+    @Test
+    fun `while it is only a guess how loud everything is, nothing is levelled, but limits and loud events still count`() {
+        val controller = GuardController()
+        fun guessing(seconds: Double, fromMs: Long, rmsDb: Double) =
+            controller.run(seconds, fromMs) { Moment(it, protection(), rmsDb = rmsDb, volumeDb = -16.0, isVolumeCertain = false) }
+        val normal = guessing(10.0, 0, speechDb - 16)
+        assertEquals(0.0, normal.trimDb, 1e-9)
+        val loud = guessing(600.0, 10_000, speechDb)
+        assertEquals(0.0, loud.inputGainDb, 1e-9)
+        assertTrue(loud.trimDb < -2)
+        assertEquals(normal.limiterThresholdDb, loud.limiterThresholdDb, 1e-9)
+        assertEquals(GuardController().tick(Moment(0, protection(), rmsDb = speechDb)).limiterThresholdDb - 16, loud.limiterThresholdDb, 1e-9)
+    }
+
+    @Test
+    fun `a tone that has to get through only lifts the limits that are in its way`() {
+        val setting = GuardController().run(1.0) { Moment(it, protection(), rmsDb = speechDb - 30, volumeDb = -30.0) }
+        val faint = setting.lettingThrough(-80.0, trimDb = -12.0)
+        assertEquals(setting.copy(inputGainDb = 0.0, trimDb = -12.0), faint)
+        val louder = setting.lettingThrough(-40.0, trimDb = 0.0)
+        assertTrue(louder.limiterThresholdDb >= -30 && louder.bands.all { it.thresholdDb >= -30 })
+        assertTrue(louder.limiterThresholdDb <= maxOf(setting.limiterThresholdDb, -30.0))
+        assertEquals(setting.bands.map { it.copy(thresholdDb = 0.0) }, louder.bands.map { it.copy(thresholdDb = 0.0) })
+    }
+
     @Test
     fun `sound that was louder than it seemed is no longer raised`() {
         val controller = GuardController()

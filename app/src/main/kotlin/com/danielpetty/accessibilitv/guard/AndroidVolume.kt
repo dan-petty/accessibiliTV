@@ -1,6 +1,9 @@
 package com.danielpetty.accessibilitv.guard
 
+import android.content.res.Resources
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import com.danielpetty.accessibilitv.core.guard.MediaVolume
 
@@ -23,8 +26,31 @@ class AndroidVolume(private val audio: AudioManager, private val outputs: Output
         }
     }
 
+    /** AudioService.getAbsoluteVolumeIndex picks the level of a higher step for the three lowest ones. */
+    override fun dbAnyway(step: Int): Double {
+        val share = SHARES.getOrNull(step - 1) ?: return 0.0
+        return if (outputs.last.type in HELPED) dbOf((highest * 10 * share).toInt() / 10) else 0.0
+    }
+
     override fun set(step: Int) {
         if (step == 0) mutedAtMs = SystemClock.elapsedRealtime()
         orNull("Setting the volume") { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
+    }
+
+    private companion object {
+        /** The devices that can set the volume themselves and get such help. From Android 15 on, they are given a lower volume instead. */
+        val HELPED = when (Build.VERSION.SDK_INT) {
+            in 0..Build.VERSION_CODES.S_V2 -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            Build.VERSION_CODES.TIRAMISU -> Outputs.HDMI + AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> Outputs.HDMI + Outputs.BLUETOOTH
+            else -> emptySet()
+        }
+
+        /** The share of all steps that Android plays at when the step is 1, 2 or 3. The maker of the TV can choose others. */
+        val SHARES = (if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) listOf(0.5f, 0.7f, 0.85f) else listOf(0.6f, 0.8f, 0.9f)).mapIndexed { index, usual ->
+            val resources = Resources.getSystem()
+            val id = resources.getIdentifier("config_prescaleAbsoluteVolume_index${index + 1}", "fraction", "android")
+            if (id == 0) usual else orNull("Looking up what Android does at low volume") { resources.getFraction(id, 1, 1) } ?: usual
+        }
     }
 }

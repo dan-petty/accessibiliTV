@@ -694,9 +694,9 @@ class GuardEngineTest {
         }
     }
 
-    /** Until somebody notices that headphones set the volume themselves, everything seems too loud, by 16 dB at this step. */
+    /** Until the guard notices that headphones set the volume themselves, everything seems too loud, by 16 dB at this step. */
     @Test
-    fun `a film that seemed too loud is right again once the guard knows better`() {
+    fun `a film that seemed too loud goes on as it was once the guard knows better`() {
         for (says in listOf(false, true)) for (programme in listOf(speechDb, speechDb + 12)) {
             val tv = FakeTv(GuardMemory(outputs = known), chosenStep = 12).apply {
                 output = "Bluetooth"
@@ -708,15 +708,18 @@ class GuardEngineTest {
             tv.run(20.0)
             tv.volumePlace = headphones
             tv.run(900.0)
-            assertTrue(tv.roomDb(programme) < speechDb + tv.dbOfStep(12) - 8, "so far it is much too quiet")
+            val before = tv.roomDb(programme)
+            assertTrue(before < speechDb + tv.dbOfStep(12) - 8, "so far it is much too quiet")
             assertEquals(says, "film" in tv.saved.gains && tv.saved.gains.getValue("film") < -5, "a guess is nothing to keep")
             tv.soundDb = null
             tv.run(if (says) 10.0 else 60.0)
             tv.soundDb = programme
             tv.run(8.0)
             assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+            // In all that time nobody has touched the volume. So it is only another step that sounds like this from now on.
             val right = tv.roomDb(programme)
-            assertEquals(speechDb + tv.dbOfStep(12), right, 3.0)
+            assertEquals(before, right, 3.0)
+            assertEquals(speechDb + tv.dbOfStep(tv.step), right, 3.0)
             tv.run(120.0) { assertEquals(right, tv.roomDb(programme), 2.5) }
             assertTrue(tv.saved.gains.getOrDefault("film", 0.0) > speechDb - programme - 2, "${tv.saved.gains}")
         }
@@ -738,7 +741,7 @@ class GuardEngineTest {
             tv.volumePlace = headphones
             // Android says so while it plays. Otherwise that has to wait for a quiet moment.
             if (!says) {
-                tv.run(30.0)
+                tv.run(10.0)
                 tv.soundDb = null
                 tv.run(60.0)
                 tv.soundDb = programme
@@ -1331,6 +1334,7 @@ class GuardEngineTest {
             val random = Random(seed)
             val tv = FakeTv(chosenStep = random.nextInt(1, 21))
             tv.volumePlace = VolumePlace.entries.random(random)
+            if (random.nextBoolean()) tv.dbAnyway = { listOf(-17.0, -8.5, -5.7).getOrElse(it - 1) { 0.0 } }
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
             tv.reports = random.nextBoolean()
@@ -1377,7 +1381,10 @@ class GuardEngineTest {
                 tv.output = output
                 tv.run(0.5)
                 tv.choose(maxOf(3, tv.chosen))
-                tv.run(75.0)
+                tv.run(30.0)
+                // When the guard has just found out that it was wrong about this output, it goes to the step that sounds the same.
+                tv.choose(maxOf(3, tv.chosen))
+                tv.run(45.0)
                 assertEquals(Coverage.PROTECTED, tv.status.coverage, "seed $seed")
                 assertEquals(tv.chosen, tv.step, "seed $seed")
                 assertFalse(tv.muted, "seed $seed")

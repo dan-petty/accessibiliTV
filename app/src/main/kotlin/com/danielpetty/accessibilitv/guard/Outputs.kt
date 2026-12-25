@@ -61,8 +61,13 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
         const val SURROUND_SETTING = "encoded_surround_output"
         const val SURROUND_NEVER = 1
 
+        val HDMI = setOf(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC)
+        val BLUETOOTH = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_BLE_BROADCAST,
+        )
+
         private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
-        private val HDMI = setOf(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC)
         private val KINDS = mapOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "TV speakers",
             AudioDeviceInfo.TYPE_HDMI to "HDMI",
@@ -71,16 +76,12 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
             AudioDeviceInfo.TYPE_LINE_DIGITAL to "Optical cable",
             AudioDeviceInfo.TYPE_LINE_ANALOG to "Line out",
             AudioDeviceInfo.TYPE_AUX_LINE to "Line out",
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP to "Bluetooth",
-            AudioDeviceInfo.TYPE_BLE_HEADSET to "Bluetooth",
-            AudioDeviceInfo.TYPE_BLE_SPEAKER to "Bluetooth",
-            AudioDeviceInfo.TYPE_BLE_BROADCAST to "Bluetooth",
             AudioDeviceInfo.TYPE_HEARING_AID to "Hearing aid",
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES to "Headphones",
             AudioDeviceInfo.TYPE_WIRED_HEADSET to "Headphones",
             AudioDeviceInfo.TYPE_USB_HEADSET to "USB",
             AudioDeviceInfo.TYPE_USB_DEVICE to "USB",
-        )
+        ) + BLUETOOTH.associateWith { "Bluetooth" }
 
         /** The one of several outputs whose volume Android changes. AudioService.selectOneAudioDevice does the same. */
         private val VOLUME_ORDER = listOf(

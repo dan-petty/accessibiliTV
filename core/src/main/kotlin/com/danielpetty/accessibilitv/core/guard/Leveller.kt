@@ -65,6 +65,9 @@ class Leveller {
      * from there. [leftDb] is about what compressor and limiter leave of the last half second, relative to the same. [speech]
      * says that someone has spoken in the last few seconds. During an advertisement ([isAd]) the earned gain is kept, so that
      * the programme comes back at the right level.
+     *
+     * If it is not certain how loud all this is ([isCertain]), the gain stays as it is. It could be far too low then, and come
+     * back all at once when somebody has just turned the TV up to make up for it. The limits do well enough without it.
      */
     fun tick(
         seconds: Double,
@@ -76,6 +79,7 @@ class Leveller {
         liftDb: Double,
         speech: Boolean,
         isAd: Boolean,
+        isCertain: Boolean = true,
     ): Double {
         maxGain = liftDb
         programme = min(programme, liftDb)
@@ -98,6 +102,7 @@ class Leveller {
         val certain = hotFor >= 0.2 - TINY || aboveDb > profile.jumpDb + UNMISTAKABLE_DB
         calmFor = if (wanted > eventDb) calmFor + seconds else 0.0
         if (wanted < eventDb && certain || calmFor >= CALM_S - TINY) eventDb = wanted
+        if (!isCertain) return gainDb
 
         // The programme as a whole follows more slowly. While a loud event is being turned down there is no hurry, and once
         // it is over it no longer counts.

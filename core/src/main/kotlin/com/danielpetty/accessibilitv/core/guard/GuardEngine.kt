@@ -100,6 +100,13 @@ class GuardEngine(
     private var cushion = 0.0
     private var cushionedAtMs: Long? = null
 
+    /** What the guard has turned down for nothing, before it knew where the volume is applied. Never above 0, and fading. */
+    private var needlessDb = 0.0
+    private var needlessFadeDb = NEEDLESS_FADE_DB
+
+    /** For how many steps somebody has listened since it was last certain that the guard judges this output rightly. */
+    private var listenedSteps = 0
+
     /** Outputs on which Android has no say in the volume, as far as a quick look can tell. */
     private val volumeTaken = mutableMapOf<String, Boolean>()
     private var seenStep: Int? = null
@@ -107,6 +114,10 @@ class GuardEngine(
 
     /** Whether Android turns the sound down ahead of the effect, by output, where it has said so itself. */
     private val saidAhead = mutableMapOf<String, Boolean>()
+
+    /** For how many steps sound was louder than it can be when Android turns it down ahead of the effect, and from when on that counts. */
+    private var tooLoudSteps = 0
+    private var tooLoudFromMs = 0L
 
     // Loud moments.
     private val spikes = SpikeDetector()
@@ -126,10 +137,24 @@ class GuardEngine(
     /** What the last check of this output has shown. It counts once the next one shows the same. */
     private var shownBefore: OutputTraits? = null
 
+    /**
+     * The meter sits behind the effect, so it shows what the limits leave of the tone. They follow the volume, so the tone
+     * would seem to do that as well.
+     */
+    private var hidesTone = false
+
     /** Outputs that need no check until the guard starts again. By then the TV may have been updated. */
     private val checkedOutputs = mutableSetOf<String>()
 
-    private class RunningOutputCheck(val check: OutputCheck, val startMs: Long, val generation: Int, val step: Int, val lowerStep: Int) {
+    private class RunningOutputCheck(
+        val check: OutputCheck,
+        val startMs: Long,
+        val generation: Int,
+        val step: Int,
+        val lowerStep: Int,
+        /** How loud the tone is where the limits have to let it through, and null where they stay as they are. */
+        val letThroughDb: Double?,
+    ) {
         /** The step that this class set last. Any other one is the person's doing. */
         var expected = step
     }
@@ -194,13 +219,17 @@ class GuardEngine(
         val protection = settings.protectionIn(Situation(tv.app, tv.minuteOfDay, isAd))
         val step = volume.step
         noticeVolume(step, tv, nowMs)
+        readMeter(nowMs)
+        noticeFullVolume(step, tv, nowMs)
         val traits = traitsOf(tv.output)
-        val volumeDb = if (traits.volumePlace == VolumePlace.BEFORE_EFFECT) volume.dbOf(step) else 0.0
+        val volumeDb = volumeAheadDb(step, traits)
         // Nobody chose this one, but to the guard it is the same.
         val aheadDb = volumeDb + if (finder.isHalved) HALF_DB else 0.0
-        readMeter(nowMs)
         val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
-        val isVolumeCertain = isVolumeCertain(tv.output, volumeDb)
+        val isVolumeCertain = isVolumeCertain(tv.output, traits, volumeDb)
+        if (isHeard(tv)) listenedSteps++
+        // The guard may have to start again before it knows better.
+        if (!isVolumeCertain && listenedSteps >= LISTENED_STEPS && tv.output !in memory.chosenByEar) keep { it.copy(chosenByEar = it.chosenByEar + tv.output) }
         // A meter behind the effect would hear what the guard does with a sound that it knows, and answer to that. And there
         // is nothing to learn while it is only a guess how loud everything is.
         val learned = learned.takeIf { isVolumeCertain && !traits.meterAfterEffect }
@@ -211,7 +240,7 @@ class GuardEngine(
                 protection = protection,
                 app = tv.app,
                 isAd = isAd,
-                rmsDb = level.takeUnless { checkStep == CheckStep.SILENT },
+                rmsDb = level.takeUnless { checkStep == CheckStep.SILENT || outputCheck != null },
                 meterAfterEffect = traits.meterAfterEffect,
                 volumeDb = aheadDb,
                 speech = tv.speech,
@@ -224,8 +253,14 @@ class GuardEngine(
         aheadSinceMs = if (controller.aheadDb < NOTICEABLE_DB) null else aheadSinceMs ?: nowMs
         noticeLoudness(tv, isAd, learned, nowMs)
         fadeCushion()
-        val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
-        val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
+        fadeNeedless(tv)
+        val extraTrim = cushion + needlessDb + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
+        val letThroughDb = outputCheck?.letThroughDb
+        val setting = when {
+            letThroughDb != null -> wanted.lettingThrough(letThroughDb, extraTrim)
+            extraTrim == 0.0 -> wanted
+            else -> wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
+        }
         val silenced = keepEffect(setting, tv, nowMs)
         aheadOfMeterDb = aheadDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
@@ -278,7 +313,9 @@ class GuardEngine(
             soundCheck = null
             outputCheckTries = 0
             shownBefore = memory.outputs[tv.output]?.takeIf { it.heard }
+            hidesTone = shownBefore?.meterAfterEffect == true
             seenStep = null
+            listenedSteps = 0
             // Android keeps a volume for each device, so one that was left turned down is still turned down.
             keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
             if (tv.device != device) settled = false
@@ -380,6 +417,9 @@ class GuardEngine(
 
     private fun hearsNothing() = level.let { it != null && it <= PathWatch.NOTHING_DB }
 
+    /** Somebody hears what the guard makes of the sound, as far as it can tell. */
+    private fun isHeard(tv: TvState) = effectWorks && tv.playing && !hearsNothing()
+
     private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb - it > CLICK_DB }
 
     /** The volume is so low that quiet sound disappears on its way to the meter, or the TV is muted. */
@@ -469,16 +509,62 @@ class GuardEngine(
     private fun traitsOf(output: String): OutputTraits =
         memory.outputs[output] ?: OutputTraits(if (volumeTaken[output] == true) VolumePlace.ELSEWHERE else VolumePlace.BEFORE_EFFECT)
 
-    /** Whether [traitsOf] says more than what is usual, at least about the volume. Near full volume, that makes no difference. */
-    private fun isVolumeCertain(output: String, volumeDb: Double) =
-        volumeDb > -SAME_DB || memory.outputs[output]?.heard == true || output in saidAhead || volumeTaken[output] == true
+    /** How far Android turns the sound down at [step] before it reaches the effect. */
+    private fun volumeAheadDb(step: Int, traits: OutputTraits) = when (traits.volumePlace) {
+        VolumePlace.BEFORE_EFFECT -> volume.dbOf(step)
+        VolumePlace.AFTER_EFFECT -> volume.dbAnyway(step)
+        VolumePlace.ELSEWHERE -> 0.0
+    }
 
-    /** From now on, sound on [output] is judged by these [traits]. What came of a wrong idea of its volume is put right. */
-    private fun judgeBy(traits: OutputTraits, output: String, volumeDb: Double) {
-        val wasAhead = traitsOf(output).volumePlace == VolumePlace.BEFORE_EFFECT
-        val isAhead = traits.volumePlace == VolumePlace.BEFORE_EFFECT
-        if (wasAhead != isAhead) controller.correctLoudness(if (wasAhead) -volumeDb else volumeDb)
+    /** All that [step] does to the sound in the room. */
+    private fun volumeInRoomDb(step: Int) =
+        volume.dbOf(step) + if (traitsOf(output.orEmpty()).volumePlace == VolumePlace.AFTER_EFFECT) volume.dbAnyway(step) else 0.0
+
+    /**
+     * Whether the [traits] of [output] say more than what is usual, at least about the volume. Only that it comes before the
+     * effect is ever a guess. Near full volume, that makes no difference.
+     */
+    private fun isVolumeCertain(output: String, traits: OutputTraits, volumeDb: Double) =
+        traits.volumePlace != VolumePlace.BEFORE_EFFECT || traits.heard || output in saidAhead || volumeDb > -SAME_DB
+
+    /**
+     * From now on, sound on [output] is judged by these [traits], with the volume at [step]. What came of a wrong idea of its
+     * volume is put right. When the limits go up, the sound follows slowly.
+     */
+    private fun judgeBy(traits: OutputTraits, output: String, step: Int) {
+        val louderDb = volumeAheadDb(step, traits) - volumeAheadDb(step, traitsOf(output))
+        if (louderDb != 0.0) controller.correctLoudness(louderDb)
+        val isSettled = listenedSteps >= LISTENED_STEPS || output in memory.chosenByEar
         keep { it.copy(outputs = it.outputs + (output to traits)) }
+        forgetListener(output)
+        if (louderDb <= 0) return
+        needlessDb -= louderDb
+        needlessFadeDb = NEEDLESS_FADE_DB
+        if (isSettled) keepAsHeard(step)
+    }
+
+    /** At this moment, [output] is judged rightly. */
+    private fun forgetListener(output: String) {
+        listenedSteps = 0
+        keep { it.copy(chosenByEar = it.chosenByEar - output) }
+    }
+
+    /**
+     * What somebody hears is what they have settled for, or have just set by ear, with everything turned down for nothing.
+     * So the volume goes from [step] down to the one that sounds the same without that. Otherwise all of it would come back
+     * later. Where the volume cannot be changed it does, but so slowly that there is time to turn the TV down.
+     */
+    private fun keepAsHeard(step: Int) {
+        val heardDb = volumeInRoomDb(step) + needlessDb
+        val lower = (step downTo 1).firstOrNull { volumeInRoomDb(it) <= heardDb } ?: 1
+        val isLower = !keeper.isLowered && accepts(lower)
+        if (isLower) seenStep = lower
+        needlessFadeDb = if (isLower) QUICK_FADE_DB else SLOW_FADE_DB
+    }
+
+    private fun fadeNeedless(tv: TvState) {
+        // Without any sound, the time to turn the TV down would pass unnoticed.
+        if (needlessFadeDb != SLOW_FADE_DB || isHeard(tv)) needlessDb = minOf(0.0, needlessDb + needlessFadeDb)
     }
 
     private fun accepts(step: Int): Boolean {
@@ -495,10 +581,22 @@ class GuardEngine(
             // Only sound that is turned down shows where that happens.
             if (tv.output !in saidAhead) finder.askAgain(nowMs)
         }
+        if (last == null || last > step) {
+            // The meter goes on hearing what was louder, and sound that moves to another output takes its time.
+            tooLoudSteps = 0
+            tooLoudFromMs = maxOf(tooLoudFromMs, nowMs + if (last == null) MOVED_MS else GONE_MS)
+        }
         if (last != null && last > step && step != keeper.lowered?.to) noticeReaction(nowMs)
+        // Neither what the guard does itself nor the key "mute" says how loud somebody wants it.
+        val isChosen = last != null && last != step && last != 0 && step != 0 && step != raisedTo && step != keeper.lowered?.to
         if (last != null && last < step) {
-            if (last != 0 && step != raisedTo) controller.turnedUp(volume.dbOf(step) - volume.dbOf(last))
+            if (isChosen) controller.turnedUp(volumeInRoomDb(step) - volumeInRoomDb(last))
             raisedTo = null
+        }
+        if (isChosen && isHeard(tv)) {
+            // That is a choice by ear.
+            listenedSteps = maxOf(listenedSteps, LISTENED_STEPS)
+            if (needlessDb < 0 && needlessFadeDb == NEEDLESS_FADE_DB) keepAsHeard(step)
         }
         // Otherwise the TV is muted. Which step it has shows when the sound comes back.
         if (step != 0) noticeWhoSetsVolume(step, last, tv.output)
@@ -529,6 +627,32 @@ class GuardEngine(
     }
 
     /**
+     * No film is louder than full scale. So what reaches the effect louder than that can be at this [step] was not turned down
+     * before. That is how the guard finds out about new headphones within seconds.
+     *
+     * But some apps boost their sound, and Android does that after it has turned them down. So this only counts where the
+     * sound goes over the air, because hardly any headphones leave the volume to Android.
+     */
+    private fun noticeFullVolume(step: Int, tv: TvState, nowMs: Long) {
+        val now = level ?: return
+        val traits = traitsOf(tv.output)
+        if (tv.others) tooLoudFromMs = maxOf(tooLoudFromMs, nowMs + GONE_MS)
+        if (!tv.wireless || traits.volumePlace != VolumePlace.BEFORE_EFFECT || !tv.playing || step == 0 || nowMs < tooLoudFromMs) return
+        val loudestDb = volume.dbOf(step)
+        // Near full volume there is little to put right, and nothing that could tell when this is wrong.
+        if (loudestDb > -OutputCheck.CLEAR_DROP_DB) return
+        if (now <= loudestDb + SAME_DB || hearsOnlyClicks() || ++tooLoudSteps < TOO_LOUD_STEPS) return
+        tooLoudSteps = 0
+        when {
+            // It was different when Android was asked.
+            tv.output in saidAhead -> finder.askAgain(nowMs)
+            // Or when it was measured.
+            traits.heard -> checkedOutputs -= tv.output
+            else -> judgeBy(traits.copy(volumePlace = VolumePlace.AFTER_EFFECT), tv.output, step)
+        }
+    }
+
+    /**
      * Android says how far it turned the sound down ahead of the effect when it was asked at [askedMs]. That is more
      * certain than anything the meter hears, and it comes with the first film on a new output.
      */
@@ -541,19 +665,18 @@ class GuardEngine(
         val isAhead = when {
             volumeDb > -OutputCheck.CLEAR_DROP_DB -> return
             abs(aheadDb - volumeDb) <= SAME_DB -> true
-            abs(aheadDb) <= SAME_DB -> false
+            abs(aheadDb) <= SAME_DB || abs(aheadDb - volume.dbAnyway(step)) <= SAME_DB -> false
             else -> return
         }
         saidAhead[output] = isAhead
+        if (isAhead && traitsOf(output).volumePlace == VolumePlace.BEFORE_EFFECT) forgetListener(output)
         // Headphones that have just connected may tell Android a little later that they set the volume themselves.
         if (askedMs - outputSinceMs < NEW_OUTPUT_MS) finder.askAgain(askedMs)
         val traits = traitsOf(output)
         val corrected = traits.where(isAhead)
         if (corrected == traits) return
         checkedOutputs -= output
-        judgeBy(corrected, output, volumeDb)
-        // The limits go up by as much. The sound follows slowly.
-        if (!isAhead) cushion += volumeDb
+        judgeBy(corrected, output, step)
     }
 
     private fun OutputTraits.where(isAhead: Boolean?) = when {
@@ -572,7 +695,7 @@ class GuardEngine(
         val protected = tv.playing && (coverage == Coverage.PROTECTED || coverage == Coverage.LIMITER_ONLY)
         if (allowed && unprotected) {
             loweredFor = tv.app
-            val lower = keeper.lower(volume.step, protection.lowerUnprotectedDb, volume::dbOf) ?: return
+            val lower = keeper.lower(volume.step, protection.lowerUnprotectedDb, ::volumeInRoomDb) ?: return
             if (!accepts(lower)) {
                 keeper.forget()
                 settled = true
@@ -587,7 +710,7 @@ class GuardEngine(
 
     private fun raiseVolume(step: Int, nowMs: Long) {
         if (step == 0) return
-        val rise = volume.dbOf(step + 1) - volume.dbOf(step)
+        val rise = volumeInRoomDb(step + 1) - volumeInRoomDb(step)
         val since = cushionedAtMs
         if (since == null && effectWorks && rise > SMALL_RISE_DB) {
             cushion -= rise
@@ -657,6 +780,7 @@ class GuardEngine(
         val result = check.result()?.where(saidAhead[output])
         val isSure = result != null && result == shownBefore
         val isLast = outputCheckTries >= OUTPUT_CHECK_TRIES
+        hidesTone = check.meterAfterEffect == true
         // Effect and meter may sit on the wrong output, and this is the best moment to build them again: nothing plays.
         if (result == null) buildAgain(nowMs)
         shownBefore = result ?: shownBefore
@@ -671,10 +795,12 @@ class GuardEngine(
         outputCheckTries++
         val accepted = accepts(lower)
         volume.set(step)
-        val check = OutputCheck(accepted, volumeDropDb = now - volume.dbOf(lower))
-        outputCheck = RunningOutputCheck(check, nowMs, generation, step, if (accepted) lower else step)
         // Where Android turns the tone down, it starts out louder by as much, so that it is as faint in the room.
-        tone.start(minOf(LOUDEST_TONE_DB, OutputCheck.TONE_DB - if (accepted) now else 0.0))
+        val toneDb = minOf(LOUDEST_TONE_DB, OutputCheck.TONE_DB - if (accepted) now else 0.0)
+        val anyway = volume.dbAnyway(step)
+        val check = OutputCheck(accepted, now - volume.dbOf(lower), anyway - volume.dbAnyway(lower), middleDb = toneDb + (now + anyway) / 2)
+        outputCheck = RunningOutputCheck(check, nowMs, generation, step, if (accepted) lower else step, toneDb.takeIf { hidesTone })
+        tone.start(toneDb)
     }
 
     private fun endOutputCheck(result: OutputTraits?) {
@@ -688,7 +814,7 @@ class GuardEngine(
             if (step == running.expected) volume.set(running.step)
             if (step != 0) rememberLowered(null)
         }
-        if (result != null) judgeBy(result, output.orEmpty(), volume.dbOf(running.step))
+        if (result != null) judgeBy(result, output.orEmpty(), running.step)
     }
 
     // ---- Memory
@@ -733,6 +859,17 @@ class GuardEngine(
         /** After this long, a new volume has reached the sound for certain. */
         const val CHANGED_MS = 500L
 
+        /** After this long, the meter does not hear any more what was louder before. */
+        const val GONE_MS = 1_000L
+
+        /** After this long, sound that has moved to another output has arrived there. */
+        const val MOVED_MS = 3_000L
+
+        const val TOO_LOUD_STEPS = (2_000 / GuardController.TICK_MS).toInt()
+
+        /** By then, somebody has settled in, and what they hear has to stay as it is. Android has been asked again before that. */
+        const val LISTENED_STEPS = (15_000 / GuardController.TICK_MS).toInt()
+
         /** By then, everything that connects has said what it can do. */
         const val NEW_OUTPUT_MS = 10_000L
 
@@ -748,6 +885,13 @@ class GuardEngine(
         /** A new setting has reached the sound after this long. */
         const val ARRIVE_MS = 150L
         const val CUSHION_FADE_DB = 0.3
+        const val NEEDLESS_FADE_DB = 0.3
+
+        /** Only until a new volume has reached the headphones. */
+        const val QUICK_FADE_DB = 1.0
+
+        /** One decibel a second. */
+        const val SLOW_FADE_DB = 0.05
         const val RETURN_FROM_DB = -30.0
         const val RETURN_DB = 3.0
         const val SAVE_GAINS_MS = 60_000L

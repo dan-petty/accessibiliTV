@@ -18,13 +18,17 @@ class Players(
     /** A film, a song or a game is running, as far as Android tells. */
     val isPlaying: Boolean get() = media.isNotEmpty()
 
+    /** Something else can be heard, such as an alarm or a voice that reads out what is on the screen. */
+    var hasOthers = false
+        private set
+
     /** A player hands its sound to the hardware together with the picture. Nothing in between can touch it. */
     val isTunnelled: Boolean get() = media.any { it.audioAttributes.flags and AudioAttributes.FLAG_HW_AV_SYNC != 0 }
 
     private val callback = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
             val before = media
-            media = configs.filter(::isMedia)
+            look(configs)
             // They compare by the number that Android gives each player.
             val hasStarted = media.any { it !in before }
             if (hasStarted || media.size != before.size) onChange()
@@ -34,10 +38,15 @@ class Players(
 
     fun start() {
         audio.registerAudioPlaybackCallback(callback, handler)
-        media = audio.activePlaybackConfigurations.filter(::isMedia)
+        look(audio.activePlaybackConfigurations)
     }
 
     fun stop() = audio.unregisterAudioPlaybackCallback(callback)
+
+    private fun look(all: List<AudioPlaybackConfiguration>) {
+        media = all.filter(::isMedia)
+        hasOthers = all.size > media.size
+    }
 
     private fun isMedia(player: AudioPlaybackConfiguration) =
         player.audioAttributes.let { it.usage in MEDIA && it.contentType != AudioAttributes.CONTENT_TYPE_SONIFICATION }

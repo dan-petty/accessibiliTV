@@ -47,6 +47,19 @@ class OutputCheckTest {
         assertEquals(OutputTraits(VolumePlace.ELSEWHERE, meterAfterEffect = true, heard = true), check(accepted = false, meterAfter = true))
     }
 
+    /** At a low step, Android may turn the tone down for headphones that set the volume themselves by as much as for all others. */
+    @Test
+    fun `when it drops either way, its level tells`() {
+        for ((plainDb, place) in listOf(-60.0 to VolumePlace.BEFORE_EFFECT, -44.0 to VolumePlace.AFTER_EFFECT)) {
+            val check = OutputCheck(volumeAccepted = true, volumeDropDb = 5.0, dropAnywayDb = 6.0, middleDb = -52.0)
+            for (ms in 0 until OutputCheck.LENGTH_MS step 50) {
+                val level = plainDb - if (check.step(ms)!!.volumeLowered) 5.5 else 0.0
+                check.add(ms, level, level + 3)
+            }
+            assertEquals(OutputTraits(place, heard = true), check.result())
+        }
+    }
+
     @Test
     fun `without a reading it says so and keeps to the safe assumption`() {
         assertNull(check(heard = false))

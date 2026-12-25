@@ -13,6 +13,12 @@ interface MediaVolume {
     fun dbOf(step: Int): Double
 
     /**
+     * How far Android turns the sound down at [step] although the device sets the volume itself, in dB. Some headphones are
+     * too loud even at their lowest steps, so Android helps there. 0 at all other steps, and for devices that it does not help.
+     */
+    fun dbAnyway(step: Int): Double
+
+    /**
      * Sets the step on the output in use. 0 also mutes all other outputs, and any other step ends that. Where the device
      * at the other end of the cable holds the volume, muting is all that works.
      */
@@ -54,6 +60,8 @@ class CarefulVolume(
     override val step: Int get() = media.step
 
     override fun dbOf(step: Int) = media.dbOf(step)
+
+    override fun dbAnyway(step: Int) = media.dbAnyway(step)
 
     /** Does nothing when the sound has just moved to another output, because the step was not meant for that one. */
     override fun set(step: Int) {

@@ -17,6 +17,11 @@ data class GuardMemory(
     val adPatterns: Map<String, AdPattern> = emptyMap(),
     /** Where the guard holds the volume of the TV down right now, by [TvState.device], so that a restart can bring it back. */
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
+    /**
+     * Outputs that somebody has set by ear, or has listened to for a while, when the guard could only guess where their volume
+     * is applied, by [TvState.output]. If the guess is wrong, everything was turned down twice.
+     */
+    val chosenByEar: Set<String> = emptySet(),
 ) {
     /** Whether the sound of [app] goes through the guard on [output], or null when nobody knows. One bad sign is enough for a no. */
     fun goesThrough(app: String, output: String): Boolean? {

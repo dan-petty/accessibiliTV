@@ -183,6 +183,8 @@ class GuardLoop(
             speech = nowMs - speechMs < SPEECH_LASTS_MS,
             minuteOfDay = minuteOfDay,
             awake = power.isInteractive,
+            others = players.hasOthers,
+            wireless = output.type in Outputs.BLUETOOTH,
         )
         volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)

@@ -28,7 +28,7 @@ data class Moment(
     val expectedDb: Double? = null,
     /** Where the sound goes, see [TvState.output]. */
     val output: String = "",
-    /** It is more than a guess where the volume is applied. Otherwise everything may be quieter than it seems, so nothing is kept for later. */
+    /** It is more than a guess where the volume is applied. Otherwise everything may be quieter than it seems, and that is nothing to level by. */
     val isVolumeCertain: Boolean = true,
     /** Some app plays media. Clicks in the menus and the tone of the checks say nothing about how loud speech is. */
     val playing: Boolean = true,
@@ -135,7 +135,7 @@ class GuardController(
                 leveller.tickBlind(seconds)
             } else {
                 // Without the trim, because that is where the leveller's answer to a loud event goes.
-                leveller.tick(seconds, SPEECH_LUFS, speechDb, heard, limitedDb, profile, protection.liftDb, moment.speech, moment.isAd)
+                leveller.tick(seconds, SPEECH_LUFS, speechDb, heard, limitedDb, profile, protection.liftDb, moment.speech, moment.isAd, moment.isVolumeCertain)
             }
         } else {
             0.0

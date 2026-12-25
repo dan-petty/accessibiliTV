@@ -1,0 +1,214 @@
+package com.danielpetty.accessibilitv.core.guard
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Headphones that set the volume themselves. Android plays at full volume then, but not at the three lowest steps, because
+ * some headphones are too loud even there.
+ */
+class HeadphonesTest {
+    private val speechDb = GuardController.SPEECH_LUFS - 2.5
+    private val headphones = VolumePlace.AFTER_EFFECT
+
+    /** What Android leaves of the highest step at the steps 1, 2 and 3: in the versions 10 and 11, from 12 to 14, and later. */
+    private val shares = listOf(listOf(0.5, 0.7, 0.85), listOf(0.6, 0.8, 0.9), emptyList())
+
+    private fun tv(steps: Int, share: List<Double>, step: Int, place: VolumePlace = headphones, says: Boolean = false, known: Boolean = false) =
+        FakeTv(GuardMemory(outputs = if (known) mapOf("Bluetooth" to OutputTraits(place, heard = true)) else emptyMap()), step, steps).apply {
+            output = "Bluetooth"
+            volumePlace = place
+            reports = says
+            dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else mediaDb(100.0 * it / steps) }
+            dbAnyway = { share.getOrNull(it - 1)?.let { part -> mediaDb(100.0 * (steps * part).toInt() / steps) } ?: 0.0 }
+        }
+
+    /** Android's own curve for media. */
+    private fun mediaDb(percent: Double): Double {
+        val points = listOf(1.0 to -58.0, 20.0 to -40.0, 60.0 to -17.0, 100.0 to 0.0)
+        val at = percent.coerceIn(1.0, 100.0)
+        val (low, high) = points.zipWithNext().first { (_, high) -> at <= high.first }
+        return low.second + (at - low.first) * (high.second - low.second) / (high.first - low.first)
+    }
+
+    private fun each(test: (steps: Int, share: List<Double>, says: Boolean) -> Unit) {
+        for (steps in listOf(15, 25)) for (share in shares) for (says in listOf(false, true)) test(steps, share, says)
+    }
+
+    @Test
+    fun `a sudden sound is held down at every step`() = each { steps, share, says ->
+        for (step in 1..steps) {
+            val tv = tv(steps, share, step, says = says, known = true)
+            tv.soundDb = speechDb
+            tv.run(30.0)
+            val speech = tv.roomDb(speechDb)
+            assertEquals(speechDb + tv.volumeDb(step), speech, 0.5, "step $step of $steps, $share")
+            assertTrue(tv.roomDb(speechDb + 22) < speech + 6, "step $step of $steps, $share, says $says: ${tv.roomDb(speechDb + 22) - speech} dB above speech")
+        }
+    }
+
+    @Test
+    fun `what Android turns down anyway is not taken for the volume`() = each { steps, share, _ ->
+        for (known in listOf(false, true)) for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (step in 1..steps) {
+            val tv = tv(steps, share, step, place, known = known)
+            // Without a step that is clearly lower, there is nothing to find out.
+            if (tv.dbOfStep(step) - tv.dbOfStep(1) < OutputCheck.CLEAR_DROP_DB) continue
+            tv.run(120.0)
+            assertEquals(OutputTraits(place, heard = true), tv.saved.outputs["Bluetooth"], "step $step of $steps, $share, known $known")
+        }
+    }
+
+    @Test
+    fun `new headphones do not stay silent through the first film`() = each { steps, share, says ->
+        for (step in 2..steps / 3) {
+            val tv = tv(steps, share, step, says = says)
+            tv.soundDb = speechDb
+            tv.run(15.0)
+            assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace, "step $step of $steps, $share")
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "step $step of $steps, $share, says $says")
+        }
+    }
+
+    /** Not even when the sound is as loud as it can be, because that is when the limits have to stay where they are. */
+    @Test
+    fun `nothing on a TV that turns the sound down first looks like headphones`() = each { steps, share, _ ->
+        for (step in 1..steps) {
+            val tv = tv(steps, share, step, VolumePlace.BEFORE_EFFECT)
+            fun check() = assertTrue(tv.saved.outputs["Bluetooth"]?.volumePlace != headphones, "step $step of $steps")
+            tv.soundDb = 0.0
+            tv.run(60.0)
+            check()
+            tv.soundDb = speechDb
+            tv.alarmDb = -12.0
+            tv.run(20.0)
+            tv.alarmDb = null
+            tv.run(20.0)
+            check()
+            // The meter still hears for a moment what was louder.
+            tv.soundDb = 0.0
+            repeat(30) {
+                tv.choose(if (tv.step == step) 1 else step)
+                tv.run(1.5)
+            }
+            check()
+        }
+    }
+
+    /** Android adds that after the volume, so the sound is louder there than full scale can be at this step. */
+    @Test
+    fun `an app that boosts its own sound does not lift the limits`() {
+        for (says in listOf(false, true)) for (output in listOf("TV speakers", "HDMI", "Bluetooth")) for (step in 1..14) {
+            // Android itself has to say so where it could just as well be headphones.
+            if (output == "Bluetooth" && !says) continue
+            val tv = tv(15, emptyList(), step, VolumePlace.BEFORE_EFFECT, says = says).apply { this.output = output }
+            tv.soundDb = speechDb
+            tv.run(10.0)
+            val limit = tv.setting!!.limiterThresholdDb
+            tv.soundDb = 8.0
+            tv.run(300.0) { assertTrue(tv.setting!!.limiterThresholdDb <= limit + 0.01, "step $step, says $says, $output") }
+            assertTrue(tv.saved.outputs[output] == null && tv.questions <= if (says) 12 else 60, "${tv.saved.outputs[output]} after ${tv.questions} questions")
+        }
+    }
+
+    @Test
+    fun `a meter behind the effect does not hide what headphones do`() = each { steps, share, _ ->
+        for (known in listOf(false, true)) for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (step in 1..steps) {
+            val tv = tv(steps, share, step, place, known = known).apply { meterAfterEffect = true }
+            if (tv.dbOfStep(step) - tv.dbOfStep(1) < OutputCheck.CLEAR_DROP_DB) continue
+            tv.run(120.0)
+            assertEquals(OutputTraits(place, meterAfterEffect = true, heard = true), tv.saved.outputs["Bluetooth"], "step $step of $steps, $share, known $known")
+            // Somebody changes a setting of the headphones.
+            val other = if (place == headphones) VolumePlace.BEFORE_EFFECT else headphones
+            tv.volumePlace = other
+            tv.restartGuard()
+            tv.run(60.0)
+            assertEquals(OutputTraits(other, meterAfterEffect = true, heard = true), tv.saved.outputs["Bluetooth"], "step $step of $steps, $share, other than before")
+        }
+    }
+
+    @Test
+    fun `what cannot be right is looked at again`() {
+        for (measured in listOf(false, true)) {
+            val tv = tv(15, shares[1], 8, VolumePlace.BEFORE_EFFECT, says = !measured)
+            if (measured) tv.run(60.0)
+            tv.soundDb = -10.0
+            tv.run(60.0)
+            assertEquals(!measured, tv.questions > 0 && tv.saved.outputs["Bluetooth"] == null)
+            // Somebody changes a setting of the headphones.
+            tv.volumePlace = headphones
+            tv.run(5.0)
+            if (measured) {
+                assertEquals(VolumePlace.BEFORE_EFFECT, tv.saved.outputs.getValue("Bluetooth").volumePlace, "only another check can tell")
+                tv.soundDb = null
+                tv.run(40.0)
+            }
+            assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace, "measured $measured")
+        }
+    }
+
+    /** A soundbar can take over the volume a little after the guard has looked for the first time. */
+    @Test
+    fun `where the volume cannot be changed any more, the sound comes back slowly`() {
+        val tv = tv(15, shares[1], 11)
+        tv.soundDb = speechDb
+        tv.run(1.0)
+        tv.volumePlace = VolumePlace.ELSEWHERE
+        tv.run(60.0)
+        val before = tv.roomDb(speechDb)
+        assertEquals(speechDb + 2 * tv.dbOfStep(11), before, 2.0, "so far it is too quiet")
+        tv.soundDb = null
+        tv.run(60.0)
+        assertEquals(VolumePlace.ELSEWHERE, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+        tv.soundDb = speechDb
+        var seconds = 0
+        repeat(30) {
+            tv.run(1.0) { assertTrue(tv.roomDb(speechDb) < before + 2.0 + seconds, "${tv.roomDb(speechDb) - before} dB louder after $seconds s") }
+            seconds++
+        }
+        assertEquals(speechDb + tv.dbOfStep(11), tv.roomDb(speechDb), 1.0)
+    }
+
+    @Test
+    fun `without an effect nothing is turned down for nothing, so the volume stays as it is`() {
+        val tv = tv(15, shares[1], 12, says = true).apply { refusesEffect = true }
+        tv.soundDb = speechDb
+        tv.run(25.0)
+        tv.refusesEffect = false
+        // The guard tries again less and less often, and gives the volume back once it works.
+        tv.run(40.0)
+        assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+        assertEquals(12, tv.step)
+        assertEquals(speechDb + tv.dbOfStep(12), tv.roomDb(speechDb), 1.0)
+    }
+
+    /** Until the guard knows such headphones, everything is too quiet, and whoever turns them up does so by ear. That has to last. */
+    @Test
+    fun `nothing gets louder once somebody has set new headphones by ear`() = each { steps, share, says ->
+        for (first in listOf(steps / 5, steps * 2 / 5, steps * 3 / 5)) for (waits in listOf(1.5, 40.0)) for (wanted in listOf(speechDb - 15, speechDb - 25, speechDb - 35)) for (restart in listOf(false, true)) {
+            val tv = tv(steps, share, first, says = says)
+            tv.soundDb = speechDb
+            tv.run(waits)
+            while (tv.roomDb(speechDb) < wanted && tv.step < steps) {
+                tv.pressUp()
+                tv.run(0.6)
+            }
+            // Whoever does nothing for only a moment has not chosen anything yet.
+            if (tv.step == first && waits < 10) continue
+            tv.run(1.0)
+            val byEar = tv.roomDb(speechDb)
+            fun play(seconds: Double) = tv.run(seconds) {
+                val louder = if (tv.effectInPlace && !tv.muted) tv.roomDb(speechDb) - byEar else 0.0
+                assertTrue(louder < 0.5, "$louder dB louder with $steps steps, $share, says $says, first $first, now ${tv.step}")
+            }
+            play(120.0)
+            tv.soundDb = null
+            tv.run(60.0)
+            if (restart) tv.restartGuard()
+            tv.soundDb = speechDb
+            play(300.0)
+            assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+            assertTrue(tv.roomDb(speechDb) > byEar - 6, "${byEar - tv.roomDb(speechDb)} dB quieter with $steps steps, $share, says $says, first $first, now ${tv.step}")
+        }
+    }
+}

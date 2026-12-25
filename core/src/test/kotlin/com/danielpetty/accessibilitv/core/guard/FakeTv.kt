@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 private class GuardDied : RuntimeException()
 
 /** A TV for tests. One app plays sound of a steady level through a mixer, on which the effect and the meter sit. */
-class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
+class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private val loudestStep: Int = LOUDEST_STEP) {
     // What goes on.
     var nowMs = 0L
     var app: String? = "film"
@@ -45,6 +45,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     /** The level of clicks at each step of the volume. They have a curve of their own. */
     var clickDbOfStep: (Int) -> Double = { dbOfStep(it) }
 
+    /** The level of an alarm. It has a volume of its own. */
+    var alarmDb: Double? = null
+
     // How this TV behaves.
     var refusesEffect = false
     var refusesMeter = false
@@ -57,6 +60,20 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var volumePlace = VolumePlace.BEFORE_EFFECT
     var meterAfterEffect = false
     var dbOfStep: (Int) -> Double = { if (it == 0) Double.NEGATIVE_INFINITY else 2.0 * (it - LOUDEST_STEP) }
+
+    /** What Android turns down at each step although the headphones set the volume themselves. */
+    var dbAnyway: (Int) -> Double = { 0.0 }
+
+    /** How far the volume turns the sound down ahead of the effect, and how far behind it. */
+    private fun aheadDb(step: Int) = when (volumePlace) {
+        VolumePlace.BEFORE_EFFECT -> dbOfStep(step)
+        VolumePlace.AFTER_EFFECT -> dbAnyway(step)
+        VolumePlace.ELSEWHERE -> 0.0
+    }
+    private fun behindDb(step: Int) = if (volumePlace == VolumePlace.BEFORE_EFFECT) 0.0 else dbOfStep(step)
+
+    /** What becomes of the sound at this step when there is no guard. */
+    fun volumeDb(step: Int) = aheadDb(step) + behindDb(step)
 
     /** Android can move sound to another mixer without a word. Effect and meter stay behind and look healthy. */
     var mixer = 0
@@ -184,7 +201,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             if (meterDead || meterOn == null) return null
             // Each sound with how far its peak lies above its average. For a click, half a second is far longer than it is.
             val sounds = clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb } +
-                listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to 14.0 }, toneDb?.let { it to 3.0 })
+                // No peak goes beyond full scale.
+                listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to min(14.0, -it) }, toneDb?.let { it to 3.0 }, alarmDb?.let { it - aheadDb(step) to 10.0 })
             if (sounds.isEmpty() || meterOn != mixer) return NOTHING_DB
             val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
             return max(NOTHING_DB, atMeter(average)).also { peakDb = it + sounds.maxOf { (db, peak) -> db + peak } - average }
@@ -193,8 +211,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         private fun atMeter(average: Double): Double {
             // Android mutes in its mixer, also where the volume is applied later.
             if (muted && volumePlace != VolumePlace.ELSEWHERE) return Double.NEGATIVE_INFINITY
-            var level = average
-            if (volumePlace == VolumePlace.BEFORE_EFFECT) level += volume.dbOf(volume.step)
+            var level = average + aheadDb(this@FakeTv.step)
             val held = setting
             if (meterAfterEffect && effectInPlace && held != null) level = min(level + held.inputGainDb, held.limiterThresholdDb) + held.trimDb
             return level
@@ -210,7 +227,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         var alive = true
         override val output get() = device
         override val step get() = if (muted) 0 else this@FakeTv.step
-        override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, LOUDEST_STEP))
+        override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep))
+        override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step)
         override fun set(step: Int) {
             if (!alive) return
             if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")
@@ -244,12 +262,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
     }
 
-    /** What Android's mixer makes of the volume. A new step reaches it a little later than those who ask for the step. */
-    private var mixedDb = Double.NEGATIVE_INFINITY
+    /** The step that Android's mixer knows, and null while it is muted. A new one reaches it a little later than those who ask for the step. */
+    private var mixedStep: Int? = null
 
     private fun whereSoundGoes(): SoundPaths? {
         val holds = effectInPlace
-        val volumeDb = (if (volumePlace == VolumePlace.BEFORE_EFFECT) mixedDb else 0.0).takeIf { it.isFinite() }?.let { "%.2g".format(Locale.ROOT, it).toDouble() }
+        val volumeDb = (if (volumePlace == VolumePlace.BEFORE_EFFECT) mixedStep?.let(dbOfStep) else aheadDb(mixedStep ?: step))?.takeIf { it.isFinite() }?.let { "%.2g".format(Locale.ROOT, it).toDouble() }
         return when {
             soundDb == null -> null
             bypasses || tunnelled -> SoundPaths(listOf(SoundPaths.Way("MIXER", holds, 0), SoundPaths.Way("DIRECT", false, 1)))
@@ -299,12 +317,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             nowMs += GuardController.TICK_MS
             sleptMs = 0
             endedSilence = false
-            mixedDb = if (muted) Double.NEGATIVE_INFINITY else dbOfStep(step)
+            mixedStep = step.takeUnless { muted }
             val due = answers.filter { it.first <= nowMs }
             answers -= due.toSet()
             due.forEach { it.second() }
             each()
-            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output, device, awake = awake)
+            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output, device, awake = awake, others = alarmDb != null, wireless = "Bluetooth" in output)
             try {
                 volume.startTick(tv.device)
                 status = engine.tick(nowMs, tv, settings)
@@ -326,7 +344,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
      * looks just like the key "mute", and so does going straight to 0 and straight back.
      */
     fun choose(step: Int) {
-        val wanted = step.coerceIn(0, LOUDEST_STEP)
+        val wanted = step.coerceIn(0, loudestStep)
         muted = wanted == 0
         if (wanted == this.step) return
         val before = beforeZero.remove(device)
@@ -346,7 +364,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         endedSilence = muted
         muted = false
         if (volumePlace == VolumePlace.ELSEWHERE) return
-        steps[device] = (step + 1).coerceAtMost(LOUDEST_STEP)
+        steps[device] = (step + 1).coerceAtMost(loudestStep)
         chosenSteps[device] = maxOf(step, chosen)
         beforeZero -= device
     }
@@ -366,18 +384,15 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
 
     /** The loudest that a sudden sound can get in the room, in dB relative to full scale at full volume. */
     fun ceilingDb(): Double {
-        val volumeDb = dbOfStep(step)
-        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return volumeDb
-        val ahead = if (volumePlace == VolumePlace.BEFORE_EFFECT) volumeDb else 0.0
-        return min(ahead + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + volumeDb - ahead
+        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return volumeDb(step)
+        return min(aheadDb(step) + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + behindDb(step)
     }
 
     /** What a steady sound becomes in the room, on the same scale. */
     fun roomDb(sound: Double): Double {
-        val volumeDb = dbOfStep(if (muted) 0 else step)
-        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return sound + volumeDb
-        val ahead = if (volumePlace == VolumePlace.BEFORE_EFFECT) volumeDb else 0.0
-        return min(ahead + sound + mixedDownDb + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + volumeDb - ahead
+        val step = if (muted) 0 else step
+        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return sound + volumeDb(step)
+        return min(aheadDb(step) + sound + mixedDownDb + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + behindDb(step)
     }
 
     companion object {
