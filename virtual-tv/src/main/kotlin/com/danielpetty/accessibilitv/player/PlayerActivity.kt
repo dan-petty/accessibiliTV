@@ -10,6 +10,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -33,7 +34,8 @@ import kotlin.random.Random
  * the sound, the second at which it does. During a part whose kind starts with "ad-", nobody may wind forward, as in real
  * apps during advertisements. With "--ez private true" the app keeps its sound to itself. With "--ez hurried true" it asks
  * for the shortcut that games use, which leads past all sound effects. With "--ez surround true" it has six channels, and
- * everything comes from the one in the middle, like the voices in films.
+ * everything comes from the one in the middle, like the voices in films. With "--ei awake 60" the processor does not sleep
+ * for the next 60 seconds, even when the screen is off.
  */
 class PlayerActivity : Activity() {
     private val session by lazy { MediaSession(this, "player").apply { isActive = true } }
@@ -67,6 +69,9 @@ class PlayerActivity : Activity() {
 
     private fun play(intent: Intent) {
         stop()
+        intent.getIntExtra("awake", 0).takeIf { it > 0 }?.let {
+            getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "player:awake").acquire(it * 1_000L)
+        }
         val parts = intent.getStringExtra("play")?.split(',')?.map(::Part) ?: return
         val capture = if (intent.getBooleanExtra("private", false)) AudioAttributes.ALLOW_CAPTURE_BY_NONE else AudioAttributes.ALLOW_CAPTURE_BY_ALL
         val hurried = intent.getBooleanExtra("hurried", false)

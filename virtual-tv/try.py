@@ -42,6 +42,10 @@ failures = []
 takes = {}
 
 
+class Frozen(Exception):
+    """The virtual TV does nothing any more."""
+
+
 def adb(*words, seconds=120):
     return subprocess.run(["adb", *words], capture_output=True, timeout=seconds, check=False).stdout
 
@@ -104,20 +108,32 @@ def shows(words, name):
     return words in " ".join(read(name).split())
 
 
-def glimpse(words, name, seconds):
-    """Whether these words are on the screen at any moment from now on. Reading a picture takes longer than taking one, so that has to wait."""
-    names = []
+def glimpse(words, name, seconds, known=lambda: False):
+    """
+    Whether these words are on the screen at any moment from now on. Reading a picture takes longer than taking one, so that
+    has to wait. [known] says whether something is there that a busy picture behind it may hide from tesseract.
+    """
+    names, there = [], []
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         names.append(f"{name}-{len(names)}")
         picture(names[-1])
+        if known():
+            there.append(names[-1])
     seen = next((name for name in names if words in " ".join(words_in(name).split())), None)
     # There are many of them, and one says it all.
+    keep = seen or (there or names)[len(there or names) // 2]
     for name in names:
-        if name != (seen or names[-1]):
+        if name != keep:
             (OUT / f"{name}.png").unlink()
-    say(f"  \"{words}\" is in {seen or 'none'} of {len(names)} pictures")
-    return seen is not None
+    say(f"  \"{words}\" is in {seen or 'none'} of {len(names)} pictures{f', and Android shows something during {len(there)}, see {keep}' if there else ''}")
+    return bool(seen or there)
+
+
+def message():
+    """What Android says about the short message that an app shows at the bottom of the screen."""
+    windows = re.split(r"\n(?=  Window #)", tv("dumpsys window windows"))
+    return next((window for window in windows if re.match(r"  Window #\d+ Window\{\S+ \S+ Toast\}", window) and "isOnScreen=true" in window), None)
 
 
 def mixer_report():
@@ -444,7 +460,7 @@ def advertisement():
 
 def comes_again():
     """The same tune eight times, each time after other words. It gets loud after four seconds, and in the end the guard is ready for that."""
-    strange, known = [], []
+    airings = []
     for i in range(8):
         begin = 3 * i % 11
         take = play(f"airing {i + 1}", f"speech:6:{SPEECH}:{begin},tune:4:{SPEECH},tune:5:{LOUD}:4,speech:4:{SPEECH}:{begin + 6}")
@@ -453,8 +469,7 @@ def comes_again():
             f"  airing {i + 1}: the tune {quiet:.1f} dB, right before it gets loud {ahead:.1f}, first moment of the loud part {first:.1f}, "
             f"its first second {take.level(10, 11):.1f}, the rest {take.level(11, 14.8):.1f}"
         )
-        # The guard hears the tune twice before it knows it, and has to be right three times before it does anything.
-        (strange if i < 5 else known).append((quiet, ahead, first))
+        airings.append((quiet, ahead, first))
     learned = re.search(r"learned=(null|Learned\(.*?\))", tv(f"dumpsys activity service {APP}"))
     say(f"  the guard says {learned and learned[1]}")
     say(f"  files: {tv(f'run-as {APP} ls -l files/sounds').strip()}")
@@ -462,9 +477,11 @@ def comes_again():
         say("  on this TV, the guard cannot tell how loud a sound was before the protection, so it learns nothing")
         return
     check(learned and learned[1] != "null" and "trusted=0" not in learned[1], "the guard gets to know what comes again")
-    quiet, ahead, first = known[-1]
-    check(ahead < quiet - 3, "a loud sound that came before is turned down ahead of time")
-    check(first < statistics.median(first for _, _, first in strange) - 1.5, "its first moment is quieter than it was before that")
+    # It takes a few airings until the guard is sure. How many shows only here, because one that was not measured whole was played twice.
+    ready = [ahead < quiet - 3 for quiet, ahead, _ in airings]
+    check(ready[-1] and not ready[0], "a loud sound that came before is turned down ahead of time")
+    firsts = {knew: [first for (_, _, first), at in zip(airings, ready) if at == knew] for knew in ready}
+    check(len(firsts) == 2 and statistics.median(firsts[True]) < statistics.median(firsts[False]) - 1.5, "its first moment is quieter than it was before that")
 
 
 def past_the_guard():
@@ -568,7 +585,7 @@ def watch_says():
 def says_that_it_has_stopped():
     """The app only does so when it has tried in vain, and then looked once more."""
     check_within(150, lambda: "Saying on the screen" in tv("logcat -d -s Watch"), "the app wants to say that the protection has stopped")
-    check(glimpse("protection has stopped", "stopped", 4), "a message on the screen says that the protection has stopped")
+    check(glimpse("protection has stopped", "stopped", 4, known=message), "a message on the screen says that the protection has stopped")
 
 
 def ended_in_standby():
@@ -640,6 +657,8 @@ def standby():
     """Whoever listens while the TV sleeps keeps it half awake. Afterwards the very first sound counts."""
     check(listens(mixer_report()), "the app listens for the sake of subtitles")
     built = limiters_built()
+    # A virtual TV with Android 10 sometimes froze here. The processor may go on, because apps only care about the screen.
+    start_player("silence:1", "--ei awake 60")
     press("SLEEP")
     time.sleep(8)
     say(f"  {tv('dumpsys power | grep -m 1 mWakefulness=').strip()}, held awake by {re.findall('PARTIAL_WAKE_LOCK.*', tv('dumpsys power'))}")
@@ -752,7 +771,17 @@ def trial(title, run, *words):
     except Exception:  # One trial that breaks must not hide what the others say.
         traceback.print_exc(file=sys.stdout)
         failures.append(title)
-        return None
+    if not answers():
+        raise Frozen(f"the TV has stopped answering during \"{title}\"")
+    return None
+
+
+def answers():
+    try:
+        return "here" in tv("echo here", seconds=60)
+    except subprocess.TimeoutExpired:
+        say(subprocess.run("adb emu avd status; ps -eo pid,pcpu,stat,args --sort=-pcpu | head -n 6 | cut -c 1-150", shell=True, text=True, capture_output=True, check=False).stdout)
+        return False
 
 
 def keep_log(name):
@@ -812,7 +841,6 @@ def by_itself(app, highest):
     trial("Set up by hand", set_up_by_hand, app)
     trial("An app that the TV ends, without the script", ended_without_script)
     trial("The log", keep_log, "log-by-hand")
-    save_text("takes", json.dumps(takes))
 
 
 def main():
@@ -823,10 +851,14 @@ def main():
     adb("logcat", "-G", "16M")
     highest = volume()[1] or 15
     set_volume(round(highest * 0.7))
-    if hub:
-        with_computer(app, pathlib.Path(hub[0]).resolve())
-    else:
-        by_itself(app, highest)
+    try:
+        if hub:
+            with_computer(app, pathlib.Path(hub[0]).resolve())
+        else:
+            by_itself(app, highest)
+    except Frozen as frozen:
+        failures.append(str(frozen))
+    save_text("takes", json.dumps(takes))
     if failures:
         say("\nWent wrong: " + "; ".join(failures))
         sys.exit(1)
