@@ -65,7 +65,7 @@ The script downloads the newest [release](https://github.com/dan-petty/accessibi
 GitHub builds a test version from every change.
 
 1. Open the list of [finished builds](https://github.com/dan-petty/accessibiliTV/actions/workflows/ci.yml?query=event%3Apush+is%3Asuccess), sign in to GitHub and choose the build at the top.
-2. Under "Artifacts", download `accessibilitv-debug` and unpack it.
+2. Under "Artifacts", download `accessibilitv-debug` and unpack it. Move the file `app-debug.apk` from it into the folder in which `setup-tv.sh` is.
 3. Install the file:
 
    ```sh

@@ -77,7 +77,8 @@ find_tv() {
 find_app() {
     local all
     # Without --user, Android 13 and 14 ask for every user of the TV and give up at the first one that forbids debugging.
-    all=$(tv "pm list packages --user 0 $APP") || gone
+    all=$(tv "pm list packages --user 0 $APP && echo =end=") || gone
+    has "$all" =end= || gone
     all=$(printf '%s\n' "$all" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
     case $(printf '%s' "$all" | grep -c .) in
         0) app= ;;
@@ -119,8 +120,10 @@ Then run this again." ;;
 # Android puts all accessibility services into one setting, and the others have to stay in it.
 guards_of_others() {
     local all
-    all=$(tv "settings get secure enabled_accessibility_services") || gone
-    printf '%s\n' "$all" | tr ':' '\n' | grep -v -e "^$app/" -e '^null$' | paste -s -d : - || true
+    # An older adb ends as if all were well when the connection breaks, so the answer has to show that it is complete.
+    all=$(tv "settings get secure enabled_accessibility_services && echo =end=") || gone
+    has "$all" =end= || gone
+    printf '%s\n' "$all" | tr ':' '\n' | grep -v -e "^$app/" -e '^null$' -e '^=end=$' | paste -s -d : - || true
 }
 
 allow() {
@@ -168,6 +171,18 @@ line() {
 is() { if "$@"; then echo yes; else echo no; fi; }
 has() { [[ $1 == *"$2"* ]]; }
 
+# What the guard says about itself. Its process alone proves nothing, because the access to notifications lives in it as well.
+# Right after a start it has not said anything yet, and while it builds its effect again, it says that it does not work.
+guard_says() {
+    local said='' try
+    for try in 1 2 3 4; do
+        said=$(tv "dumpsys activity service $app/$GUARD") || said=
+        if has "$said" GuardStatus && ! has "$said" coverage=NOT_WORKING; then break; fi
+        [ "$try" = 4 ] || sleep "$PAUSE"
+    done
+    printf '%s' "$said"
+}
+
 check() {
     [ -n "$app" ] || fail "The app is not installed on this TV."
     missing=
@@ -178,7 +193,12 @@ check() {
     local how="The TV did not keep it. Switch it on in the accessibility settings of the TV."
     [ -z "$only_check" ] || how="The TV may have dropped it. Run this without --check."
     line "$(is has "$(setting secure enabled_accessibility_services)" "$app/")" "Protection switched on" "$how"
-    line "$(is test -n "$(tv "pidof $app:guard")")" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
+    local guard
+    guard=$(guard_says)
+    line "$(is has "$guard" GuardStatus)" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
+    if has "$guard" coverage=NOT_WORKING; then
+        line no "Loud sounds are held down" "This TV does not accept the sound effect. The first page of the app says more."
+    fi
     line "$(is has "$permissions" "android.permission.RECORD_AUDIO: granted=true")" "May see how loud the TV is"
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
     line "$(is has "$permissions" "android.permission.WRITE_SECURE_SETTINGS: granted=true")" "May switch itself back on"
@@ -222,7 +242,7 @@ main() {
             *) address=$word ;;
         esac
     done
-    [ -z "$apk" ] || [ -f "$apk" ] || fail "There is no file $apk."
+    [ -z "$apk" ] || [ -f "$apk" ] || fail "There is no file $apk. If it is in another folder, say so, for example ~/Downloads/${apk##*/}"
     find_adb
     find_tv
     find_app

@@ -9,7 +9,8 @@ mkdir -p "$work/bin"
 
 cat >"$work/bin/adb" <<'ADB'
 #!/usr/bin/env bash
-# Each setting is a file in $TV. $TV/refuses lists commands that this TV does not know.
+# Each setting is a file in $TV. $TV/refuses lists commands that this TV does not know, and $TV/breaks those at which the
+# connection breaks. Until version 34, adb says nothing about that and ends as if all were well.
 APP=com.danielpetty.accessibilitv
 put() { mkdir -p "$TV/$(dirname "$1")" && printf '%s' "$2" >"$TV/$1"; }
 get() { cat "$TV/$1" 2>/dev/null || true; }
@@ -26,6 +27,7 @@ case "$1" in
 esac
 line=$2
 while read -r refused; do [[ -n $refused && $line == $refused* ]] && echo "Unknown command" && exit 255; done < <(get refuses)
+while read -r broken; do [[ -n $broken && $line == $broken* ]] && exit; done < <(get breaks)
 set -f
 # The TV has a shell of its own, which takes the quotes away.
 eval "set -- $line"
@@ -46,7 +48,12 @@ case "$1 $2" in
     "settings get") if [ -e "$TV/$3/$4" ]; then get "$3/$4"; else printf null; fi && printf '\r\n' ;;
     "settings delete") rm -f "$TV/$3/$4" ;;
     "settings put") [ "$4" = enabled_accessibility_services ] && [ -e "$TV/forgets" ] || put "$3/$4" "$5" ;;
-    "pidof "*) [[ $(get secure/enabled_accessibility_services) == *"$APP$(get suffix)/"* ]] && [ "$(get secure/accessibility_enabled)" = 1 ] && echo 4711 ;;
+    "dumpsys activity")
+        if [[ $(get secure/enabled_accessibility_services) == *"$APP$(get suffix)/"* ]] && [ "$(get secure/accessibility_enabled)" = 1 ]; then
+            [ -e "$TV/guard" ] && get guard || echo "    GuardStatus(enabled=true, coverage=READY, playing=false)"
+        else
+            echo "No services match: $4"
+        fi ;;
     "dumpsys package")
         echo "    versionName=1.2.3"
         for name in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do
@@ -171,6 +178,36 @@ ends_with 1
 says "does not answer any more"
 holds secure/enabled_accessibility_services org.example/.Reader
 
+begin "a connection that breaks without a word"
+mkdir -p "$TV/secure"
+printf org.example/.Reader >"$TV/secure/enabled_accessibility_services"
+printf 'settings get secure enabled_accessibility_services\n' >"$TV/breaks"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "does not answer any more"
+holds secure/enabled_accessibility_services org.example/.Reader
+
+begin "a connection that breaks without a word before anything is known about the TV"
+touch "$TV/app"
+printf 'pm list packages\n' >"$TV/breaks"
+run 192.168.1.50 --check
+ends_with 1
+says "does not answer any more"
+
+begin "a TV that leaves the guard out, although it is switched on"
+printf 'No services match: guard\n' >"$TV/guard"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "[ok]      Protection switched on"
+says "[missing] Protection running"
+
+begin "a TV that does not accept the sound effect"
+printf '    GuardStatus(enabled=true, coverage=NOT_WORKING, playing=true)\n' >"$TV/guard"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "[ok]      Protection running"
+says "[missing] Loud sounds are held down"
+
 begin "a TV that stops answering before anything is known about it"
 touch "$TV/app"
 printf 'pm list packages\n' >"$TV/refuses"
@@ -218,6 +255,11 @@ run "$work/app.apk"
 ends_with 1
 says "is not a TV"
 if grep -q install "$TV/log"; then wrong "installed the app on a phone"; fi
+
+begin "a file that is somewhere else"
+run 192.168.1.50 elsewhere.apk
+ends_with 1
+says "There is no file elsewhere.apk. If it is in another folder, say so, for example ~/Downloads/elsewhere.apk"
 
 begin "two devices"
 printf 'one\tdevice\ntwo\tdevice' >"$TV/devices"
