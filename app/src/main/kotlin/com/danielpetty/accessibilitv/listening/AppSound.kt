@@ -45,7 +45,7 @@ class AppSound(
             if (isAwake()) {
                 val beganMs = SystemClock.elapsedRealtime()
                 val sleeps = orNull("Hearing other apps", ::hear) == true
-                // The sound system of the TV may have started over, and then it only takes another try.
+                // The TV or its sound system may have just started, and then it only takes another try.
                 failures = if (sleeps) 0 else if (SystemClock.elapsedRealtime() - beganMs >= WORKED_MS) 1 else failures + 1
             }
             if (isOpen) Thread.sleep(REST_MS)
@@ -57,6 +57,10 @@ class AppSound(
     private fun hear(): Boolean {
         val record = open()
         try {
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                Log.w("AppSound", "Android does not hand out any sound right now")
+                return false
+            }
             record.startRecording()
             val format = SpeechFormat()
             val stereo = ShortArray(2 * SpeechFormat.TV_RATE / PIECES_A_SECOND)
