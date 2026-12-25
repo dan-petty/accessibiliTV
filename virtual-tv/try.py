@@ -683,9 +683,9 @@ def subtitles_from_computer():
 
 
 def name_of_a_sound():
-    # Words come first on the screen, so nobody says anything after the siren.
-    start_player(f"speech:8:{SPEECH},siren:5:{LOUD},speech:15:-90")
-    time.sleep(13)
+    # Words come first on the screen. This computer has to be a TV at the same time, and is seconds late with them.
+    start_player(f"speech:8:{SPEECH},speech:3:-90,siren:5:{LOUD},speech:15:-90")
+    time.sleep(12)
     # The name does not stay for long, and reading a picture takes longer than taking one.
     pictures = [f"computer-siren-{number}" for number in range(15)]
     for name in pictures:
