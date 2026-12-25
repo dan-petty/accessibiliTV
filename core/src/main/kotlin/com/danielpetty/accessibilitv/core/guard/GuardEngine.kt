@@ -322,14 +322,21 @@ class GuardEngine(
             loudnessDb = controller.loudnessDb,
             gainDb = setting.inputGainDb + setting.trimDb,
             volumeLowered = keeper.isLowered,
-            // Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain.
-            isLoweringDoubtful = tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (traits.heard || tv.output in saidAhead)),
+            isLoweringDoubtful = isLoweringDoubtful(coverage, traits, tv),
             isConfirmed = path == SoundPath.GUARDED || passedCheck == true,
             // Only the silence speaks for it, and an app that came through before may just be silent.
             isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && cameThrough(tv),
             check = checkStep,
             learned = learned?.status,
         )
+    }
+
+    /** Whether Android may have a new number for the volume, and the sound is as loud as before. */
+    private fun isLoweringDoubtful(coverage: Coverage, traits: OutputTraits, tv: TvState): Boolean {
+        // An app that goes past the effect may send surround sound just as it is, and many boxes can only mute that.
+        if (tv.output != tv.device && coverage != Coverage.NOT_WORKING) return true
+        // Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain.
+        return tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (traits.heard || tv.output in saidAhead))
     }
 
     /** Puts everything back and lets go. The TV sounds as if the guard had never been there. */

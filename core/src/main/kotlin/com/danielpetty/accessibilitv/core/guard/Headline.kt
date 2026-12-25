@@ -67,7 +67,7 @@ fun troubleWithProtection(now: GuardStatus?, last: GuardStatus?, memory: GuardMe
 /** What the guard does about sound that it cannot hold down, or null when it does nothing. */
 private fun GuardStatus.loweredInWords() = when {
     !volumeLowered -> null
-    isLoweringDoubtful -> "The soundbar or receiver was asked to turn down, but it may not do that. If it stays loud, turn it down yourself."
+    isLoweringDoubtful -> "The TV or soundbar was asked to turn down, but it may not do that. If it stays loud, turn it down yourself."
     else -> "The TV is turned down for now."
 }
 

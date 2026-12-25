@@ -22,7 +22,7 @@ data class GuardStatus(
     val gainDb: Double = 0.0,
     /** The guard holds the volume of the TV lower than the person chose, because it cannot protect this app. */
     val volumeLowered: Boolean = false,
-    /** Whether that has made anything quieter, nobody can tell. Some soundbars take no orders from an app and do not say so. */
+    /** Whether that has made anything quieter, nobody can tell. Some soundbars take no orders from an app, and surround sound may not follow. */
     val isLoweringDoubtful: Boolean = false,
     /** Android itself says that the sound of this app goes through the guard, or the sound check has shown it. */
     val isConfirmed: Boolean = false,

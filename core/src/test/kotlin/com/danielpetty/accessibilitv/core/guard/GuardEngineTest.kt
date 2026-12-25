@@ -1310,6 +1310,24 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `nobody claims that the TV is quieter when it may play surround sound as loud as before`() {
+        fun words(on: String, change: FakeTv.() -> Unit): String {
+            val tv = playing(GuardMemory(outputs = mapOf(on to OutputTraits(heard = true)))) { output = on }
+            tv.change()
+            tv.run(10.0)
+            assertTrue(tv.status.volumeLowered)
+            val last = tv.status
+            tv.soundDb = null
+            tv.run(1.0)
+            return last.warning("Films") + troubleWithProtection(tv.status, last, tv.saved, switchedOn = true, app = "Films")
+        }
+        val claim = "The TV is turned down for now."
+        assertFalse(claim in words("HDMI" + FakeTv.SURROUND) { bypasses = true })
+        assertEquals(3, words("HDMI") { bypasses = true }.split(claim).size, "both texts say so")
+        assertEquals(3, words("HDMI" + FakeTv.SURROUND) { refusesEffect = true }.split(claim).size, "plain sound always follows")
+    }
+
+    @Test
     fun `a game that has passed its check is not reported for its silences, but a film that goes past is`() {
         val warnings = Warnings()
         val tv = playing(GuardMemory(outputs = known, soundChecks = mapOf("film@HDMI" to true)))
