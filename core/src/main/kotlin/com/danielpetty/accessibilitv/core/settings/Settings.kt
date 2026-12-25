@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.settings
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -46,8 +47,10 @@ data class Protection(
     val extraCareDb: Double = 0.0,
     /**
      * Lifts quiet speech by at most this much while subtitles are on, so there is no need to turn the TV up and be caught
-     * out later. Nothing else in this app ever makes sound louder, so it is up to the person to ask for it.
+     * out later. Nothing else in this app ever makes sound louder, so it is up to the person to ask for it. It has another name
+     * in the file, because early test versions wrote 4 dB there under this one without having been asked.
      */
+    @SerialName("raiseQuietSpeechDb")
     val liftQuietSpeechDb: Double = 0.0,
     /** Lowers the TV's own volume by about this much while an app sends its sound past the protection. 0 leaves it alone. */
     val lowerUnprotectedDb: Double = 6.0,
