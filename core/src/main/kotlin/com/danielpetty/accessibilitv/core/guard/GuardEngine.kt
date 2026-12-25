@@ -803,6 +803,8 @@ class GuardEngine(
         val leaveAlone = settled || turnedUpMs[tv.app]?.let { nowMs - it < TODAY_MS } == true
         val allowed = protection.enabled && protection.lowerUnprotectedDb > 0 && !leaveAlone
         val protected = tv.playing && (coverage == Coverage.PROTECTED || coverage == Coverage.LIMITER_ONLY)
+        // A pause is no reason to go back up, because the same programme will go on.
+        val isOver = tv.app != loweredFor || loweredFor == null && !tv.playing
         if (allowed && unprotected) {
             loweredFor = tv.app
             val now = volume.step
@@ -814,8 +816,7 @@ class GuardEngine(
                 settled = true
             }
             rememberLowered()
-        } else if (keeper.isLowered && (!allowed || protected || tv.app != loweredFor)) {
-            // A pause is no reason to go back up, because the same programme will go on.
+        } else if (keeper.isLowered && (!allowed || protected || isOver)) {
             raiseVolume(volume.step, nowMs)
             rememberLowered()
         }

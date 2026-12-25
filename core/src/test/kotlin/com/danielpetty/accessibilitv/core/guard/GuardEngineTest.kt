@@ -1337,10 +1337,17 @@ class GuardEngineTest {
 
     @Test
     fun `a volume that was left turned down comes back after a restart`() {
-        val tv = playing(GuardMemory(outputs = known, loweredVolumes = mapOf("HDMI" to LoweredVolume(15, 12)))) { leaveTurnedDown(12) }
-        tv.run(5.0)
-        assertEquals(15, tv.step)
-        assertTrue(tv.saved.loweredVolumes.isEmpty())
+        val memory = GuardMemory(outputs = known, loweredVolumes = mapOf("HDMI" to LoweredVolume(15, 12)))
+        val film = playing(memory) { leaveTurnedDown(12) }
+        // Some versions of Android only tell the guard what is on the screen when something new opens.
+        val nothing = playing(memory) { leaveTurnedDown(12); soundDb = null; app = null }
+        for (tv in listOf(film, nothing)) {
+            tv.run(2.0)
+            assertEquals(15, tv.step)
+            assertTrue(tv.saved.loweredVolumes.isEmpty())
+        }
+        val pastTheGuard = playing(memory) { leaveTurnedDown(12); bypasses = true; app = null }
+        pastTheGuard.run(5.0) { assertEquals(12, pastTheGuard.step) }
     }
 
     @Test
