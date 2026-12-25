@@ -47,6 +47,8 @@ services:
       # The lists of models and engines as they were at this release, because the usual ones change every day.
       LOCALAI_GALLERIES: '[{"name":"localai","url":"github:mudler/LocalAI/gallery/index.yaml@v5.3.1"}]'
       LOCALAI_BACKEND_GALLERIES: '[{"name":"localai","url":"github:mudler/LocalAI/backend/index.yaml@v5.3.1"}]'
+      # Otherwise it would write long questions to a language model on the disk, and keep them for a week.
+      LOCALAI_PROMPT_CACHE_DISK: "false"
     volumes:
       - localai-models:/models
       - localai-backends:/backends
