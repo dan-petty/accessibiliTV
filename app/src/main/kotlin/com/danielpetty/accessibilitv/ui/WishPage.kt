@@ -51,7 +51,7 @@ fun WishPage(
     Page("Your wish", pinned = { StatusCard(state.headline(atHome), null) }) {
         item {
             val text = when {
-                state.isBusy && atHome -> "A small computer can need two minutes for this. It goes on when you leave this page."
+                state.isBusy && atHome -> "A computer without a graphics card can take two minutes or more. It goes on when you leave this page."
                 state.isBusy -> "This takes a few seconds, sometimes up to a minute. It goes on when you leave this page."
                 else -> state.reply.ifBlank { if (state.done.isEmpty()) "The settings are as they were." else "This is different now:" }
             }

@@ -18,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SubtitleMakerTest {
@@ -156,6 +157,22 @@ class SubtitleMakerTest {
             engine.ears.finished("Good morning.")
             assertEquals(listOf("Good morning."), maker.shown(), "$pace")
         }
+    }
+
+    @Test
+    fun `when nobody says that the old phrase is over, new words are only missing for a moment`() = runTest {
+        val maker = maker(Subtitles())
+        maker.frame()
+        engine.answers = false
+        engine.speak("Ask not what your country")
+        advanceTimeBy(8.hours)
+        repeat(8) {
+            engine.speak("Good")
+            assertTrue(maker.shown().isEmpty(), "after $it s: ${maker.shown()}")
+            advanceTimeBy(1.seconds)
+        }
+        engine.speak("Good morning.")
+        assertEquals(listOf("Good morning."), maker.shown())
     }
 
     @Test

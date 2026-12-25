@@ -37,8 +37,8 @@ class SubtitleMaker(
     private var phrase = ""
     private var lastFrameMs: Long? = null
 
-    /** The phrase in progress began before the TV slept. The engine may only finish it after that. */
-    private var isFromBefore = false
+    /** Until then, the engine may still be busy with a phrase that began before the TV slept. */
+    private var oldUntilMs = 0L
     private val ears = Ears()
     private val session = engine.open(WholePhrases(if (calm) SentenceCutter(ears) else ears))
 
@@ -48,7 +48,7 @@ class SubtitleMaker(
             next.finished(phrase)
             synchronized(composer) {
                 this@SubtitleMaker.phrase = ""
-                isFromBefore = false
+                oldUntilMs = 0
             }
         }
     }
@@ -57,14 +57,14 @@ class SubtitleMaker(
         override fun heard(phrase: String) = synchronized(composer) {
             if (phrase != this@SubtitleMaker.phrase) pauses.words(nowMs())
             this@SubtitleMaker.phrase = phrase
-            if (!isFromBefore) composer.heard(phrase, nowMs())
+            if (nowMs() >= oldUntilMs) composer.heard(phrase, nowMs())
         }
 
         override fun finished(phrase: String) {
             val id = synchronized(composer) {
                 this@SubtitleMaker.phrase = ""
                 pauses.phraseEnded()
-                if (isFromBefore) return
+                if (nowMs() < oldUntilMs) return
                 composer.finished(phrase, nowMs())
             }
             if (calm && care != null && phrase.isNotBlank()) scope.launch {
@@ -96,7 +96,7 @@ class SubtitleMaker(
         // Nobody has asked for a while, so the TV has slept, and what is left in here was said before that.
         if (now - (lastFrameMs ?: now) > SLEPT_MS) {
             composer.clear()
-            isFromBefore = phrase.isNotEmpty()
+            if (phrase.isNotEmpty()) oldUntilMs = now + END_COMES_MS
         }
         lastFrameMs = now
         composer.frame(now)
@@ -106,5 +106,8 @@ class SubtitleMaker(
 
     private companion object {
         const val SLEPT_MS = 5_000L
+
+        /** A computer that does not answer is given up earlier than that. */
+        const val END_COMES_MS = 8_000L
     }
 }
