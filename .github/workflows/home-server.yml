@@ -133,7 +133,7 @@ jobs:
         run: |
           echo "SUBTITLES_PASSWORD=only-for-this-trial" > .env
           printf '  Address     %s\n  Subtitles   port 8080, password only-for-this-trial\n' "$(hostname -I | cut -d ' ' -f 1)" > shown.txt
-          sed -n '/^WLK_API_TOKEN=/,/[^\\]$/p' README.md | sed 's/ --gpus all//; s/--gpus all //; s/large-v3-turbo/base/' > start.sh
+          sed -n '/^WLK_API_TOKEN=/,/[^\\]$/p' README.md | sed 's/ --gpus all//; s/--gpus all //; s/large-v3-turbo/tiny/' > start.sh
           cat start.sh
           time sh start.sh
           timeout 600 sh -c 'until curl --fail --silent --output /dev/null http://127.0.0.1:8000/; do sleep 5; done'

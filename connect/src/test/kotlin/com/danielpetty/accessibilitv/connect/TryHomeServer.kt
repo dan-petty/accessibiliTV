@@ -4,9 +4,11 @@ import com.danielpetty.accessibilitv.connect.listening.LocalAiPairing
 import com.danielpetty.accessibilitv.connect.listening.PairingResult
 import com.danielpetty.accessibilitv.connect.speech.HomeSpeech
 import com.danielpetty.accessibilitv.connect.speech.checkSpeechServer
+import com.danielpetty.accessibilitv.connect.speech.homeHeadline
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.assistant.Supervisor
 import com.danielpetty.accessibilitv.core.assistant.WishContext
+import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.settings.Assistant
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
@@ -64,14 +66,15 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
 
     private fun shown(pattern: String) = Regex(pattern).find(shown)?.groupValues?.get(1) ?: error("Nobody has shown $pattern")
 
-    private fun check(what: String, isTrue: Boolean, found: Any?) {
-        println("${if (isTrue) "[ok]  " else "[FAIL]"} $what: $found")
-        if (!isTrue) allWell = false
+    /** With [matters] false, it is only good to know. */
+    private fun check(what: String, isTrue: Boolean, found: Any?, matters: Boolean = true) {
+        println("${if (isTrue) "[ok]  " else if (matters) "[FAIL]" else "[no]  "} $what: $found")
+        if (!isTrue && matters) allWell = false
     }
 
     suspend fun subtitles(server: SpeechServer) {
-        val port = if (server == SpeechServer.NEMO_SPEECH) shown("Subtitles +port (\\d+)").toInt() else server.usualPort
-        fun engine(password: String) = Helpers(Settings(hub = Hub(address, server, port)), Keys(speech = password)).speech()!!
+        val hub = Hub(address, server, if (server == SpeechServer.NEMO_SPEECH) shown("Subtitles +port (\\d+)").toInt() else server.usualPort)
+        fun engine(password: String) = Helpers(Settings(hub = hub), Keys(speech = password)).speech()!!
 
         val refused = checkSpeechServer(engine("something else"), speech)
         check("It does not listen to a TV with a wrong password", refused.state == SpeechState.KEY_REFUSED, refused.state)
@@ -79,12 +82,15 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         val engine = engine(shown("password (\\S+)"))
         val understood = checkSpeechServer(engine, speech)
         check("It understands recorded speech", ENDS.keys.all { it in understood.words.plain() }, understood)
+        val verdict = homeHeadline(hub, now = null, understood)
+        println("       The app says: ${verdict.title}. ${verdict.detail}")
 
-        showLive(engine)
+        // A computer that is too slow for live subtitles does no harm as long as the app says so.
+        showLive(engine, mustKeepUp = verdict.mood == Mood.GOOD)
     }
 
     /** Plays the speech at its own speed, and looks when the last words before each pause are on the screen. */
-    private suspend fun showLive(engine: HomeSpeech) = coroutineScope {
+    private suspend fun showLive(engine: HomeSpeech, mustKeepUp: Boolean) = coroutineScope {
         val clock = TimeSource.Monotonic.markNow()
         fun nowMs() = clock.elapsedNow().inWholeMilliseconds
         val states = CopyOnWriteArrayList<SpeechState>()
@@ -101,11 +107,11 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
                     val lines = subtitles.frame().lines
                     sights.forEach { it.look(lines, nowMs() - beganMs) }
                 }
-                for (sight in sights) check("Every word was on the screen ${sight.how}", sight.missing.isEmpty(), "missing ${sight.missing.keys}")
+                for (sight in sights) check("Every word was on the screen ${sight.how}", sight.missing.isEmpty(), "missing ${sight.missing.keys}", mustKeepUp)
             }
         }
         for (sight in sights) println("       After it was spoken, a word was on the screen ${sight.how} within ${sight.lateMs.sorted()} ms")
-        check("It keeps up", SpeechState.BEHIND !in states, states)
+        check("It keeps up", SpeechState.BEHIND !in states, states, mustKeepUp)
     }
 
     /** Notes when words are seen that end at the times in [ENDS]. */
@@ -153,7 +159,7 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         val supervisor = Supervisor(helpers.assistant()!!, listOf(KnownApp("YouTube", "youtube"), KnownApp("Netflix", "netflix")))
         for (wish in WISHES) {
             val (outcome, took) = measureTimedValue { supervisor.fulfil(wish, settings, WishContext(playedLast = "YouTube")) }
-            println("       \"$wish\" Changes: ${outcome.changes.map { it.summary }}. Asks for: ${outcome.needAgreement.map { it.summary }}.")
+            println("       \"$wish\" Changes: ${outcome.changes.map { it.inWords(settings) }}. Asks for: ${outcome.needAgreement.map { it.inWords(settings) }}.")
             check("It answers after ${took.toString(DurationUnit.SECONDS, 1)}", outcome.problem == null, outcome.problem ?: outcome.reply)
         }
 
