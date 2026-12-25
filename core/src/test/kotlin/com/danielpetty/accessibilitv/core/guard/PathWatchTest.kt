@@ -41,13 +41,22 @@ class PathWatchTest {
         for (ms in 10_050L..7_200_000L step 50) assertEquals(Coverage.BYPASSED, watch.update(if (ms % 60_000 < 1_500) fine else nothing, ms))
     }
 
+    /** The meter goes on for half a second after each of these sounds. */
     @Test
-    fun `short sounds with long silences between them show in the end that a game comes through`() {
-        for (soundMs in listOf(700, 1_200, 1_800)) {
+    fun `neither do the short sounds of its controls`() {
+        for (soundMs in listOf(600, 750)) for (everyMs in listOf(1_000, 2_000, 5_000)) {
+            val watch = past()
+            for (ms in 10_050L..600_000L step 50) assertEquals(Coverage.BYPASSED, watch.update(if (ms % everyMs < soundMs) fine else nothing, ms), "$soundMs of $everyMs ms")
+        }
+    }
+
+    @Test
+    fun `sounds with long silences between them show in the end that a game comes through`() {
+        for (soundMs in listOf(1_200, 1_800, 3_000)) {
             val watch = PathWatch()
-            fun play(untilMs: Long, from: Long) = (from..untilMs step 50).count { watch.update(if (it % 6_300 < soundMs) fine else nothing, it) == Coverage.BYPASSED }
-            assertTrue(play(40_000, 0) > 0, "at first it looks like an app that goes past")
-            assertEquals(0, play(3_600_000, 40_050), "after that, silences of this length are nothing new")
+            fun play(untilMs: Long, from: Long) = (from..untilMs step 50).count { watch.update(if (it % 7_500 < soundMs) fine else nothing, it) == Coverage.BYPASSED }
+            assertTrue(play(120_000, 0) > 0, "at first it looks like an app that goes past")
+            assertEquals(0, play(3_600_000, 120_050), "after that, silences of this length are nothing new")
             watch.newSound()
             assertTrue(play(3_610_000, 3_600_050) > 0, "something else may well go past")
         }
@@ -73,9 +82,7 @@ class PathWatchTest {
     @Test
     fun `sound that goes on, and the word of Android, show that an app comes through again`() {
         val byEar = past()
-        assertEquals(Coverage.BYPASSED, byEar.update(fine, 10_050))
-        assertEquals(Coverage.BYPASSED, byEar.update(fine, 9_950 + PathWatch.PROOF_MS))
-        assertEquals(Coverage.PROTECTED, byEar.update(fine, 10_000 + PathWatch.PROOF_MS))
+        assertEquals(10_000 + PathWatch.SHORT_MS + PathWatch.PROOF_MS, (10_050L..60_000L step 50).first { byEar.update(fine, it) == Coverage.PROTECTED })
         assertEquals(Coverage.PROTECTED, past().update(fine.copy(path = SoundPath.GUARDED), 10_050))
         assertEquals(Coverage.PROTECTED, past().apply { startOver() }.update(fine, 10_050), "another app has done nothing yet")
     }

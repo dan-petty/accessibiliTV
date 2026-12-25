@@ -199,6 +199,8 @@ class GuardEngine(
                 meterAfterEffect = traits.meterAfterEffect,
                 volumeDb = volumeDb,
                 speech = tv.speech,
+                output = tv.output,
+                isVolumeCertain = isVolumeCertain(tv.output, volumeDb),
             ),
         )
         noticeLoudness(tv, isAd, nowMs)
@@ -260,6 +262,8 @@ class GuardEngine(
             // Android keeps a volume for each device, so one that was left turned down is still turned down.
             keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
             if (tv.device != device) settled = false
+            // An app can take another way there.
+            watch.startOver()
             if (output != null) outputsChanged(nowMs)
             outputSinceMs = nowMs
             output = tv.output
@@ -441,6 +445,18 @@ class GuardEngine(
     private fun traitsOf(output: String): OutputTraits =
         memory.outputs[output] ?: OutputTraits(if (volumeTaken[output] == true) VolumePlace.ELSEWHERE else VolumePlace.BEFORE_EFFECT)
 
+    /** Whether [traitsOf] says more than what is usual, at least about the volume. Near full volume, that makes no difference. */
+    private fun isVolumeCertain(output: String, volumeDb: Double) =
+        volumeDb > -SAME_DB || output in memory.outputs || output in saidAhead || volumeTaken[output] == true
+
+    /** From now on, sound on [output] is judged by these [traits]. What came of a wrong idea of its volume is put right. */
+    private fun judgeBy(traits: OutputTraits, output: String, volumeDb: Double) {
+        val wasAhead = traitsOf(output).volumePlace == VolumePlace.BEFORE_EFFECT
+        val isAhead = traits.volumePlace == VolumePlace.BEFORE_EFFECT
+        if (wasAhead != isAhead) controller.correctLoudness(if (wasAhead) -volumeDb else volumeDb)
+        keep { it.copy(outputs = it.outputs + (output to traits)) }
+    }
+
     private fun accepts(step: Int): Boolean {
         volume.set(step)
         return volume.step == step
@@ -507,7 +523,7 @@ class GuardEngine(
         val corrected = traits.where(isAhead)
         if (corrected == traits) return
         checkedOutputs -= output
-        keep { it.copy(outputs = it.outputs + (output to corrected)) }
+        judgeBy(corrected, output, volumeDb)
         // The limits go up by as much. The sound follows slowly.
         if (!isAhead) cushion += volumeDb
     }
@@ -642,7 +658,7 @@ class GuardEngine(
             if (step == running.expected) volume.set(running.step)
             if (step != 0) rememberLowered(null)
         }
-        if (result != null) keep { it.copy(outputs = it.outputs + (output.orEmpty() to result)) }
+        if (result != null) judgeBy(result, output.orEmpty(), volume.dbOf(running.step))
     }
 
     // ---- Memory

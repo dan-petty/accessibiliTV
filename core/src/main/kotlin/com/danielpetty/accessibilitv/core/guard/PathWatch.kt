@@ -45,11 +45,14 @@ data class PathSigns(
  *
  * Some apps hand Dolby sound or sound that is tied to the picture straight to the hardware. No app can hold that down,
  * so the honest thing is to notice it and say so. Once an app has done that, it takes proof to believe that it no longer
- * does: a short sound may come from a menu, which the guard hears whatever the film does.
+ * does: a short sound may come from a menu or from the controls of the app, which the guard hears whatever the film does.
  */
 class PathWatch {
     private var updatedMs = 0L
     private var silentSinceMs: Long? = null
+
+    /** Since when the sound goes on that can be heard now. */
+    private var soundSinceMs: Long? = null
 
     /** Something other than a click was heard. Until then, clicks are as good as silence. */
     private var hasSounded = false
@@ -81,13 +84,14 @@ class PathWatch {
         val nothing = signs.levelDb != null && signs.levelDb <= NOTHING_DB
         val sounds = signs.playing && signs.levelDb != null && !nothing && !signs.onlyClicks
         if (sounds) hasSounded = true
+        soundSinceMs = if (sounds) soundSinceMs ?: nowMs else null
         val silent = nothing || signs.onlyClicks && !hasSounded
         if (!isNew) silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
         if (signs.playing && signs.effectWorks) goesPast = when {
             // The ears of a person count more than what Android says.
             signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER -> true.also { proofMs = 0 }
             signs.path == SoundPath.GUARDED -> false
-            goesPast -> !isProven(sounds, nowMs - updatedMs)
+            goesPast -> !isProven(soundSinceMs.let { it != null && nowMs - it >= SHORT_MS }, nowMs - updatedMs)
             else -> silentSinceMs.let { it != null && nowMs - it >= patienceMs }.also { proofMs = 0 }
         }
         updatedMs = nowMs
@@ -101,9 +105,11 @@ class PathWatch {
         }.also { last = it }
     }
 
-    /** Whether enough of an app was heard by now. Sounds with pauses between them count together, as in a game. */
-    private fun isProven(sounds: Boolean, elapsedMs: Long): Boolean {
-        proofMs = if (sounds) proofMs + elapsedMs else maxOf(0, proofMs - elapsedMs / RARE)
+    /**
+     * Whether enough of an app was heard by now. Only sound that [lasts] counts. With pauses in it, as in a game, it adds up.
+     */
+    private fun isProven(lasts: Boolean, elapsedMs: Long): Boolean {
+        proofMs = if (lasts) proofMs + elapsedMs else maxOf(0, proofMs - elapsedMs / RARE)
         if (proofMs < PROOF_MS) return false
         patienceMs = minOf(patienceMs * 2, MOST_PATIENCE_MS)
         return true
@@ -117,7 +123,13 @@ class PathWatch {
         const val MISSING_MS = 4_000L
         const val MOST_PATIENCE_MS = 32_000L
 
-        /** This much sound shows that an app comes through after all. */
+        /**
+         * Only what a sound lasts beyond this speaks for an app. The controls of many apps beep or chime for a moment, also
+         * while the film goes past, and the meter goes on hearing that for another half second.
+         */
+        const val SHORT_MS = 800L
+
+        /** This much of such sound shows that an app comes through after all. */
         const val PROOF_MS = 2_000L
 
         /** Sounds with silences between them that are this many times as long prove nothing. */

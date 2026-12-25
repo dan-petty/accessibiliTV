@@ -26,6 +26,10 @@ data class Moment(
     val speech: Boolean = false,
     /** How far to turn down for a loud sound that is recognised and about to come, in dB. */
     val learnedDuckDb: Double = 0.0,
+    /** Where the sound goes, see [TvState.output]. */
+    val output: String = "",
+    /** It is more than a guess where the volume is applied. Otherwise everything may be quieter than it seems, so nothing is kept for later. */
+    val isVolumeCertain: Boolean = true,
 )
 
 /**
@@ -47,6 +51,7 @@ class GuardController(
     private var windows = LoudnessWindows(TICK_MS)
     private var loudness: Loudness? = null
     private var app: String? = null
+    private var output: String? = null
     private var lastMs: Long? = null
     private var freshUntilMs = Long.MIN_VALUE
     private var freshDb = 0.0
@@ -77,12 +82,16 @@ class GuardController(
         freshDb = FRESH_SOUND_DB
     }
 
+    /** The volume is applied elsewhere, so all sound so far was [byDb] quieter than it seemed, or louder when that is below 0. */
+    fun correctLoudness(byDb: Double) = leveller.correct(byDb)
+
     fun tick(moment: Moment): EffectSetting {
         val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
         lastMs = moment.elapsedMs
-        if (moment.app != app) {
+        if (moment.app != app || moment.output != output) {
             app = moment.app
-            leveller.switchApp(app?.let(knownGains::get))
+            output = moment.output
+            leveller.startOver(app?.let(knownGains::get))
             windows.reset()
             loudness = null
         }
@@ -109,7 +118,7 @@ class GuardController(
         } else {
             0.0
         }
-        if (protection.enabled) app?.let { knownGains[it] = min(0.0, leveller.earned) }
+        if (protection.enabled && moment.isVolumeCertain) app?.let { knownGains[it] = min(0.0, leveller.earned) }
         inputGain = moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
         trim = moveTrim(moment, seconds)
 

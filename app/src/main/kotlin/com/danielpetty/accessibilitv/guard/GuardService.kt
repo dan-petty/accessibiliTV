@@ -7,8 +7,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
-import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.Warnings
 import com.danielpetty.accessibilitv.core.guard.warning
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
@@ -33,10 +33,7 @@ class GuardService : AccessibilityService() {
     @Volatile
     private var reported: GuardStatus? = null
     private var reportedMs = 0L
-
-    /** The app and output that go without protection right now, and since when. */
-    private var unprotected: Pair<String, Long>? = null
-    private val warnedMs = mutableMapOf<String, Long>()
+    private val warnings = Warnings()
 
     override fun onServiceConnected() {
         // Android may call this twice.
@@ -103,29 +100,11 @@ class GuardService : AccessibilityService() {
             reported = status
         }
         if (status.check != before?.check) main.post { overlay.showCheck(status.check, appLabel(status.app)) }
-        warn(status, nowMs)
-    }
-
-    /** Says so on the screen when an app is not protected, but only once it is certain and not again for half a day. */
-    private fun warn(status: GuardStatus, nowMs: Long) {
-        if (!status.isUnprotected) return run { unprotected = null }
-        val key = GuardMemory.checkKey(status.app, status.output)
-        val since = unprotected?.takeIf { it.first == key }?.second ?: nowMs.also { unprotected = key to it }
-        val warnedBefore = warnedMs[key]
-        val certainMs = if (status.isDoubtful) LONG_SILENCE_MS else CERTAIN_MS
-        if (nowMs - since < certainMs || warnedBefore != null && nowMs - warnedBefore < WARN_AGAIN_MS) return
-        warnedMs[key] = nowMs
-        val warning = status.warning(appLabel(status.app))
-        main.post { overlay.showNotice(warning) }
+        if (warnings.isDue(status, nowMs)) status.warning(appLabel(status.app)).let { main.post { overlay.showNotice(it) } }
     }
 
     private companion object {
         const val REPORT_EVERY_MS = 250L
-        const val CERTAIN_MS = 3_000L
-
-        /** Longer than films are silent. */
-        const val LONG_SILENCE_MS = 30_000L
-        const val WARN_AGAIN_MS = 12 * 3_600_000L
 
         /** Windows that appear on top of an app, such as the volume bar. */
         val NOT_APPS = setOf("android", "com.android.systemui")

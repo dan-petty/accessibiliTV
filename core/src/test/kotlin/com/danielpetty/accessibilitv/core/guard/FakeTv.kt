@@ -35,6 +35,10 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     val clicksMs = mutableListOf<Long>()
     var clickDb = -46.0
 
+    /** How far the peak of a click lies above the average of half a second, and how long it goes on. Some controls beep instead. */
+    var clickPeakDb = 28.0
+    var clickLastsMs = 0L
+
     /** The level of clicks at each step of the volume. They have a curve of their own. */
     var clickDbOfStep: (Int) -> Double = { dbOfStep(it) }
 
@@ -164,7 +168,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             peakDb = NOTHING_DB
             if (meterDead || meterOn == null) return null
             // Each sound with how far its peak lies above its average. For a click, half a second is far longer than it is.
-            val sounds = clicksMs.filter { nowMs - it in 0 until 500 }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to 28.0 } +
+            val sounds = clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb } +
                 listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it to 14.0 }, toneDb?.let { it to 3.0 })
             if (sounds.isEmpty() || meterOn != mixer) return NOTHING_DB
             val average = powerToDb(sounds.sumOf { dbToPower(it.first) })

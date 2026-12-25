@@ -63,6 +63,29 @@ class GuardControllerTest {
     }
 
     @Test
+    fun `sound that was quieter than it seemed is put right, also when that turns out in a loud scene`() {
+        for (loudSceneS in listOf(0.0, 10.0)) {
+            val controller = GuardController()
+            // Android does not turn the sound down here, but the guard thinks so.
+            fun wrongly(seconds: Double, fromMs: Long, rmsDb: Double) = controller.run(seconds, fromMs) { Moment(it, protection(), rmsDb = rmsDb, volumeDb = -16.0) }
+            assertTrue(wrongly(600.0, 0, speechDb).inputGainDb < -12)
+            if (loudSceneS > 0) assertTrue(wrongly(loudSceneS, 600_000, speechDb + 8).inputGainDb < -16)
+            controller.correctLoudness(16.0)
+            val right = controller.run(5.0, fromMs = 610_000) { Moment(it, protection(), rmsDb = speechDb) }
+            assertEquals(0.0, right.inputGainDb, 0.5, "after a loud scene of $loudSceneS s")
+        }
+    }
+
+    @Test
+    fun `sound that was louder than it seemed is no longer raised`() {
+        val controller = GuardController()
+        val lifting = protection().copy(liftDb = 6.0)
+        assertTrue(controller.run(30.0) { Moment(it, lifting, rmsDb = speechDb - 16, speech = true) }.inputGainDb > 5)
+        controller.correctLoudness(-16.0)
+        assertEquals(0.0, controller.tick(Moment(30_000, lifting, rmsDb = speechDb - 16, volumeDb = -16.0, speech = true)).inputGainDb, 1e-9)
+    }
+
+    @Test
     fun `new sound starts quieter and comes up once it has been heard`() {
         val controller = GuardController()
         controller.run(1.0) { Moment(it, protection(), rmsDb = speechDb) }
