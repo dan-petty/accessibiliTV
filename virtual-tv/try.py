@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Tries the app out on a virtual Android TV and measures what comes out of its mixer.
 
-    virtual-tv/try.py APP.apk PLAYER.apk
+    virtual-tv/try.py APP.apk PLAYER.apk [HUB]
 
 Start a virtual TV first, with an "Android TV" image of the Android SDK. Android keeps a log of the sound that the mixer
 hands on to the speakers, after all sound effects: one level for every 50 ms. This script plays the same sounds with and
 without the protection and compares the two logs.
+
+HUB is the folder of a home server that runs on this computer. With it, the script connects the TV the way a person does,
+and tries what the server does for the TV instead. It reads the screen with tesseract, and CLASSPATH has to lead to the tests
+of :connect. .github/workflows/home-server.yml shows how.
 
 Dumps, levels and pictures of the screen end up in build/virtual-tv.
 """
@@ -13,6 +17,7 @@ Dumps, levels and pictures of the screen end up in build/virtual-tv.
 import datetime
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -75,6 +80,16 @@ def save_text(name, text):
 
 def picture(name):
     (OUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
+def read(name):
+    """Takes a picture of the screen and returns the words in it."""
+    picture(name)
+    return subprocess.run(["tesseract", OUT / f"{name}.png", "-", "--psm", "11"], text=True, capture_output=True, check=True).stdout
+
+
+def shows(words, name):
+    return words in " ".join(read(name).split())
 
 
 def mixer_report():
@@ -419,6 +434,68 @@ def restart():
     picture("restarted")
 
 
+def connect_computer(hub):
+    """A person opens the page for it, runs pair.sh, points a phone at the code on the screen, and types what pair.sh shows."""
+    tv(f"am start -n {MAIN}")
+    time.sleep(4)
+    press("DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_DOWN", "DPAD_RIGHT", "DPAD_CENTER")
+    time.sleep(3)
+    picture("computer-code")
+    shown = subprocess.run([hub / "pair.sh"], text=True, stdout=subprocess.PIPE, check=True).stdout
+    values = re.search(r"Address +(\S+)\s+Subtitles +port (\d+), password (\S+)\s+Sounds +port (\d+), code (\S+)", shown).groups()
+    typed = [f"{name}={value}" for name, value in zip(("address", "port", "password", "sounds-port", "code"), values)]
+    phone = ["java", "-cp", os.environ["CLASSPATH"], "com.danielpetty.accessibilitv.connect.phone.PlayPhoneKt", OUT / "computer-code.png"]
+    place, _, sent = subprocess.run([*phone, *typed], stdout=subprocess.PIPE, check=True).stdout.partition(b"\n")
+    # The TV listens for phones in its own network. This computer is not in there, so the TV itself passes on what the phone sends.
+    answer = subprocess.run(["adb", "shell", "-T", f"nc {place.decode()}"], input=sent, stdout=subprocess.PIPE, timeout=60, check=False).stdout
+    check(answer.startswith(b"HTTP/1.1 200"), "the TV takes what was typed on the phone")
+    wait_until("the computer understands a recorded speech", lambda: shows("The computer is ready", "computer"), 120)
+    text = read("computer")
+    say("  " + " | ".join(line for line in text.splitlines() if line.strip()))
+    check("Say what loud sounds were" in text, "the code lets the TV ask what a sound was")
+
+
+def subtitles_from_computer():
+    press("BACK", "DPAD_UP", "DPAD_UP", "DPAD_RIGHT", "DPAD_CENTER")
+    wait_until("the app says who listens", lambda: shows("The computer in your home listens", "computer-listens"), 60)
+    start_player(f"speech:60:{SPEECH}")
+    time.sleep(8)
+    seen = []
+    for number in range(12):
+        seen.append(" ".join(read(f"computer-subtitles-{number}").split()))
+        say(f"  {seen[-1]}")
+        time.sleep(2)
+    # The TV itself writes everything small, so capital letters come from the computer.
+    missing = [words for words in ("Americans", "ask not", "country", "do for you") if not any(words in text for text in seen)]
+    check(not missing, f"the words of the speech are on the screen{f', but not {missing}' if missing else ''}")
+    time.sleep(10)
+
+
+def name_of_a_sound():
+    start_player(f"speech:8:{SPEECH},siren:5:{LOUD},speech:20:{SPEECH}")
+    time.sleep(16)
+    picture("computer-siren")
+
+    def names():
+        return [moment.get("what") for moment in json.loads(tv(f"run-as {APP} cat files/loud.json"))["moments"]]
+
+    wait_until("the list of loud moments says that it was a siren", lambda: "siren" in names(), 30)
+    say(f"  loud moments: {names()}")
+
+
+def computer_goes_away(hub):
+    """The TV has to manage by itself then, and to notice when the computer is back."""
+    start_player(f"speech:240:{SPEECH}")
+    time.sleep(5)
+    subprocess.run(["docker", "compose", "stop", "subtitles"], cwd=hub, check=True)
+    time.sleep(40)
+    say("  " + " ".join(read("computer-gone").split()))
+    tv(f"am start -n {MAIN}")
+    wait_until("the app says that the TV itself listens", lambda: shows("Subtitles come from the TV itself", "computer-gone-page"), 60)
+    subprocess.run(["docker", "compose", "up", "--detach", "--wait", "subtitles"], cwd=hub, check=True)
+    wait_until("the app says that the computer listens again", lambda: shows("The computer in your home listens", "computer-back-page"), 120)
+
+
 def trial(title, run, *words):
     say(title)
     try:
@@ -440,14 +517,16 @@ def keep_log(name):
     save_text(name, "\n".join(lines))
 
 
-def main():
-    app, player = sys.argv[1:]
-    OUT.mkdir(parents=True, exist_ok=True)
-    say(f"{tv('getprop ro.product.model').strip()}, Android {tv('getprop ro.build.version.release').strip()}, {tv('getprop ro.build.type').strip()}")
-    adb("install", "-r", player)
-    adb("logcat", "-G", "16M")
-    highest = volume()[1] or 15
-    set_volume(round(highest * 0.7))
+def with_computer(app, hub):
+    trial("Setting the TV up", set_up, app)
+    trial("Connecting a home computer", connect_computer, hub)
+    trial("Subtitles from the home computer", subtitles_from_computer)
+    trial("The name of a loud sound", name_of_a_sound)
+    trial("The home computer goes away", computer_goes_away, hub)
+    keep_log("log")
+
+
+def by_itself(app, highest):
     plain = trial("Without protection", lambda: {kind: bang("as it is", kind) for kind in ("tone", "noise")})
     check(plain and all(rises(take) > 15 for take in plain.values()), "the loud sounds stand out")
 
@@ -466,8 +545,21 @@ def main():
     keep_log("log-past-the-guard")
     trial("After a restart", restart)
     keep_log("log-restarted")
-
     save_text("takes", json.dumps(takes))
+
+
+def main():
+    app, player, *hub = sys.argv[1:]
+    OUT.mkdir(parents=True, exist_ok=True)
+    say(f"{tv('getprop ro.product.model').strip()}, Android {tv('getprop ro.build.version.release').strip()}, {tv('getprop ro.build.type').strip()}")
+    adb("install", "-r", player)
+    adb("logcat", "-G", "16M")
+    highest = volume()[1] or 15
+    set_volume(round(highest * 0.7))
+    if hub:
+        with_computer(app, pathlib.Path(hub[0]).resolve())
+    else:
+        by_itself(app, highest)
     if failures:
         say("\nWent wrong: " + "; ".join(failures))
         sys.exit(1)

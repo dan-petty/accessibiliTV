@@ -2,6 +2,10 @@ name: Try the home server
 
 on:
   workflow_dispatch:
+    inputs:
+      parts:
+        description: What to try
+        default: '["hub", "tv", "whisper"]'
 
 permissions:
   contents: read
@@ -20,6 +24,7 @@ jobs:
   # Enters what hub/README.md says, and then asks the servers for everything that the TV asks for.
   hub:
     name: Without a graphics card
+    if: contains(fromJSON(inputs.parts), 'hub')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,9 +109,64 @@ jobs:
           rm .env
           docker system df --verbose
 
+  # The app itself, on a virtual TV that a person connects to the servers.
+  tv:
+    name: With a virtual TV
+    if: contains(fromJSON(inputs.parts), 'tv')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      - name: Build the app, and what plays the phone
+        run: |
+          cd ..
+          ./gradlew :app:assembleDebug :virtual-tv:assembleDebug
+          classpath=$(./gradlew --init-script connect/src/test/js/test-classpath.init.gradle.kts -q :connect:printTestClasspath | tail -n 1)
+          echo "CLASSPATH=$classpath" >> "$GITHUB_ENV"
+      - name: Install what reads the screen
+        run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr
+      - name: Start the servers
+        id: start
+        run: ./setup.sh
+      - name: Let the virtual TV use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          cores: 4
+          ram-size: 4096M
+          script: python3 virtual-tv/try.py app/build/outputs/apk/debug/app-debug.apk virtual-tv/build/outputs/apk/debug/virtual-tv-debug.apk hub
+      - name: Show what the TV said
+        if: ${{ !cancelled() }}
+        run: |
+          cd ../build/virtual-tv
+          for file in *.txt; do echo "::group::$file"; cat "$file"; echo "::endgroup::"; done
+          for file in *.png; do echo "::group::$file"; base64 -w 4000 "$file"; echo "::endgroup::"; done
+      - name: Show what the servers said
+        if: ${{ !cancelled() && steps.start.conclusion != 'skipped' }}
+        run: |
+          docker stats --no-stream
+          docker compose logs --no-color | tail -n 400
+
   # The machines of GitHub have no graphics card, so a small model has to do. Everything else is as hub/README.md says.
   whisper:
     name: Whisper
+    if: contains(fromJSON(inputs.parts), 'whisper')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

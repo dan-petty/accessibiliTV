@@ -18,6 +18,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -133,9 +134,16 @@ class PlayerActivity : Activity() {
         "silence" -> { _ -> 0.0 }
         "tone" -> { i -> sqrt(2.0) * sin(2 * PI * 1_000 * i / RATE) }
         "noise" -> Random(1).let { random -> { _ -> sqrt(3.0) * random.nextDouble(-1.0, 1.0) } }
+        "siren" -> { i -> siren(i.toDouble() / RATE) }
         "tune" -> tune()
         "speech" -> speech().let { samples -> { i -> samples[(i / 3) % samples.size] * (3 - i % 3) / 3 + samples[(i / 3 + 1) % samples.size] * (i % 3) / 3 } }
         else -> error("There is no sound called $kind")
+    }
+
+    /** Goes up and down every three seconds. */
+    private fun siren(second: Double): Double {
+        val turn = 2 * PI * 900 * second - 1_200 * cos(2 * PI * second / 3)
+        return (sin(turn) + 0.5 * sin(2 * turn) + 0.3 * sin(3 * turn)) / sqrt(0.67)
     }
 
     /** Sixteen seconds of music that is the same each time, like that of an advertisement: four chords a second. */
