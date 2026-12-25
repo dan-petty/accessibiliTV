@@ -430,7 +430,7 @@ class GuardEngine(
         // While an effect is being replaced, nothing holds sound down. So there is no sound for that moment.
         val silence = wasGuarded && tv.playing && level != PathWatch.ZERO_DB
         // There is none while the volume is just changing. An effect that works can wait for that.
-        if (silence) return volume.quietly(canWait = effectWorks) { build(setting, nowMs) }
+        if (silence) return volume.quietly(canWait = effectWorks, isSoundbar = tv.soundbar) { build(setting, nowMs) }
         build(setting, nowMs)
         return false
     }

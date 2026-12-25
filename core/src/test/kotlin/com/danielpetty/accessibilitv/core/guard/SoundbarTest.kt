@@ -112,6 +112,23 @@ class SoundbarTest {
         }
     }
 
+    /** For the moment of silence while the guard replaces its effect, Android presses "volume down". Some soundbars say so before it is over. */
+    @Test
+    fun `a soundbar that answers quickly is as loud as before after a moment of silence`() = each { soundbar, steps, step ->
+        for (ms in listOf(20L, 90L, 110L, 170L, 190L, 300L)) {
+            val tv = tv(soundbar, steps, step).apply { soundbarMs = ms }
+            tv.soundDb = speechDb
+            tv.run(40.0)
+            repeat(5) {
+                tv.killEffect()
+                tv.run(10.0)
+            }
+            assertEquals(5, tv.timesMuted)
+            assertEquals(step, tv.soundbarStep, "$soundbar with $steps steps, answers after $ms ms")
+            assertEquals(step, tv.step, "$soundbar with $steps steps, answers after $ms ms")
+        }
+    }
+
     /** Whoever finds the TV too loud must never get it louder. */
     @Test
     fun `volume down stays down`() = each { soundbar, steps, step ->

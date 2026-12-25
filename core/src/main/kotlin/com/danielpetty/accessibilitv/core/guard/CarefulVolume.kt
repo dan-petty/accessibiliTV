@@ -123,16 +123,18 @@ class CarefulVolume(
 
     private fun hasMoved() = media.isMoving || media.output != output
 
-    override fun quietly(canWait: Boolean, block: () -> Unit): Boolean {
+    override fun quietly(canWait: Boolean, isSoundbar: Boolean, block: () -> Unit): Boolean {
         val step = media.step
         // Only what is certain can be given back.
         val isUnclear = step != 0 && (step != known[output] || hasMoved())
         if (isUnclear && canWait) return false
-        if (isUnclear || step == 0) block() else inSilence(step, block)
+        // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
+        if (isUnclear || step == 0) block() else inSilence(step, tooLow = if (isSoundbar) step else minOf(step, A_FEW_PRESSES), block)
         return true
     }
 
-    private fun inSilence(step: Int, block: () -> Unit) {
+    /** Anything below [tooLow] at the end of the silence is nobody's choice. */
+    private fun inSilence(step: Int, tooLow: Int, block: () -> Unit) {
         val before = owed
         owe(OwedSound(steps = owed.steps + (output to step), muted = known.filterValues { it > 0 }))
         media.set(0)
@@ -146,8 +148,7 @@ class CarefulVolume(
             block()
             sleep(UNTIL_HELD_MS)
         } finally {
-            // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
-            if (media.step in 1 until minOf(step, A_FEW_PRESSES) && !hasMoved()) media.set(step)
+            if (media.step in 1 until tooLow && !hasMoved()) media.set(step)
             giveBack()
         }
     }

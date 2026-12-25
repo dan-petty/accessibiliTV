@@ -157,6 +157,15 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     var soundbarMs = 300L
     private var showsNumberAtMs: Long? = null
 
+    /** Android shows the number of the soundbar. That also ends a silence that is not the wish of a person. */
+    private fun showNumber(atMs: Long) {
+        if (showsNumberAtMs.let { it == null || atMs < it }) return
+        showsNumberAtMs = null
+        if (volumePlace == VolumePlace.ELSEWHERE) return
+        steps[device] = soundbarStep
+        if (!mutedByPerson) muted = false
+    }
+
     /** How often the guard has set the volume, and when it did so last. */
     var timesSet = 0
         private set
@@ -202,6 +211,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     val step get() = steps.getValue(device)
     var muted = false
         private set
+    private var mutedByPerson = false
 
     /** The person has pressed a key in this step of the guard that brought the sound back. */
     private var endedSilence = false
@@ -342,12 +352,13 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (volumePlace != VolumePlace.ELSEWHERE) steps[deviceForVolume] = step
             if (step == 0) timesMuted++
             muted = step == 0
+            mutedByPerson = false
         }
 
         private fun tellSoundbar(change: Int) {
             if (change == 0) return
             if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) moveSoundbar(change.sign)
-            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + soundbarMs
+            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + sleptMs + soundbarMs
         }
     }
 
@@ -401,6 +412,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         val media = AndroidVolume().also { media = it }
         val silence = { ms: Long ->
             sleptMs += ms
+            showNumber(nowMs + sleptMs)
             // Whatever happens can come before the effect is replaced or after that.
             if (sleptMs > ms || !happensLate) duringSilence.also { duringSilence = {} }()
         }
@@ -434,10 +446,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             val due = answers.filter { it.first <= nowMs }
             answers -= due.toSet()
             due.forEach { it.second() }
-            if (showsNumberAtMs.let { it != null && nowMs >= it }) {
-                showsNumberAtMs = null
-                if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = soundbarStep
-            }
+            showNumber(nowMs)
             each()
             val tv = TvState(
                 soundDb != null, tunnelled || wantsTunnel, app, name, name.removeSuffix(SURROUND),
@@ -466,6 +475,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     fun choose(step: Int) {
         val wanted = step.coerceIn(0, loudestStep)
         muted = wanted == 0
+        mutedByPerson = muted
         if (wanted == this.step) return
         val before = beforeZero.remove(device)
         if (wanted == 0) beforeZero[device] = this.step to chosen
@@ -480,6 +490,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     fun pressMute() {
         endedSilence = muted
         muted = !muted
+        mutedByPerson = muted
     }
 
     /** The key "volume up". Android counts from the step that it has, and ends the silence. */

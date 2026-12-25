@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -18,13 +19,16 @@ import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.subtitle.CaptionRevival
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.guard.AndroidVolume
+import com.danielpetty.accessibilitv.guard.Output
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.link.text
 import com.danielpetty.accessibilitv.listening.Listening
@@ -173,10 +177,22 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val protection = files.settings.read().sane().protection
     if (!protection.enabled || !isInFront) return note
     val audio = getSystemService(AudioManager::class.java)
-    val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
-    val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
+    val outputs = Outputs(audio, contentResolver)
+    val volume = AndroidVolume(audio, outputs)
+    val memory = files.guardMemory.read()
     val before = volume.step
-    val change = turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read())
+    val byDb = if (onlyKnowsKeys(outputs.inUse(), memory)) 0.0 else protection.lowerUnprotectedDb
+    val change = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read())
     if (volume.step != before) Log.i("Keeper", "Nothing holds loud sounds down, so the volume of ${volume.output} went from $before to ${volume.step}")
     return if (change == null) note else note.copy(turnedDown = note.turnedDown + (volume.output to change))
+}
+
+/**
+ * Whether a soundbar at this [output] takes any change of the volume for one press on a remote control, as far as the guard
+ * knows. That is up to Android 12L. It would hardly help, and the soundbar would end up elsewhere each time that the guard is gone.
+ */
+private fun onlyKnowsKeys(output: Output, memory: GuardMemory): Boolean {
+    if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S_V2 || output.type !in setOf(AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC)) return false
+    // Without such a soundbar, the TV turns the sound down itself. The guard finds that out in the first quiet half minute.
+    return memory.outputs[output.name].let { it == null || !it.heard || it.volumePlace != VolumePlace.BEFORE_EFFECT }
 }

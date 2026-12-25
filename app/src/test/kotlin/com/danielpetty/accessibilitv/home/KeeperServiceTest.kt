@@ -1,7 +1,10 @@
 package com.danielpetty.accessibilitv.home
 
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
@@ -9,13 +12,21 @@ import android.os.Parcel
 import android.os.PowerManager
 import android.os.UserManager
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
+import com.danielpetty.accessibilitv.core.guard.OutputTraits
+import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.link.sendText
 import com.danielpetty.accessibilitv.link.text
+import com.danielpetty.accessibilitv.storage.AppFiles
+import com.danielpetty.accessibilitv.storage.KeeperNote
+import com.google.common.collect.ImmutableList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +35,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -143,5 +156,34 @@ class KeeperServiceTest {
         note.update { it.copy(guardWanted = false) }
         shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
         assertEquals("the next guard has to know as well", 10, note.read().turnedDown.values.single().from)
+    }
+
+    /** Up to Android 12L, such a soundbar takes any change of the volume for one press of a key. */
+    @Test
+    fun `a soundbar that only knows the keys of a remote control stays where it is`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val files = AppFiles(context)
+        fun isTurnedDown(version: Int, type: Int, traits: OutputTraits?): Boolean {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", version)
+            val device = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
+            shadowOf(audio).setOutputDevices(listOf(device))
+            shadowOf(audio).setAudioDevicesForAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(), ImmutableList.of(device))
+            val name = Outputs(audio, context.contentResolver).inUse().name
+            files.guardMemory.write(GuardMemory(outputs = if (traits == null) emptyMap() else mapOf(name to traits)))
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+            context.turnDown(KeeperNote())
+            return audio.getStreamVolume(AudioManager.STREAM_MUSIC) < 10
+        }
+        try {
+            val byItself = OutputTraits(VolumePlace.AFTER_EFFECT, heard = true)
+            for (type in listOf(AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC)) {
+                for (traits in listOf(null, OutputTraits(), byItself)) assertFalse("$type, $traits", isTurnedDown(32, type, traits))
+                assertTrue("the TV turns the sound down itself", isTurnedDown(32, type, OutputTraits(VolumePlace.BEFORE_EFFECT, heard = true)))
+                assertTrue("newer versions of Android press no keys", isTurnedDown(33, type, byItself))
+            }
+            assertTrue("an optical cable has no keys", isTurnedDown(32, AudioDeviceInfo.TYPE_LINE_DIGITAL, byItself))
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 34)
+        }
     }
 }

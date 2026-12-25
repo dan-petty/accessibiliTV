@@ -79,8 +79,11 @@ interface Volume {
      *
      * There is no silence while it is not certain what would have to come back. Then [block] only runs if it cannot wait.
      * Returns whether it has run.
+     *
+     * A soundbar can take the silence for the key "volume down", and Android shows that as soon as it says so. With
+     * [isSoundbar], this undoes that. Hardly anybody ever presses that key in just this moment.
      */
-    fun quietly(canWait: Boolean = false, block: () -> Unit): Boolean
+    fun quietly(canWait: Boolean = false, isSoundbar: Boolean = false, block: () -> Unit): Boolean
 }
 
 /** A quiet steady tone that this app plays itself, to find out how an output behaves. */
