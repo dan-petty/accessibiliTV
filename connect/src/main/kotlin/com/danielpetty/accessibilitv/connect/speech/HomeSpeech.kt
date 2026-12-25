@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.Request
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -47,18 +48,17 @@ abstract class HomeSpeech internal constructor(private val home: HomeNetwork, pr
 
 /** Hands live sound to the server, and finds the way back when the connection is lost. */
 private class LiveSpeech(private val engine: HomeSpeech, events: SpeechEvents) : SpeechSession {
-    private sealed interface Input
-    private class Sound(val samples: ShortArray) : Input
-    private data object Pause : Input
+    /**
+     * A piece of sound, or none when a pause has just begun. It knows how many [pauses] there have been, because one that
+     * was dropped with the sound around it must not get lost, or the phrase before it would never end.
+     */
+    private class Input(val pauses: Int, val samples: ShortArray?)
 
     private val reports = Reports(events)
 
     /** Half a second of sound. As much again may wait in the socket. When it is too much, the oldest is dropped. */
-    private val inputs = Channel<Input>(capacity = 25, BufferOverflow.DROP_OLDEST) { if (it == Pause) hasDroppedPause = true }
-
-    /** A pause must not get lost with the sound around it, or the phrase before it would never end. */
-    @Volatile
-    private var hasDroppedPause = false
+    private val inputs = Channel<Input>(capacity = 25, BufferOverflow.DROP_OLDEST)
+    private val pauses = AtomicInteger()
     private var zeros = 0L
 
     private val listening = CoroutineScope(Dispatchers.Default).launch { stayConnected() }
@@ -67,12 +67,12 @@ private class LiveSpeech(private val engine: HomeSpeech, events: SpeechEvents) :
         for (frame in samples.frames()) {
             zeros = if (frame.all { it == 0.toShort() }) zeros + frame.size else 0
             // A paused app plays exact zeros, sometimes for hours. The server does not need to hear them.
-            if (zeros <= SAMPLE_RATE / 2) inputs.trySend(Sound(frame))
+            if (zeros <= SAMPLE_RATE / 2) inputs.trySend(Input(pauses.get(), frame))
         }
     }
 
     override fun pause() {
-        inputs.trySend(Pause)
+        inputs.trySend(Input(pauses.incrementAndGet(), samples = null))
     }
 
     override fun close() {
@@ -95,6 +95,7 @@ private class LiveSpeech(private val engine: HomeSpeech, events: SpeechEvents) :
     }
 
     private suspend fun talk(connection: SpeechConnection) = coroutineScope {
+        var passedOn = 0
         var sincePause = 0
         fun endPhrase() {
             sincePause = 0
@@ -105,20 +106,15 @@ private class LiveSpeech(private val engine: HomeSpeech, events: SpeechEvents) :
         forgetWaiting()
         reports.stateChanged(SpeechState.LISTENING)
         for (input in inputs) {
-            if (hasDroppedPause) {
-                hasDroppedPause = false
+            if (input.pauses > passedOn) {
+                passedOn = input.pauses
                 endPhrase()
             }
-            var isTaken = true
-            when (input) {
-                Pause -> endPhrase()
-                is Sound -> {
-                    isTaken = withTimeoutOrNull(STALLED) { connection.send(input.samples) } != null
-                    sincePause += input.samples.size
-                    // Servers collect sound until there is a pause, and nobody pauses where nobody speaks.
-                    if (sincePause > LONGEST_WITHOUT_PAUSE && connection.phrase.isEmpty()) endPhrase()
-                }
-            }
+            val samples = input.samples ?: continue
+            val isTaken = withTimeoutOrNull(STALLED) { connection.send(samples) } != null
+            sincePause += samples.size
+            // Servers collect sound until there is a pause, and nobody pauses where nobody speaks.
+            if (sincePause > LONGEST_WITHOUT_PAUSE && connection.phrase.isEmpty()) endPhrase()
             if (!isTaken || connection.isBehind) {
                 reports.stateChanged(SpeechState.BEHIND)
                 if (!connection.answersInTime { finish() }) break
