@@ -5,15 +5,18 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Binder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings.Secure
 import android.view.accessibility.AccessibilityManager
+import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.guard.GuardService
 import com.danielpetty.accessibilitv.storage.AppFiles
@@ -24,6 +27,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -147,6 +151,20 @@ class GuardWatchTest {
     }
 
     @Test
+    fun `whoever opens the app or has restarted the TV does not wait for the next try`() = runTest {
+        suspend fun tries(atOnce: Boolean = false): Boolean {
+            val before = currentTime
+            watch.look(atOnce)
+            return currentTime > before
+        }
+        assertTrue(tries())
+        assertFalse(tries())
+        assertTrue(tries(atOnce = true))
+        note.update { it.copy(loss = GuardLoss(tries = 9, triedAtMs = SystemClock.elapsedRealtime() + 3_600_000)) }
+        assertTrue("that was before the TV started", tries())
+    }
+
+    @Test
     fun `nobody waits for ever for a guard that does not start`() = runTest {
         allowSwitching()
         val look = launch { watch.look() }
@@ -201,6 +219,17 @@ class GuardWatchTest {
         volume = 6
         look.join()
         assertTrue("from 6 to $volume", volume in 1..5)
+    }
+
+    @Test
+    fun `a TV that can be heard again is not turned down when the guard is back as well`() = runTest {
+        volume = 0
+        val look = launch { watch.look() }
+        advanceTimeBy(1_000)
+        volume = 6
+        guardRuns(true)
+        look.join()
+        assertEquals(6, volume)
     }
 
     @Test
@@ -317,6 +346,27 @@ class GuardWatchTest {
         guardAnswers()
         waitUntil { shadowOf(service).isJobFinished }
         assertTrue(shadowOf(service).isJobFinished)
+    }
+
+    @Test
+    fun `the app looks when the alarm goes off, and tries at once when somebody opens it`() {
+        fun looksWhen(what: String, happens: () -> Unit) {
+            guardRuns(false)
+            happens()
+            waitUntil { asking == 1 }
+            assertEquals(what, 1, asking)
+            guardRuns(true)
+            guardAnswers()
+            waitUntil { asking == 0 }
+        }
+        watch.start()
+        looksWhen("the alarm goes off") {
+            val pending = Shadow.newInstanceOf(BroadcastReceiver.PendingResult::class.java)
+            val receiver = StartReceiver()
+            ReflectionHelpers.callInstanceMethod<Unit>(receiver, "setPendingResult", ClassParameter.from(BroadcastReceiver.PendingResult::class.java, pending))
+            receiver.onReceive(context, shadowOf(alarm!!.operation).savedIntent)
+        }
+        looksWhen("somebody opens the app") { context.home.opened() }
     }
 
     @Test
