@@ -104,6 +104,22 @@ def shows(words, name):
     return words in " ".join(read(name).split())
 
 
+def glimpse(words, name, seconds):
+    """Whether these words are on the screen at any moment from now on. Reading a picture takes longer than taking one, so that has to wait."""
+    names = []
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        names.append(f"{name}-{len(names)}")
+        picture(names[-1])
+    seen = next((name for name in names if words in " ".join(words_in(name).split())), None)
+    # There are many of them, and one says it all.
+    for name in names:
+        if name != (seen or names[-1]):
+            (OUT / f"{name}.png").unlink()
+    say(f"  \"{words}\" is in {seen or 'none'} of {len(names)} pictures")
+    return seen is not None
+
+
 def mixer_report():
     return tv("dumpsys media.audio_flinger")
 
@@ -331,6 +347,10 @@ def set_up_by_hand(app):
         # Android itself asks about the second one, and its first answer is "Allow" or "While using the app".
         if step == "loudness":
             press("DPAD_CENTER")
+            if version() >= 33:
+                time.sleep(2)
+                picture("by-hand-messages")
+                press("DPAD_CENTER")
         else:
             front = tv("dumpsys activity activities | grep -m 1 ResumedActivity").strip()
             say(f"  {front}")
@@ -338,7 +358,10 @@ def set_up_by_hand(app):
             press("BACK")
         time.sleep(2)
         press("DPAD_DOWN")
-    check("RECORD_AUDIO: granted=true" in tv(f"dumpsys package {APP}"), "the TV lets a person allow the app to see how loud it is")
+    allowed = tv(f"dumpsys package {APP}")
+    check("RECORD_AUDIO: granted=true" in allowed, "the TV lets a person allow the app to see how loud it is")
+    if version() >= 33:
+        check("POST_NOTIFICATIONS: granted=true" in allowed, "the TV lets a person allow the app to say that the protection has stopped")
     # The other three take many steps through settings that every TV arranges in its own way.
     switch_guard(on=True)
     tv(f"cmd notification allow_listener {APP}/com.danielpetty.accessibilitv.guard.SessionListener")
@@ -542,6 +565,12 @@ def watch_says():
     say("\n    ".join(["  Android's own list of volume changes:", *changes[-8:]]))
 
 
+def says_that_it_has_stopped():
+    """The app only does so when it has tried in vain, and then looked once more."""
+    check_within(150, lambda: "Saying on the screen" in tv("logcat -d -s Watch"), "the app wants to say that the protection has stopped")
+    check(glimpse("protection has stopped", "stopped", 4), "a message on the screen says that the protection has stopped")
+
+
 def ended_in_standby():
     """Nothing of the app is left that could notice. So Android has it look again and again, and at once when the TV wakes up."""
     before = volume()[0]
@@ -556,8 +585,9 @@ def ended_in_standby():
         time.sleep(3)
         check_volume(before, "the TV is as loud as before")
     else:
-        # Android 10 does not start it again before the TV does.
-        check_within(40, lambda: volume()[0] < before, "the TV is turned down when nothing brings the guard back")
+        # Android 10 does not start it again before the TV does. This TV is also silent while it sleeps.
+        check_within(110, lambda: 0 < volume()[0] < before, "the TV is turned down when nothing brings the guard back")
+        says_that_it_has_stopped()
     watch_says()
 
 
@@ -568,6 +598,7 @@ def ended_without_script():
     time.sleep(3)
     end_app()
     check_within(150, lambda: volume()[0] < before, "the TV is turned down when the app cannot bring the guard back")
+    says_that_it_has_stopped()
     watch_says()
     if version() > 29:
         switch_guard(on=False)
@@ -696,11 +727,7 @@ def name_of_a_sound():
     # Words come first on the screen. This computer has to be a TV at the same time, and is seconds late with them.
     start_player(f"speech:8:{SPEECH},speech:3:-90,siren:5:{LOUD},speech:15:-90")
     time.sleep(12)
-    # The name does not stay for long, and reading a picture takes longer than taking one.
-    pictures = [f"computer-siren-{number}" for number in range(15)]
-    for name in pictures:
-        picture(name)
-    check(any("[siren]" in words_in(name) for name in pictures), "the name of the sound is on the screen for a moment")
+    check(glimpse("[siren]", "computer-siren", 16), "the name of the sound is on the screen for a moment")
     names = [moment.get("what") for moment in json.loads(tv(f"run-as {APP} cat files/loud.json"))["moments"]]
     check("siren" in names, f"the list of loud moments says that it was a siren: {names}")
 
