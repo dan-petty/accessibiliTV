@@ -105,7 +105,7 @@ class PhraseCare(
     /**
      * Whether [better] is the same line with some other letters in it, because words that sound alike mostly look alike as well,
      * and are about as long. A line that has become longer or shorter has an answer or the line before in it, or leaves words out.
-     * A few letters are enough to turn its meaning round, so no "not" may go and no number change.
+     * A few letters are enough to turn its meaning round, so no "not" may go and no digit change.
      */
     private fun isRepair(phrase: String, better: String): Boolean {
         val heard = lettersOf(phrase)
@@ -115,7 +115,8 @@ class PhraseCare(
     }
 
     private fun negations(text: String) = WORD.findAll(text.lowercase().replace('’', '\''))
-        .count { it.value in NEGATIONS || it.value.endsWith("n't") || it.value.startsWith("kein") } + text.count { it in "不没" }
+        .count { it.value in NEGATIONS || it.value.endsWith("n't") || it.value.startsWith("n'") || it.value.startsWith("kein") } +
+        text.count { it in "不没" }
 
     private fun lettersOf(text: String) = text.filter(Char::isLetterOrDigit).toList()
 
@@ -129,8 +130,13 @@ class PhraseCare(
         val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
         val WORD = Regex("[\\p{L}\\p{N}']+")
         val NEGATIONS = setOf(
-            "no", "not", "nor", "none", "nobody", "nothing", "nowhere", "never", "cannot",
-            "nicht", "nichts", "nie", "ne", "pas", "non", "não", "nem", "не", "нет", "ни",
+            "no", "not", "nor", "none", "nobody", "nothing", "nowhere", "never", "neither", "cannot",
+            "nicht", "nichts", "nie", "niemals", "niemand", "weder", "ohne",
+            "ne", "pas", "non", "rien", "jamais", "personne", "sans", "aucun", "aucune",
+            "ni", "nada", "nadie", "nunca", "jamás", "tampoco", "ningún", "ninguno", "ninguna",
+            "não", "nem", "не", "нет", "ни",
+            // These sound like "no", "not" and "non", so it is no loss when one takes the place of the other.
+            "know", "knot", "nom",
         )
 
         val REPAIRED = strictObject { field("text", "string", "The line as it was said and nothing else") }

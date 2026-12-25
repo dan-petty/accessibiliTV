@@ -56,6 +56,9 @@ class PhraseCareTest {
             "Frees!" to "Freeze!",
             "明日は飴が降るでしょう。" to "明日は雨が降るでしょう。",
             "I do knot no where they went, I didn’t sea them." to "I do not know where they went, I didn't see them.",
+            "I don't no where he is." to "I don't know where he is.",
+            "He tied a not in the rope." to "He tied a knot in the rope.",
+            "Quel est votre non ?" to "Quel est votre nom ?",
         )) {
             model.answer = { line(said) }
             assertEquals(said, care.improve(heard))
@@ -86,7 +89,11 @@ class PhraseCareTest {
             "明日は雨が降るでしょう。" to line("今夜は家にいてください。"),
             "He is not a suspect in this case any more." to line("He is now a suspect in this case any more."),
             "You can't trust anybody who works in there." to line("You can trust anybody who works in there."),
+            "Neither of them did it." to line("Either of them did it."),
             "Ich habe nicht auf ihn geschossen." to line("Ich habe noch auf ihn geschossen."),
+            "Niemand war da." to line("Jemand war da."),
+            "Je n’ai rien vu." to line("J'ai bien vu."),
+            "Tampoco me gusta." to line("También me gusta."),
             "The train leaves at 15 past the hour." to line("The train leaves at 50 past the hour."),
             "他不是我的朋友。" to line("他正是我的朋友。"),
             "I will never go back." to line(""),
