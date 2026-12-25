@@ -7,6 +7,7 @@ import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Situation
 import com.danielpetty.accessibilitv.core.settings.protectionIn
 import kotlin.math.abs
+import kotlin.math.floor
 
 /**
  * Runs the guard. It keeps the sound effect in place, tells it what to do, and notices when sound gets past it.
@@ -362,6 +363,8 @@ class GuardEngine(
             shownStep = null
             passingStep = null
             listenedSteps = 0
+            needlessDb = memory.comesBack[tv.output] ?: 0.0
+            needlessFadeDb = SLOW_FADE_DB
             // Android keeps a volume for each device, so one that was left turned down is still turned down.
             keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
             if (tv.device != device) settled = false
@@ -613,13 +616,17 @@ class GuardEngine(
     }
 
     private fun fadeNeedless(tv: TvState, nowMs: Long) {
-        when (needlessFadeDb) {
+        val waits = when (needlessFadeDb) {
             // Whatever is at the other end of a cable first has to show that it follows.
-            QUICK_FADE_DB -> if (!tv.wireless && turnedDown.let { it != null && nowMs - it.atMs < ANSWER_MS }) return
+            QUICK_FADE_DB -> !tv.wireless && turnedDown.let { it != null && nowMs - it.atMs < ANSWER_MS }
             // Without any sound, the time to turn the TV down would pass unnoticed.
-            SLOW_FADE_DB -> if (!isHeard(tv)) return
+            SLOW_FADE_DB -> !isHeard(tv)
+            else -> false
         }
-        needlessDb = minOf(0.0, needlessDb + needlessFadeDb)
+        if (!waits) needlessDb = minOf(0.0, needlessDb + needlessFadeDb)
+        // Whole decibels are enough for the next time that this output is in use.
+        val left = floor(needlessDb).takeIf { it < 0 && needlessFadeDb == SLOW_FADE_DB }
+        if (left != memory.comesBack[tv.output]) keep { it.copy(comesBack = if (left == null) it.comesBack - tv.output else it.comesBack + (tv.output to left)) }
     }
 
     /** Sets the volume. The next look does not take that for somebody's choice. */

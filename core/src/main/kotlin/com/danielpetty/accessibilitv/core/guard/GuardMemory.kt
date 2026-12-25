@@ -22,6 +22,11 @@ data class GuardMemory(
      * is applied, by [TvState.output]. If the guess is wrong, everything was turned down twice.
      */
     val chosenByEar: Set<String> = emptySet(),
+    /**
+     * By how many dB the guard still turns outputs down for nothing, by [TvState.output], where that has to come back slowly.
+     * Otherwise all of it would come back at once with the next film, once the guard has started again.
+     */
+    val comesBack: Map<String, Double> = emptyMap(),
 ) {
     /** Whether the sound of [app] goes through the guard on [output], or null when nobody knows. One bad sign is enough for a no. */
     fun goesThrough(app: String, output: String): Boolean? {

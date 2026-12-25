@@ -146,21 +146,41 @@ class SoundbarTest {
     /** The first film can come before the first check. Then everything is turned down twice, and whoever listens gets used to that. */
     @Test
     fun `what was turned down for nothing comes back slowly`() = each { soundbar, steps, step ->
-        val tv = tv(soundbar, steps, step)
-        tv.soundDb = speechDb
-        tv.run(60.0)
-        val before = tv.roomDb(speechDb)
-        tv.soundDb = null
-        tv.run(60.0)
-        tv.soundDb = speechDb
-        var seconds = 0
-        repeat(60) {
-            tv.run(1.0) { assertTrue(tv.roomDb(speechDb) < before + 2.0 + seconds, "$soundbar, step $step of $steps: ${tv.roomDb(speechDb) - before} dB louder after $seconds s") }
-            seconds++
+        for ((what, happens) in listOf<Pair<String, FakeTv.() -> Unit>>("nothing" to {}, "a new start" to { restartGuard() }, "headphones" to { useHeadphones() })) {
+            val tv = tv(soundbar, steps, step)
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            val before = tv.roomDb(speechDb)
+            tv.soundDb = null
+            tv.run(60.0)
+            var seconds = 0
+            for (heardS in listOf(0, 5, 55)) {
+                tv.happens()
+                tv.soundDb = null
+                tv.run(1.0)
+                tv.soundDb = speechDb
+                repeat(heardS) {
+                    tv.run(1.0) {
+                        val louderDb = tv.roomDb(speechDb) - before
+                        assertTrue(louderDb < 2.0 + seconds, "$soundbar, step $step of $steps, $what in between: $louderDb dB louder after $seconds s")
+                    }
+                    seconds++
+                }
+            }
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "$soundbar, step $step of $steps, $what in between")
+            assertEquals(step, tv.soundbarStep)
+            assertEquals(emptyMap<String, Double>(), tv.saved.comesBack)
+            if (what != "headphones") assertEquals(0, tv.timesSet)
         }
-        assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "$soundbar, step $step of $steps")
-        assertEquals(step, tv.soundbarStep)
-        assertEquals(0, tv.timesSet)
+    }
+
+    private fun FakeTv.useHeadphones() {
+        val before = soundbar
+        soundbar = null
+        output = "Bluetooth"
+        run(20.0)
+        output = "HDMI ARC"
+        soundbar = before
     }
 
     /** The checks in [FakeTv.run] have to hold all the time: nothing ever gets louder than it would be without the guard. */
