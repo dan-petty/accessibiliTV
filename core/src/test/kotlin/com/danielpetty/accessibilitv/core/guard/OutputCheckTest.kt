@@ -11,29 +11,39 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OutputCheckTest {
+    /** How often the last check has turned the volume down as well. */
+    private var timesLowered = 0
+
     /**
      * Plays the tone on a pretend TV whose meter looks at half a second. A tenth of a second of a click is [clickDb] loud, and
-     * starts with a peak.
+     * starts with a peak. The TV itself makes the tone louder by [offDb].
      */
     private fun check(
         volumeBefore: Boolean = true,
         meterAfter: Boolean = false,
         volumeDb: Double = -20.0,
         anywayDb: Double = 0.0,
+        dropDb: Double? = null,
         heard: Boolean = true,
         isLetThrough: Boolean = true,
         offDb: Double = 0.0,
         clicksMs: List<Long> = emptyList(),
         clickDb: Double = OutputCheck.TONE_DB,
     ): OutputCheck {
-        val toneDb = OutputCheck.TONE_DB - volumeDb
-        val check = OutputCheck(toneDb, volumeDb, anywayDb, isLetThrough)
+        val toneDb = OutputCheck.toneFor(volumeDb)
+        val check = OutputCheck(toneDb, volumeDb, anywayDb, isLetThrough, dropDb)
         val powers = ArrayDeque<Double>()
         val peaks = ArrayDeque<Double>()
-        for (ms in 0 until OutputCheck.LENGTH_MS step 50) {
+        timesLowered = 0
+        for (ms in 0 until LONGEST_MS step 50) {
+            val step = check.step(ms) ?: break
             var level = toneDb + offDb + if (volumeBefore) volumeDb else anywayDb
-            if (meterAfter) level += check.step(ms)!!.trimDb
-            if (!heard) level = -96.0
+            if (meterAfter) level += step.trimDb
+            if (step == OutputCheck.Step.VOLUME_LOWERED) {
+                timesLowered++
+                if (volumeBefore) level -= dropDb!!
+            }
+            level = if (heard) maxOf(level, -96.0) else -96.0
             powers += dbToPower(level) + clicksMs.count { ms - it in 0 until 100 } * dbToPower(clickDb)
             peaks += maxOf(level + 3, if (clicksMs.any { ms - it in 0 until 50 }) clickDb + 21 else -96.0)
             if (powers.size > 10) {
@@ -55,6 +65,42 @@ class OutputCheckTest {
                 assertEquals(Shown(place(volumeBefore), meterAfter), shown, "$volumeDb dB, off by $offDb dB")
             }
         }
+    }
+
+    /** Some TVs make quiet sound louder themselves, or take away the bass. */
+    @Test
+    fun `a lower volume tells even where the TV changes the tone itself`() {
+        for (volumeDb in listOf(0.0, -3.0, -10.0, -25.0, -40.0)) for (offDb in listOf(-10.0, -6.0, 0.0, 9.0, 15.0, 20.0)) for (dropDb in listOf(4.0, 6.5, 12.0)) {
+            for (volumeBefore in listOf(true, false)) for (meterAfter in listOf(true, false)) {
+                if (OutputCheck.toneFor(volumeDb) + volumeDb + offDb - 12 <= -94) continue
+                val shown = check(volumeBefore, meterAfter, volumeDb, offDb = offDb, dropDb = dropDb).result()
+                assertEquals(Shown(place(volumeBefore), meterAfter), shown, "$volumeDb dB, then $dropDb dB less, off by $offDb dB")
+            }
+        }
+    }
+
+    @Test
+    fun `the volume only goes down when that can tell something`() {
+        check(dropDb = 6.0)
+        assertEquals((OutputCheck.STEP_MS / 50).toInt(), timesLowered)
+        check()
+        assertEquals(0, timesLowered)
+        check(heard = false, dropDb = 6.0)
+        assertEquals(0, timesLowered, "nothing arrives")
+        check(meterAfter = true, isLetThrough = false, dropDb = 6.0)
+        assertEquals(0, timesLowered, "the limits hide the tone")
+        check(clicksMs = List(20) { it * 200L }, clickDb = -40.0, dropDb = 6.0)
+        assertEquals(0, timesLowered, "somebody walks through the menus")
+    }
+
+    @Test
+    fun `the tone is hardly there in the room`() {
+        for (volumeDb in 0 downTo -80) {
+            val inRoomDb = OutputCheck.toneFor(volumeDb.toDouble()) + volumeDb
+            assertTrue(inRoomDb <= OutputCheck.TONE_DB + maxOf(volumeDb, -18), "$inRoomDb dB at $volumeDb dB")
+            assertTrue(OutputCheck.toneFor(volumeDb.toDouble(), louder = true) + volumeDb <= -40 + maxOf(volumeDb, -18))
+        }
+        assertEquals(-12.0, OutputCheck.toneFor(Double.NEGATIVE_INFINITY, louder = true))
     }
 
     @Test
@@ -92,16 +138,16 @@ class OutputCheckTest {
         assertFalse(check().isFaint)
         assertFalse(check(heard = false, clicksMs = listOf(1_400)).isFaint)
         // The meter still hears this tone, but not what the effect leaves of it.
-        val faint = check(meterAfter = true, offDb = -28.0)
+        val faint = check(meterAfter = true, offDb = -10.0)
         assertNull(faint.result())
         assertTrue(faint.isFaint)
     }
 
     @Test
     fun `a click of a menu does not pass for the tone`() {
-        for (step in OutputCheck.Step.entries) for (into in 0L until OutputCheck.STEP_MS step 50) for (clickDb in -66..-40 step 2) {
-            for (volumeBefore in listOf(false, true)) for (meterAfter in listOf(false, true)) {
-                val found = check(volumeBefore, meterAfter, clicksMs = listOf(step.ordinal * OutputCheck.STEP_MS + into), clickDb = clickDb.toDouble()).result()
+        for (step in OutputCheck.Step.entries) for (into in 0L until OutputCheck.STEP_MS step 50) for (clickDb in -84..-40 step 4) {
+            for (volumeBefore in listOf(false, true)) for (meterAfter in listOf(false, true)) for (dropDb in listOf(null, 5.0)) {
+                val found = check(volumeBefore, meterAfter, dropDb = dropDb, clicksMs = listOf(step.ordinal * OutputCheck.STEP_MS + into), clickDb = clickDb.toDouble()).result()
                 assertTrue(found == null || found == Shown(place(volumeBefore), meterAfter), "$clickDb dB $into ms into $step: $found")
             }
         }
@@ -111,19 +157,29 @@ class OutputCheckTest {
     fun `neither does one click after the other`() {
         val random = Random(3)
         repeat(4_000) {
-            val clicks = generateSequence(random.nextLong(1_000)) { it + random.nextLong(200, 1_500) }.takeWhile { it < OutputCheck.LENGTH_MS }.toList()
-            val found = check(clicksMs = clicks, clickDb = random.nextDouble(-75.0, -40.0)).result()
-            assertTrue(found == null || found == check().result(), "$found with clicks at $clicks")
+            val clicks = generateSequence(random.nextLong(1_000)) { it + random.nextLong(200, 1_500) }.takeWhile { it < LONGEST_MS }.toList()
+            val volumeBefore = random.nextBoolean()
+            val found = check(volumeBefore, dropDb = listOf(null, 5.0).random(random), clicksMs = clicks, clickDb = random.nextDouble(-90.0, -40.0)).result()
+            assertTrue(found == null || found == Shown(place(volumeBefore), meterAfterEffect = false), "$found with clicks at $clicks")
         }
     }
 
     @Test
     fun `a steady hum leaves it open`() {
-        val check = OutputCheck(toneDb = -40.0, volumeDb = -20.0)
-        for (ms in 0 until OutputCheck.LENGTH_MS step 50) {
-            val level = powerToDb(dbToPower(-60.0 + check.step(ms)!!.trimDb) + dbToPower(-62.0))
-            check.add(ms, level, level + 4)
+        for (dropDb in listOf(null, 5.0)) for (trimmed in listOf(true, false)) {
+            val check = OutputCheck(toneDb = -40.0, volumeDb = -20.0, isLetThrough = true, dropDb = dropDb)
+            for (ms in 0 until LONGEST_MS step 50) {
+                val step = check.step(ms) ?: break
+                val lower = if (step == OutputCheck.Step.VOLUME_LOWERED) 5.0 else 0.0
+                val level = powerToDb(dbToPower(-60.0 - lower + if (trimmed) step.trimDb else 0.0) + dbToPower(-62.0))
+                check.add(ms, level, level + 4)
+            }
+            val found = check.result()
+            assertTrue(found == null || dropDb == null && found == Shown(VolumePlace.BEFORE_EFFECT, meterAfterEffect = false), "$found")
         }
-        assertNull(check.result())
+    }
+
+    private companion object {
+        val LONGEST_MS = OutputCheck.STEP_MS * OutputCheck.Step.entries.size
     }
 }

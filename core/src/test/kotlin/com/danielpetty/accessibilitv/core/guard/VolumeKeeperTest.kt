@@ -11,16 +11,13 @@ class VolumeKeeperTest {
     private val twoPerStep = { step: Int -> (step - 30) * 2.0 }
 
     @Test
-    fun `it lowers by the asked amount and comes back step by step`() {
+    fun `it lowers by the asked amount and goes back to where it was`() {
         val keeper = VolumeKeeper()
         assertEquals(12, keeper.lower(15, byDb = 6.0, twoPerStep))
         assertTrue(keeper.isLowered)
-        assertEquals(13, keeper.raise(12, 10_000))
-        assertNull(keeper.raise(13, 10_100), "not all at once")
-        assertEquals(14, keeper.raise(13, 10_400))
-        assertEquals(15, keeper.raise(14, 10_800))
+        assertEquals(15, keeper.giveBack(12))
         assertFalse(keeper.isLowered)
-        assertNull(keeper.raise(15, 20_000), "never past the level the person chose")
+        assertNull(keeper.giveBack(15), "never past the level the person chose")
     }
 
     @Test
@@ -28,7 +25,7 @@ class VolumeKeeperTest {
         val keeper = VolumeKeeper()
         keeper.lower(15, byDb = 6.0, twoPerStep)
         assertTrue(keeper.changedByPerson(8))
-        assertNull(keeper.raise(8, 10_000))
+        assertNull(keeper.giveBack(8))
         assertFalse(keeper.isLowered)
     }
 
@@ -46,10 +43,9 @@ class VolumeKeeperTest {
         keeper.lower(15, byDb = 6.0, twoPerStep)
         assertFalse(keeper.changedByPerson(0))
         assertNull(keeper.lower(0, byDb = 6.0, twoPerStep))
-        assertNull(keeper.raise(0, 10_000))
         assertNull(keeper.giveBack(0))
         assertEquals(LoweredVolume(15, 12), keeper.lowered)
-        assertEquals(13, keeper.raise(12, 20_000))
+        assertEquals(15, keeper.giveBack(12))
     }
 
     @Test
@@ -57,7 +53,7 @@ class VolumeKeeperTest {
         val keeper = VolumeKeeper()
         assertEquals(1, keeper.lower(3, byDb = 6.0, twoPerStep))
         assertTrue(keeper.changedByPerson(0))
-        assertNull(keeper.raise(1, 10_000), "whoever then goes up to 1 wants 1")
+        assertNull(keeper.giveBack(1), "whoever then goes up to 1 wants 1")
     }
 
     @Test
@@ -82,12 +78,10 @@ class VolumeKeeperTest {
             val keeper = VolumeKeeper()
             var volume = random.nextInt(0, 31)
             var choice = volume
-            var now = 0L
             repeat(200) {
-                now += random.nextLong(0, 600)
                 val asked = when (random.nextInt(3)) {
                     0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep)
-                    1 -> keeper.raise(volume, now)
+                    1 -> keeper.giveBack(volume)
                     else -> {
                         // Android only reports a change when the step really is another one, and 0 can also mean "mute".
                         val pressed = random.nextInt(1, 31)

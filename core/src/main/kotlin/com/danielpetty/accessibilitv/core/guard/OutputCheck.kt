@@ -27,8 +27,10 @@ data class OutputTraits(
 
 /**
  * Finds out how a sound output behaves, with a quiet steady tone that this app plays itself. The effect turns the tone down
- * for a moment, and the meter shows whether it hears that. How loud the tone arrives tells where the volume is applied. The
- * volume itself stays as it is, because some soundbars take every change of it for a key press.
+ * for a moment, and the meter shows whether it hears that. How loud the tone arrives tells where the volume is applied.
+ *
+ * Some TVs change the level of everything themselves, which can look the same. So at the end the volume goes down a little
+ * as well, except where that would do harm: some soundbars take every change of it for a key press.
  *
  * The menus of the TV click, and such a click is louder than the tone. But its peak lies far above its average, and that
  * of a steady tone does not. The rest only counts when there is enough of it, when it is steady, and when it is about as
@@ -43,8 +45,10 @@ class OutputCheck(
     private val anywayDb: Double = 0.0,
     /** The limits let the tone through. Otherwise a meter behind them may not hear how loud it was. */
     private val isLetThrough: Boolean = false,
+    /** How much further down the volume goes at the end. Null when it stays as it is. */
+    private val dropDb: Double? = null,
 ) {
-    enum class Step(val trimDb: Double) { PLAIN(0.0), TRIMMED(TRIM_DB), PLAIN_AGAIN(0.0) }
+    enum class Step(val trimDb: Double) { PLAIN(0.0), TRIMMED(TRIM_DB), PLAIN_AGAIN(0.0), VOLUME_LOWERED(0.0) }
 
     data class Shown(
         /** Null when the tone cannot tell. Close to full volume it is equally loud in both cases. */
@@ -55,7 +59,11 @@ class OutputCheck(
 
     private val readings = Step.entries.associateWith { mutableListOf<Double?>() }
 
-    fun step(elapsedMs: Long): Step? = Step.entries.getOrNull((elapsedMs / STEP_MS).toInt())
+    /** What the check does now, or null when it is over. */
+    fun step(elapsedMs: Long): Step? = Step.entries.getOrNull((elapsedMs / STEP_MS).toInt()).takeIf { it != Step.VOLUME_LOWERED || canTellMore() }
+
+    /** Whether a lower volume can still show something. Not when the readings make no sense so far, or when the limits hide the tone. */
+    private fun canTellMore() = dropDb != null && meterAfterEffect().let { it == false || it == true && isLetThrough }
 
     /**
      * Adds what the meter shows. The start of each step is left out, because sound takes a moment to get through and the
@@ -66,25 +74,48 @@ class OutputCheck(
         step(elapsedMs)?.let { readings.getValue(it) += rmsDb.takeIf { peakDb - rmsDb <= MOST_PEAK_DB } }
     }
 
-    /** What the readings say, or null when they do not fit together. */
+    /** What the readings say so far, or null when they do not fit together. */
     fun result(): Shown? {
-        val (plain, trimmed, again) = Step.entries.map { level(it) ?: return null }
-        if (abs(plain - again) > STEADY_DB) return null
-        val meterAfterEffect = when {
-            abs(plain - trimmed + TRIM_DB) <= STEADY_DB -> true
-            abs(plain - trimmed) <= STEADY_DB -> false
-            else -> return null
+        val after = meterAfterEffect() ?: return null
+        val volumePlace = when {
+            after && !isLetThrough -> null
+            dropDb != null && readings.getValue(Step.VOLUME_LOWERED).isNotEmpty() -> placeByDrop(dropDb) ?: return null
+            anywayDb - volumeDb < CLEAR_DB -> null
+            else -> placeByLevel() ?: return null
         }
-        val apartDb = anywayDb - volumeDb
-        if (apartDb < CLEAR_DB || meterAfterEffect && !isLetThrough) return Shown(null, meterAfterEffect)
+        return Shown(volumePlace, after)
+    }
+
+    private fun meterAfterEffect(): Boolean? {
+        val isSteady = quieterBy(Step.PLAIN, Step.PLAIN_AGAIN, 0.0) == true
+        return if (isSteady) quieterBy(Step.PLAIN, Step.TRIMMED, -TRIM_DB) else null
+    }
+
+    private fun placeByDrop(dropDb: Double) = when (quieterBy(Step.PLAIN_AGAIN, Step.VOLUME_LOWERED, dropDb)) {
+        true -> VolumePlace.BEFORE_EFFECT
+        false -> VolumePlace.AFTER_EFFECT
+        null -> null
+    }
+
+    private fun placeByLevel(): VolumePlace? {
+        val quieterDb = minOf(level(Step.PLAIN) ?: return null, level(Step.PLAIN_AGAIN) ?: return null) - toneDb
         // Something else in the TV may change the tone a little. That does not matter while only one of both is near.
-        val nearDb = max(STEADY_DB, apartDb / 4)
-        val volumePlace = when (minOf(plain, again) - toneDb) {
+        val nearDb = max(STEADY_DB, (anywayDb - volumeDb) / 4)
+        return when (quieterDb) {
             in volumeDb - nearDb..volumeDb + nearDb -> VolumePlace.BEFORE_EFFECT
             in anywayDb - nearDb..nearDb -> VolumePlace.AFTER_EFFECT
-            else -> return null
+            else -> null
         }
-        return Shown(volumePlace, meterAfterEffect)
+    }
+
+    /** Whether the tone was quieter in [second] than in [first] by this much. Null when it was neither that nor as loud as before. */
+    private fun quieterBy(first: Step, second: Step, expectedDb: Double): Boolean? {
+        val byDb = (level(first) ?: return null) - (level(second) ?: return null)
+        return when {
+            abs(byDb - expectedDb) <= STEADY_DB -> true
+            abs(byDb) <= STEADY_DB -> false
+            else -> null
+        }
     }
 
     /** So little of the tone has arrived, if anything, that the meter may lose it when the effect turns it down as well. */
@@ -111,8 +142,21 @@ class OutputCheck(
         /** The volume has to take away this much. Otherwise nobody can tell whether it is applied before the effect or after it. */
         const val CLEAR_DB = 4.0
 
-        /** How loud the tone is at full volume, in dB relative to full scale. Hardly anyone hears that in a room. */
+        /** The quietest tone, in dB relative to full scale. It is far below any speech. */
         const val TONE_DB = -60.0
-        val LENGTH_MS = STEP_MS * Step.entries.size
+
+        /** What the meter needs to hear, with something to spare for the moments when effect or volume turn the tone down. */
+        private const val HEARD_DB = -78.0
+        private const val LOUDER_DB = 20.0
+        private const val LOUDEST_TONE_DB = -12.0
+
+        /**
+         * How loud the tone has to start out when Android may turn it down by [volumeDb] before it reaches the meter. Some TVs
+         * take away even more on the way. Then the next one has to be [louder].
+         */
+        fun toneFor(volumeDb: Double, louder: Boolean = false): Double {
+            val moreDb = if (louder) LOUDER_DB else 0.0
+            return (HEARD_DB + moreDb - volumeDb).coerceIn(TONE_DB + moreDb, LOUDEST_TONE_DB)
+        }
     }
 }

@@ -21,7 +21,6 @@ class VolumeKeeper(
 ) {
     private var chosen = leftOver?.from ?: 0
     private var ours: Int? = leftOver?.to
-    private var lastStepMs = 0L
 
     /** True while the volume is lower than the person chose because of this class. */
     val isLowered: Boolean get() = ours != null
@@ -49,34 +48,11 @@ class VolumeKeeper(
         return true
     }
 
-    /** Brings the volume back one step at a time. Returns the step to set now, or null when there is nothing to do yet. */
-    fun raise(current: Int, nowMs: Long): Int? {
-        val expected = ours ?: return null
-        if (current == 0) return null
-        if (current != expected) {
-            ours = null
-            return null
-        }
-        if (expected >= chosen) {
-            ours = null
-            return null
-        }
-        if (nowMs - lastStepMs < STEP_MS) return null
-        lastStepMs = nowMs
-        val next = expected + 1
-        ours = next.takeIf { it < chosen }
-        return next
-    }
-
     /** Ends the arrangement. Returns the step the person chose, if the volume has to go back to it. A muted TV has to wait. */
     fun giveBack(current: Int): Int? = if (current == 0) null else chosen.takeIf { ours == current }.also { ours = null }
 
     /** The TV did not take the change. */
     fun forget() {
         ours = null
-    }
-
-    private companion object {
-        const val STEP_MS = 400L
     }
 }

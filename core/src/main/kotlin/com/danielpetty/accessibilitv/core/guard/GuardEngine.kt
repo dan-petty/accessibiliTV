@@ -97,9 +97,6 @@ class GuardEngine(
     /** Apps in which the person has turned the TV back up, and when. That is their wish for today, and not for ever. */
     private val turnedUpMs = mutableMapOf<String?, Long>()
 
-    /** The step that the guard has just gone back up to. */
-    private var raisedTo: Int? = null
-
     /** How loud the TV was before it was turned down, and when. Soon going back up to there says nothing about the voices in what plays. */
     private var turnedDownFromDb = Double.NEGATIVE_INFINITY
     private var turnedDownAtMs = 0L
@@ -129,6 +126,8 @@ class GuardEngine(
 
     /** Outputs on which the checks do without any change of the volume, because another number came back once. */
     private val leftAlone = mutableSetOf<String>()
+
+    /** The step at the last look, or the one that the guard has set since. */
     private var seenStep: Int? = null
     private var steppedMs = 0L
 
@@ -174,11 +173,17 @@ class GuardEngine(
         val startMs: Long,
         val generation: Int,
         val step: Int,
+        /** Where the volume goes at the end of the check. Null when it stays as it is. */
+        val lowerStep: Int?,
         /** Android refused to change the volume when the check began. */
         val isVolumeTaken: Boolean,
         /** How loud the tone is where the limits have to let it through, and null where they stay as they are. */
         val letThroughDb: Double?,
-    )
+    ) {
+        /** The step that this class set last. Any other one is the doing of a person or of the TV. */
+        var expected = step
+        val isLowered get() = expected != step
+    }
 
     private class TurnedDown(val from: Int, val to: Int, val atMs: Long)
 
@@ -319,7 +324,7 @@ class GuardEngine(
     /** Puts everything back and lets go. The TV sounds as if the guard had never been there. */
     fun stop() {
         endOutputCheck()
-        keeper.giveBack(volume.step)?.let(volume::set)
+        keeper.giveBack(volume.step)?.let(::setVolume)
         // On a TV that is muted the note stays, for the next time the guard starts.
         rememberLowered()
         keep { it.copy(gains = gains.toMap()) }
@@ -333,7 +338,9 @@ class GuardEngine(
 
     private fun noticeChanges(tv: TvState, nowMs: Long) {
         if (tv.output != output) {
-            endOutputCheck()
+            // What the check has lowered is on the old output now. It comes back when that one is in use again.
+            if (outputCheck != null) tone.stop()
+            outputCheck = null
             soundCheck = null
             outputCheckTries = 0
             faintChecks = 0
@@ -588,7 +595,6 @@ class GuardEngine(
         val heardDb = volumeInRoomDb(step) + needlessDb
         val lower = (step downTo 1).firstOrNull { volumeInRoomDb(it) <= heardDb } ?: 1
         val isLower = !isSoundbar && !keeper.isLowered && turnDown(output.orEmpty(), step, lower)
-        if (isLower) seenStep = lower
         needlessFadeDb = if (isLower) QUICK_FADE_DB else SLOW_FADE_DB
     }
 
@@ -602,22 +608,60 @@ class GuardEngine(
         needlessDb = minOf(0.0, needlessDb + needlessFadeDb)
     }
 
+    /** Sets the volume. The next look does not take that for somebody's choice. */
+    private fun setVolume(step: Int) {
+        val last = seenStep
+        volume.set(step)
+        val now = volume.step
+        seenStep = now
+        volumeMoved(last, now)
+    }
+
     /** Turns the TV down from [step] to [lower]. False when it does not take that, as far as that shows at once. */
     private fun turnDown(output: String, step: Int, lower: Int): Boolean {
         if (output in stubborn) return false
-        volume.set(lower)
+        setVolume(lower)
         turnedDown = TurnedDown(step, lower, tickMs)
-        return volume.step == lower
+        return seenStep == lower
+    }
+
+    /**
+     * Takes in that the volume has moved from the step [last] to [step], whoever did that. Returns by how many dB the TV is
+     * now louder than it was lately.
+     */
+    private fun volumeMoved(last: Int?, step: Int): Double {
+        if (step == last) return 0.0
+        steppedMs = tickMs
+        // Only sound that is turned down shows where that happens.
+        if (output !in saidAhead) finder.askAgain(tickMs)
+        if (last == null || last > step) {
+            // The meter goes on hearing what was louder, and sound that moves to another output takes its time.
+            tooLoudSteps = 0
+            tooLoudFromMs = maxOf(tooLoudFromMs, tickMs + if (last == null) MOVED_MS else GONE_MS)
+        }
+        if (last == null) return 0.0
+        if (tickMs - turnedDownAtMs > SOON_BACK_MS) turnedDownFromDb = Double.NEGATIVE_INFINITY
+        if (last > step) {
+            turnedDownFromDb = maxOf(turnedDownFromDb, volumeInRoomDb(last))
+            turnedDownAtMs = tickMs
+            return 0.0
+        }
+        val louderDb = volumeInRoomDb(step) - maxOf(volumeInRoomDb(last), turnedDownFromDb)
+        if (louderDb >= 0) turnedDownFromDb = Double.NEGATIVE_INFINITY
+        return maxOf(0.0, louderDb)
     }
 
     /**
      * Some soundbars and receivers put their own number back a moment after the guard has set another one, or one a little
-     * below when they took that for a key press. Nobody with a remote control gets that far at once, unless it is a single step.
+     * below when they took that for a key press. Nobody with a remote control gets that far at once, unless it is a single
+     * step. With a soundbar that can be either, but both times it is right to go back to where the volume was. A number
+     * below the one that was asked for is always taken for a person, who finds even that too loud.
      */
-    private fun isPutBack(step: Int, last: Int?, tv: TvState, nowMs: Long): Boolean {
-        val asked = turnedDown ?: return false
-        if (last != asked.to || step <= last || step > asked.from || nowMs - asked.atMs >= ANSWER_MS) return false
-        return step - asked.to >= asked.from - step && (tv.soundbar || step > last + 1)
+    private fun isPutBack(asked: TurnedDown, step: Int, last: Int?, tv: TvState, nowMs: Long): Boolean {
+        if (last != asked.to || step <= last || step > asked.from) return false
+        val isClose = step - asked.to >= asked.from - step
+        val elapsed = nowMs - asked.atMs
+        return if (tv.soundbar) elapsed < ANSWER_MS || isClose && elapsed < LATE_ANSWER_MS else isClose && step > last + 1 && elapsed < ANSWER_MS
     }
 
     /** Whether Android refuses to change the volume. That is just a quick look, and [step] is back at once. */
@@ -631,39 +675,25 @@ class GuardEngine(
     private fun noticeVolume(step: Int, tv: TvState, nowMs: Long) {
         val last = seenStep
         seenStep = step
-        if (step != last) {
-            steppedMs = nowMs
-            // Only sound that is turned down shows where that happens.
-            if (tv.output !in saidAhead) finder.askAgain(nowMs)
-        }
-        if (last == null || last > step) {
-            // The meter goes on hearing what was louder, and sound that moves to another output takes its time.
-            tooLoudSteps = 0
-            tooLoudFromMs = maxOf(tooLoudFromMs, nowMs + if (last == null) MOVED_MS else GONE_MS)
-        }
-        if (isPutBack(step, last, tv, nowMs)) {
+        val louderDb = volumeMoved(last, step)
+        // The check that is running sees that as well.
+        if (outputCheck.let { it != null && it.isLowered && step == it.step }) return
+        val asked = turnedDown
+        if (asked != null && isPutBack(asked, step, last, tv, nowMs)) {
             // That was nobody's choice, and it would be the same next time.
             stubborn += tv.output
+            turnedDown = null
             keeper.forget()
             rememberLowered()
             if (needlessDb < 0) needlessFadeDb = SLOW_FADE_DB
+            // To such a soundbar it was one key press, whatever the number. One in the other direction takes that back.
+            if (tv.soundbar && step < asked.from) setVolume(asked.from)
             return
         }
-        if (last != null && last > step && step != keeper.lowered?.to) noticeReaction(nowMs)
-        // Neither what the guard does itself nor the key "mute" says how loud somebody wants it.
-        val isChosen = last != null && last != step && last != 0 && step != 0 && step != raisedTo && step != keeper.lowered?.to
-        if (nowMs - turnedDownAtMs > SOON_BACK_MS) turnedDownFromDb = Double.NEGATIVE_INFINITY
-        if (last != null && last > step) {
-            turnedDownFromDb = maxOf(turnedDownFromDb, volumeInRoomDb(last))
-            turnedDownAtMs = nowMs
-        }
-        if (last != null && last < step) {
-            val from = maxOf(volumeInRoomDb(last), turnedDownFromDb)
-            val now = volumeInRoomDb(step)
-            if (isChosen && now > from) controller.turnedUp(now - from)
-            if (now >= from) turnedDownFromDb = Double.NEGATIVE_INFINITY
-            raisedTo = null
-        }
+        if (last != null && last > step) noticeReaction(nowMs)
+        // The key "mute" does not say how loud somebody wants it.
+        val isChosen = last != null && last != step && last != 0 && step != 0
+        if (isChosen && louderDb > 0) controller.turnedUp(louderDb)
         if (isChosen && isHeard(tv)) {
             // That is a choice by ear.
             listenedSteps = maxOf(listenedSteps, LISTENED_STEPS)
@@ -778,6 +808,8 @@ class GuardEngine(
             val now = volume.step
             val lower = keeper.lower(now, protection.lowerUnprotectedDb, ::volumeInRoomDb) ?: return
             if (!turnDown(tv.output, now, lower)) {
+                // The soundbar may have heard a key press all the same, so once is enough.
+                if (tv.soundbar) stubborn += tv.output
                 keeper.forget()
                 settled = true
             }
@@ -789,17 +821,20 @@ class GuardEngine(
         }
     }
 
+    /**
+     * The volume goes back the way it came: at once. To some soundbars, each change is one key press, so with many small ones
+     * they would end up louder than before. The effect hides the jump.
+     */
     private fun raiseVolume(step: Int, nowMs: Long) {
+        val goal = keeper.lowered?.from ?: return
         if (step == 0) return
-        val rise = volumeInRoomDb(step + 1) - volumeInRoomDb(step)
+        val rise = volumeInRoomDb(goal) - volumeInRoomDb(step)
         val since = cushionedAtMs
-        if (since == null && effectWorks && rise > SMALL_RISE_DB) {
+        if (since == null && effectWorks && rise > 0) {
             cushion -= rise
             cushionedAtMs = nowMs
         } else if (since == null || nowMs - since >= ARRIVE_MS) {
-            val next = keeper.raise(step, nowMs) ?: return
-            raisedTo = next
-            volume.set(next)
+            keeper.giveBack(step)?.let(::setVolume)
             cushionedAtMs = null
         }
     }
@@ -832,39 +867,57 @@ class GuardEngine(
             if (tv.playing) outputCheckTries = 0
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             // Below step 1 there is only silence.
-            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && step > if (canRefuse(tv)) 1 else 0
+            val hasRoom = if (canRefuse(tv)) step > 1 && !keeper.isLowered else step > 0
+            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && hasRoom
             if (idle && ready && tv.output !in checkedOutputs && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, tv, nowMs)
             return 0.0
         }
         val elapsed = nowMs - running.startMs
         val part = running.check.step(elapsed)
+        val wantsLower = part == OutputCheck.Step.VOLUME_LOWERED && !running.isLowered
         // Someone who starts a film or presses a key comes first. The check can wait, and does not lose a try.
-        val interrupted = tv.playing || !tv.awake || step != running.step
+        val interrupted = tv.playing || !tv.awake || step != running.expected
         if (interrupted) outputCheckTries--
-        // It may just as well be the answer to the quick look at the start.
-        if (step != running.step && elapsed < ANSWER_MS && canRefuse(tv)) leftAlone += tv.output
-        val disturbed = interrupted || generation != running.generation || part == null && !effect.answers()
-        if (disturbed || part == null) {
+        // It may just as well be the answer to the quick look at the start or to the lower volume at the end.
+        if (step != running.expected && (elapsed < ANSWER_MS || running.isLowered) && canRefuse(tv)) leftAlone += tv.output
+        val isOver = part == null || wantsLower && tellsNothingNew(running, tv.output)
+        val disturbed = interrupted || generation != running.generation || isOver && !effect.answers()
+        if (disturbed || isOver) {
             endOutputCheck()
             if (!tv.playing) idleSinceMs = nowMs
-            if (!disturbed) finding(running, tv.output, nowMs)?.let { judgeBy(it, tv.output, step) }
+            if (!disturbed) finding(running, tv.output, nowMs)?.let { judgeBy(it, tv.output, running.step) }
             return 0.0
         }
+        if (wantsLower) lowerFor(running)
         level?.let { running.check.add(elapsed, it, meter.peakDb) }
         return part.trimDb
     }
 
+    /** What the [check] has shown so far about [output], or null when that does not fit together. */
+    private fun shownBy(check: RunningOutputCheck, output: String): OutputTraits? =
+        check.check.result()?.let { traitsOf(output).with(it, check.isVolumeTaken && output !in movingVolumes).where(saidAhead[output]) }
+
+    /** Then there is no need to change the volume as well. */
+    private fun tellsNothingNew(check: RunningOutputCheck, output: String) = shownBy(check, output).let { it != null && it.heard && (it == shownBefore || output in saidAhead) }
+
+    /** For the last part of the [check]. The note is for the next guard, in case this one dies in the middle of it. */
+    private fun lowerFor(check: RunningOutputCheck) {
+        val lower = check.lowerStep ?: return
+        rememberLowered(LoweredVolume(check.step, lower))
+        setVolume(lower)
+        check.expected = lower
+    }
+
     /** What a complete check has brought to light, or null when it takes another one to be sure. */
     private fun finding(done: RunningOutputCheck, output: String, nowMs: Long): OutputTraits? {
-        val shown = done.check.result()
-        if (shown == null) {
+        val found = shownBy(done, output)
+        if (found == null) {
             if (done.check.isFaint) faintChecks++
             // Effect and meter may sit on the wrong output, and this is the best moment to build them again: nothing plays.
             buildAgain(nowMs)
             return null
         }
-        hidesTone = shown.meterAfterEffect
-        val found = traitsOf(output).with(shown, done.isVolumeTaken && output !in movingVolumes).where(saidAhead[output])
+        hidesTone = found.meterAfterEffect
         val isSure = found == shownBefore
         shownBefore = found
         if (isSure) checkedOutputs += output
@@ -886,21 +939,29 @@ class GuardEngine(
         outputCheckTries++
         val volumeDb = volume.dbOf(step)
         val isTaken = canRefuse(tv) && refusesChange(step)
-        val toneDb = when {
-            isTaken -> OutputCheck.TONE_DB
-            // Nobody knows how loud this is in the room. When hardly anything arrives, Android turns the tone down first.
-            tv.soundbar || tv.output in leftAlone -> if (faintChecks < SURELY_FAINT) OutputCheck.TONE_DB else LOUDER_TONE_DB
-            // Where Android turns the tone down, it starts out louder by as much, so that it is as faint in the room.
-            else -> minOf(LOUDEST_TONE_DB, OutputCheck.TONE_DB - volumeDb)
-        }
-        val check = OutputCheck(toneDb, volumeDb, volume.dbAnyway(step), isLetThrough = hidesTone)
-        outputCheck = RunningOutputCheck(check, nowMs, generation, step, isTaken, toneDb.takeIf { hidesTone })
+        // Android's own number does not say how loud the tone is in the room there, so it starts out as quiet as it can.
+        val isElsewhere = isTaken || tv.soundbar || tv.output in leftAlone
+        val toneDb = OutputCheck.toneFor(if (isElsewhere) 0.0 else volumeDb, louder = !isTaken && faintChecks >= SURELY_FAINT)
+        val lower = lowerStep(step).takeIf { canRefuse(tv) && !isTaken }
+        val check = OutputCheck(toneDb, volumeDb, volume.dbAnyway(step), isLetThrough = hidesTone, dropDb = lower?.let { volumeDb - volume.dbOf(it) })
+        outputCheck = RunningOutputCheck(check, nowMs, generation, step, lower, isTaken, toneDb.takeIf { hidesTone })
         tone.start(toneDb)
     }
 
+    /** The next step below [step] that makes a clear difference. Null when that is too low to tell, or Android helps only there. */
+    private fun lowerStep(step: Int): Int? = (step - 1 downTo 1).firstOrNull { volume.dbOf(step) - volume.dbOf(it) >= OutputCheck.CLEAR_DB }?.takeIf { volume.dbAnyway(it) == volume.dbAnyway(step) }
+
+    /** The volume goes back to what it was, unless somebody has changed it in the meantime. */
     private fun endOutputCheck() {
-        if (outputCheck != null) tone.stop()
+        val running = outputCheck ?: return
         outputCheck = null
+        tone.stop()
+        if (!running.isLowered) return
+        val step = volume.step
+        // Somebody has muted the TV. The step comes back when the sound does.
+        if (step == 0) keeper = VolumeKeeper(memory.loweredVolumes[device])
+        if (step == running.expected) setVolume(running.step)
+        rememberLowered()
     }
 
     // ---- Memory
@@ -938,14 +999,9 @@ class GuardEngine(
         const val TODAY_MS = 12 * 3_600_000L
         const val IDLE_MS = 5_000L
         const val OUTPUT_CHECK_TRIES = 5
-        const val LOUDEST_TONE_DB = -12.0
-
-        /** As loud as the tone gets where nobody knows how loud it is in the room. */
-        const val LOUDER_TONE_DB = -40.0
 
         /** After a check that fails, effect and meter are built again. If the next one hears no more than that, it was not their fault. */
         const val SURELY_FAINT = 2
-        const val SMALL_RISE_DB = 3.0
         const val NOTICEABLE_DB = 1.0
 
         /** After this long, a new volume has reached the sound for certain. */
@@ -977,16 +1033,17 @@ class GuardEngine(
         /** A loud scene or a phone call is over by then. Whoever has not turned the TV back up is used to it. */
         const val SOON_BACK_MS = 600_000L
 
-        /** A new setting has reached the sound after this long. */
-        const val ARRIVE_MS = 150L
+        /** A new setting has reached the ears after this long. Wireless headphones hear a new volume sooner than new sound. */
+        const val ARRIVE_MS = 400L
         const val CUSHION_FADE_DB = 0.3
         const val NEEDLESS_FADE_DB = 0.3
 
         /** Only until a new volume has reached the headphones. */
         const val QUICK_FADE_DB = 1.0
 
-        /** A soundbar has put its own number back by then if it does that at all. */
+        /** A soundbar has put its own number back by then if it does that at all, and the slowest ones a little later. */
         const val ANSWER_MS = 1_000L
+        const val LATE_ANSWER_MS = 3_000L
 
         /** One decibel a second. */
         const val SLOW_FADE_DB = 0.05

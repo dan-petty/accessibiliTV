@@ -54,7 +54,7 @@ class SoundbarTest {
         }
     }
 
-    /** Nobody can say whether that helps, so the guard tries. A soundbar that takes numbers does get quieter. */
+    /** Nobody can say whether that helps, so the guard tries. Most soundbars get quieter by one notch, or not at all. */
     @Test
     fun `an app that goes past the protection turns a soundbar down once, or not at all`() = each { soundbar, steps, step ->
         val tv = tv(soundbar, steps, step)
@@ -69,7 +69,7 @@ class SoundbarTest {
                 when (soundbar) {
                     // A single step down is what was asked for when there are only a few.
                     Soundbar.GETS_A_KEY -> assertTrue(!isLowered || steps < 100 && tv.soundbarStep == step - 1)
-                    Soundbar.HEARS_NOTHING -> assertEquals(step > 1, isLowered)
+                    Soundbar.HEARS_NOTHING, Soundbar.GETS_A_KEY_AND_SAYS_NOTHING -> assertEquals(step > 1, isLowered)
                     Soundbar.SHOWS_ITS_NUMBER -> assertFalse(isLowered)
                 }
                 if (isLowered) assertTrue(tv.status.isLoweringDoubtful)
@@ -77,13 +77,55 @@ class SoundbarTest {
             tv.soundDb = null
             tv.run(20.0)
         }
-        assertTrue(tv.soundbarStep >= step - 1, "$soundbar went from $step to ${tv.soundbarStep} of $steps")
         tv.bypasses = false
         tv.app = "news"
         tv.soundDb = speechDb
         tv.run(60.0)
         assertFalse(tv.status.volumeLowered)
-        if (soundbar != Soundbar.GETS_A_KEY) assertEquals(step, tv.step)
+        assertEquals(step, tv.step)
+        assertEquals(step, tv.soundbarStep, "$soundbar with $steps steps")
+    }
+
+    /** Some move by several of the TV's steps with each key press, and some take their time to say where they are. */
+    @Test
+    fun `evening after evening, a soundbar ends up where it was`() {
+        for ((notch, ms) in listOf(1 to 50L, 1 to 300L, 1 to 2_500L, 2 to 900L, 5 to 300L)) each { soundbar, steps, step ->
+            if (steps / notch < 15 || step % notch != 0) return@each
+            val tv = tv(soundbar, steps, step).apply {
+                soundbarNotch = notch
+                soundbarMs = ms
+            }
+            tv.run(40.0)
+            repeat(3) {
+                tv.app = "film"
+                tv.bypasses = true
+                tv.soundDb = speechDb
+                tv.run(60.0) { assertTrue(tv.soundbarStep >= step - notch) }
+                tv.app = "news"
+                tv.bypasses = false
+                tv.run(30.0)
+                tv.soundDb = null
+                tv.run(20.0)
+                assertEquals(step, tv.soundbarStep, "$soundbar with $steps steps, $notch at once, answers after $ms ms")
+                tv.restartGuard()
+            }
+        }
+    }
+
+    /** Whoever finds the TV too loud must never get it louder. */
+    @Test
+    fun `volume down stays down`() = each { soundbar, steps, step ->
+        for (afterMs in listOf(100, 400, 800, 1_500, 5_000)) {
+            val tv = tv(soundbar, steps, step)
+            tv.run(40.0)
+            tv.bypasses = true
+            tv.soundDb = speechDb
+            while (tv.timesSet == 0 && tv.nowMs < 60_000) tv.run(0.05)
+            tv.run(afterMs / 1000.0)
+            tv.pressDown()
+            tv.run(60.0)
+            assertTrue(tv.soundbarStep < step, "$soundbar with $steps steps, pressed $afterMs ms after the guard")
+        }
     }
 
     @Test
@@ -121,33 +163,31 @@ class SoundbarTest {
         assertEquals(0, tv.timesSet)
     }
 
-    /** The checks in [FakeTv.run] have to hold all the time: nothing ever gets louder than the person wants it. */
+    /** The checks in [FakeTv.run] have to hold all the time: nothing ever gets louder than it would be without the guard. */
     @Test
     fun `whatever happens, a soundbar stays about as loud as the person wants it`() {
-        for (seed in 0 until 200) {
+        for (seed in 0 until 300) {
             val random = Random(seed)
             val steps = listOf(15, 25, 100).random(random)
             val tv = tv(Soundbar.entries.random(random), steps, random.nextInt(2, steps + 1), listOf(behind, VolumePlace.BEFORE_EFFECT).random(random))
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.reports = random.nextBoolean()
-            var starts = 1
             repeat(40) {
-                when (random.nextInt(12)) {
+                when (random.nextInt(13)) {
                     0, 1 -> tv.soundDb = null
                     2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4, 5 -> tv.bypasses = !tv.bypasses
                     6 -> tv.app = listOf("film", "clips", "news").random(random)
-                    7 -> tv.choose(random.nextInt(1, steps + 1))
+                    // With a remote control, nobody gets to a certain number while the soundbar still answers the guard.
+                    7 -> if (tv.nowMs - tv.setAtMs > 3_000) tv.choose(random.nextInt(1, steps + 1))
                     8 -> tv.pressUp()
-                    9 -> tv.pressMute()
-                    10 -> tv.killEffect()
-                    11 -> {
-                        starts++
-                        tv.restartGuard()
-                    }
+                    9 -> tv.pressDown()
+                    10 -> tv.pressMute()
+                    11 -> tv.killEffect()
+                    12 -> tv.restartGuard()
                 }
                 tv.run(listOf(random.nextDouble(0.05, 1.5), random.nextDouble(1.0, 30.0)).random(random))
-                assertTrue(tv.soundbarStep >= tv.chosen - starts, "seed $seed, ${tv.soundbar}: the person chose ${tv.chosen}, and it is at ${tv.soundbarStep} after $starts starts")
+                assertTrue(tv.soundbarStep >= tv.settledOnSoundbar - 1, "seed $seed, ${tv.soundbar}: the person left it at ${tv.settledOnSoundbar}, and it is at ${tv.soundbarStep}")
             }
         }
     }

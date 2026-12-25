@@ -24,6 +24,9 @@ enum class Soundbar {
     /** Android presses "volume up" or "volume down" once, and then shows the number of the soundbar again. So it is up to Android 12L. */
     GETS_A_KEY,
 
+    /** The same, but this one never says how loud it is, and Android does not ask. So the number stays as it was set. */
+    GETS_A_KEY_AND_SAYS_NOTHING,
+
     /** The soundbar hears nothing of it, and Android does not notice. So it is on Android 14. */
     HEARS_NOTHING,
 
@@ -85,6 +88,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** What Android turns down at each step although the headphones set the volume themselves. */
     var dbAnyway: (Int) -> Double = { 0.0 }
 
+    /** What the TV itself adds to sound that has this level when it gets to the effects. Some lift quiet sound, or take away the bass. */
+    var addsDb: (Double) -> Double = { 0.0 }
+
     /** How far the volume turns the sound down ahead of the effect, and how far behind it. */
     private fun aheadDb(step: Int) = when (volumePlace) {
         VolumePlace.BEFORE_EFFECT -> dbOfStep(step)
@@ -102,13 +108,29 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         set(value) {
             field = value
             soundbarStep = step
+            chosenOnSoundbar = step
+            settledOnSoundbar = step
         }
     var soundbarStep = chosenStep
         private set
+
+    /** Where the soundbar would be if there was no guard. Android's own number does not always tell. */
+    var chosenOnSoundbar = chosenStep
+        private set
+
+    /** Where the soundbar was when the person let go of the remote. */
+    var settledOnSoundbar = chosenStep
+        private set
+
+    /** How far one key press takes the soundbar, in the steps of the TV, and how long it takes to show its number. */
+    var soundbarNotch = 1
+    var soundbarMs = 300L
     private var showsNumberAtMs: Long? = null
 
-    /** How often the guard has set the volume. */
+    /** How often the guard has set the volume, and when it did so last. */
     var timesSet = 0
+        private set
+    var setAtMs = -1_000_000L
         private set
 
     /** What becomes of the sound at this step when there is no guard. */
@@ -257,7 +279,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             // Android mutes in its mixer, also where the volume is applied later.
             if (sounds.isEmpty() || meterOn != mixer || muted && volumePlace != VolumePlace.ELSEWHERE) return 0.0 to NOTHING_DB
             val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
-            var level = average + aheadDb(this@FakeTv.step)
+            var level = arrivesDb(average, this@FakeTv.step)
             val held = setting
             if (meterAfterEffect && effectInPlace && held != null) level = min(level + held.inputGainDb, held.limiterThresholdDb) + held.trimDb
             return dbToPower(level) to level + sounds.maxOf { (db, peak) -> db + peak } - average
@@ -279,6 +301,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (!alive) return
             if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")
             timesSet++
+            setAtMs = nowMs
             tellSoundbar(step - this.step)
             if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = step
             if (step == 0) timesMuted++
@@ -287,8 +310,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
         private fun tellSoundbar(change: Int) {
             if (change == 0) return
-            if (soundbar == Soundbar.GETS_A_KEY) soundbarStep = (soundbarStep + change.sign).coerceIn(0, loudestStep)
-            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + SOUNDBAR_MS
+            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) moveSoundbar(change.sign)
+            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + soundbarMs
         }
     }
 
@@ -377,7 +400,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             due.forEach { it.second() }
             if (showsNumberAtMs.let { it != null && nowMs >= it }) {
                 showsNumberAtMs = null
-                steps[device] = soundbarStep
+                if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = soundbarStep
             }
             each()
             val tv = TvState(
@@ -397,7 +420,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
                 val chosen = maxOf(1, chosenSteps.getValue(device))
                 assertTrue(step <= chosen, "the guard turned the volume of $device up to $step, but the person chose $chosen")
             }
-            if (soundbar != null) assertTrue(soundbarStep <= chosen, "the guard turned the soundbar up to $soundbarStep, but the person chose $chosen")
+            if (soundbar != null) assertTrue(soundbarStep <= chosenOnSoundbar, "the guard turned the soundbar up to $soundbarStep, but the person chose $chosenOnSoundbar")
         }
     }
 
@@ -414,6 +437,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         steps[device] = wanted
         soundbarStep = wanted
         chosenSteps[device] = before?.takeIf { (same) -> same == wanted }?.second ?: wanted
+        chosenOnSoundbar = chosen
+        settledOnSoundbar = soundbarStep
     }
 
     /** The key "mute". Android keeps the step and shows 0 in the meantime. */
@@ -427,12 +452,33 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         endedSilence = muted
         muted = false
         if (volumePlace == VolumePlace.ELSEWHERE) return
+        pressOnSoundbar(1)
         // Android counts from its own number, but shows that of the soundbar in the end.
-        soundbarStep = ((if (soundbar != null) soundbarStep else step) + 1).coerceAtMost(loudestStep)
-        steps[device] = soundbarStep
+        steps[device] = if (soundbar == null || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) (step + 1).coerceAtMost(loudestStep) else soundbarStep
         chosenSteps[device] = maxOf(step, chosen)
         beforeZero -= device
     }
+
+    /** The key "volume down". */
+    fun pressDown() {
+        if (muted || volumePlace == VolumePlace.ELSEWHERE) return
+        pressOnSoundbar(-1)
+        steps[device] = if (soundbar == null || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) (step - 1).coerceAtLeast(0) else soundbarStep
+        // For a soundbar that goes its own way, Android's number does not matter.
+        if (soundbar == null) chosenSteps[device] = step
+    }
+
+    private fun pressOnSoundbar(presses: Int) {
+        moveSoundbar(presses)
+        chosenOnSoundbar = notchFrom(chosenOnSoundbar, presses)
+        settledOnSoundbar = soundbarStep
+    }
+
+    private fun moveSoundbar(presses: Int) {
+        soundbarStep = notchFrom(soundbarStep, presses)
+    }
+
+    private fun notchFrom(step: Int, presses: Int) = (step + presses * soundbarNotch).coerceIn(0, loudestStep)
 
     /** An earlier run of the guard ended before it could bring the volume back. */
     fun leaveTurnedDown(step: Int) {
@@ -456,16 +502,17 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** What a steady sound becomes in the room, on the same scale. */
     fun roomDb(sound: Double): Double {
         val step = if (muted) 0 else step
-        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return sound + volumeDb(step)
-        return min(aheadDb(step) + sound + mixedDownDb + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + behindDb(step)
+        val arrives = arrivesDb(sound, step)
+        val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return arrives + behindDb(step)
+        return min(arrives + mixedDownDb + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + behindDb(step)
     }
+
+    /** How loud a sound still is when it gets to the effects. */
+    private fun arrivesDb(sound: Double, step: Int) = (sound + aheadDb(step)).let { it + addsDb(it) }
 
     companion object {
         const val SURROUND = " with surround sound"
         const val ANSWER_MS = 80L
-
-        /** By then, the number of the soundbar is back. */
-        const val SOUNDBAR_MS = 300L
 
         /** The longest piece of sound that a TV mixes at once. */
         const val MIXED_AT_ONCE_MS = 50L
