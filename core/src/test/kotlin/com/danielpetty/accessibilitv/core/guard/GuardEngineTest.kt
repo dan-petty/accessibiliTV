@@ -1410,6 +1410,22 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `after a loud app, speech comes back also at the lowest volume and with a meter behind the effect`() {
+        val memory = GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.BEFORE_EFFECT, meterAfterEffect = true, heard = true)))
+        for (steps in listOf(15, 25, 100)) {
+            val tv = FakeTv(memory, chosenStep = 1, loudestStep = steps)
+            tv.dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else mediaDb(100.0 * it / steps) }
+            tv.meterAfterEffect = true
+            tv.soundDb = speechDb + 18
+            tv.run(60.0)
+            tv.app = "news"
+            tv.soundDb = speechDb
+            tv.run(120.0)
+            assertEquals(speechDb + tv.volumeDb(1), tv.roomDb(speechDb), 1.0, "step 1 of $steps")
+        }
+    }
+
+    @Test
     fun `going up and straight back down is a choice as well`() {
         for (pause in listOf(0.05, 0.1, 0.2, 1.0)) for (isMuted in listOf(false, true)) {
             val tv = playing { bypasses = true }

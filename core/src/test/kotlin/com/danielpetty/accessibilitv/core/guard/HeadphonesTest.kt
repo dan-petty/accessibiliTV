@@ -285,6 +285,25 @@ class HeadphonesTest {
         assertEquals(speechDb + tv.dbOfStep(11), tv.roomDb(speechDb), 1.0)
     }
 
+    /** What is turned down for nothing can be all that keeps a meter behind the effect from hearing anything. */
+    @Test
+    fun `what was turned down for nothing also comes back when it leaves nothing to hear`() = each { steps, share, says ->
+        for (step in 1..3) for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) {
+            val tv = tv(steps, share, step, says = says, meterAfter = true)
+            tv.run(60.0) { tv.soundDb = speechDb }
+            // Time enough for the checks to find that out.
+            tv.run(60.0) { tv.soundDb = null }
+            tv.output = "HDMI"
+            tv.run(10.0)
+            // This time, the headphones may leave the volume to Android.
+            tv.volumePlace = place
+            tv.output = "Bluetooth"
+            tv.soundDb = speechDb
+            tv.run(120.0)
+            assertEquals(speechDb + tv.volumeDb(tv.step), tv.roomDb(speechDb), 1.0, "step $step of $steps, $share, says $says, $place")
+        }
+    }
+
     @Test
     fun `without an effect nothing is turned down for nothing, so the volume stays as it is`() {
         val tv = tv(15, shares[1], 12, says = true).apply { refusesEffect = true }

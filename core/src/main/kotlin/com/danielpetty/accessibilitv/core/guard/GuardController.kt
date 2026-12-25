@@ -198,7 +198,8 @@ class GuardController(
         val reading = moment.rmsDb?.takeUnless { it.isNaN() } ?: return null
         val effect = told.lastOrNull()
         return when {
-            !moment.meterAfterEffect || effect == null || reading <= PathWatch.NOTHING_DB -> reading
+            // At a low volume, the effect alone can turn speech down to where it looks like silence.
+            !moment.meterAfterEffect || effect == null || reading == PathWatch.ZERO_DB -> reading
             // Behind a muted effect there is nothing left to judge by.
             effect.trimDb < -MAX_REDUCTION_DB -> null
             else -> effect.copy(inputGainDb = heard { it.inputGainDb }, trimDb = heard { it.trimDb }).levelAhead(reading)

@@ -515,10 +515,11 @@ class GuardEngine(
         }
     }
 
-    private fun hearsNothing() = level.let { it != null && it <= PathWatch.NOTHING_DB }
+    /** The meter shows nothing, also when [hiddenDb] of what there is does not reach it. */
+    private fun hearsNothing(hiddenDb: Double = 0.0) = level.let { it != null && (it == PathWatch.ZERO_DB || it + hiddenDb <= PathWatch.NOTHING_DB) }
 
     /** Somebody hears what the guard makes of the sound, as far as it can tell. */
-    private fun isHeard(tv: TvState) = effectWorks && tv.playing && !hearsNothing()
+    private fun isHeard(tv: TvState, hiddenDb: Double = 0.0) = effectWorks && tv.playing && !hearsNothing(hiddenDb)
 
     private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb > PathWatch.ZERO_DB && meter.peakDb - it > CLICK_DB }
 
@@ -673,8 +674,9 @@ class GuardEngine(
         val waits = when (needlessFadeDb) {
             // Whatever is at the other end of a cable first has to show that it follows.
             QUICK_FADE_DB -> !tv.wireless && turnedDown.let { it != null && nowMs - it.atMs < ANSWER_MS }
-            // Without any sound, the time to turn the TV down would pass unnoticed.
-            SLOW_FADE_DB -> !isHeard(tv)
+            // Without any sound, the time to turn the TV down would pass unnoticed. But this may be all that keeps a meter
+            // behind the effect from hearing something.
+            SLOW_FADE_DB -> !isHeard(tv, traitsOf(tv.output).let { if (it.heard && !it.meterAfterEffect) 0.0 else -needlessDb })
             else -> false
         }
         if (!waits) needlessDb = minOf(0.0, needlessDb + needlessFadeDb)
