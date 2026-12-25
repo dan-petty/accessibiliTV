@@ -30,7 +30,9 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
         val product = device.productName?.toString()?.trim().orEmpty()
         // Android puts the name of the TV here when the device has none.
         val named = product.takeIf { it.isNotEmpty() && it != Build.MODEL && !it.equals(kind, ignoreCase = true) }
-        return Output(device.type, if (named == null) kind else "$kind ($named)", hasSurround = device.type in HDMI && !isSurroundOff())
+        // Asked for every output, although it only counts for some. So any TV shows whether its Android answers this.
+        val isSurroundOff = isSurroundOff()
+        return Output(device.type, if (named == null) kind else "$kind ($named)", hasSurround = device.type in HDMI && !isSurroundOff)
     }
 
     /** Apps are told to send plain stereo. Otherwise they may send sound that only the TV or soundbar can unpack. */
