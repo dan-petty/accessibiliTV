@@ -57,7 +57,9 @@ internal fun plainText(markdown: String): List<String> = markdown.lines()
 
 private val PARTS = listOf(
     "It holds loud sounds down, but it is no hearing protection" to
-        "Loudness is compared with the speech in the same programme. How loud that is in your room depends on the volume of the TV, and the app cannot measure it. The first instant of a sudden sound still stands out a little.",
+        "The first instant of a sudden sound still stands out a little. How loud it is in your room depends on the volume of the TV, and the app cannot measure it. " +
+            "When you turn the TV up for a film with quiet voices, its loud sounds come up as well. The app needs a few seconds to notice if you do that during the film, and otherwise a few minutes. " +
+            "If loud sounds are still too much then, raise \"Extra care\" on the page \"Protection\".",
     "Some sound goes past it" to
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
@@ -71,9 +73,10 @@ private val PARTS = listOf(
             "What it keeps is a rough outline of pitch and loudness, and no recording. This stays on the TV.",
     "Subtitles are not for every app" to
         "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong. " +
-            "While subtitles are on, surround sound has to be off. Otherwise films with Dolby or DTS sound may not start. " +
+            "While subtitles are on, or a computer in your home says what loud sounds were, surround sound has to be off. Otherwise films with Dolby or DTS sound may not start. " +
             "From Android 13 on, a small sign at the top of the screen shows that an app hears the others.",
     "What leaves the TV" to
-        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. Neither this sound nor the password for the computer is encrypted in your network. " +
-            "The assistant gets your wishes together with your settings, the names of your apps and the list of loud moments, and the lines of subtitles that it repairs or translates. It never gets any sound.",
+        "Nothing, unless you set up a computer in your home or an assistant. The computer gets the sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. " +
+            "The assistant gets your wishes together with your settings, the names of your apps and the list of loud moments, and the lines of subtitles that it repairs or translates. It never gets any sound. " +
+            "Whatever goes to the computer in your home, also its password, is not encrypted in your network.",
 )

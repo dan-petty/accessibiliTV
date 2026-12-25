@@ -15,7 +15,7 @@ When the computer is off, slow or gone, only what it adds is missing.
   AVX2: `grep -c avx2 /proc/cpuinfo` then shows 0.
 - [Docker Engine](https://docs.docker.com/engine/install/) with its Compose plugin.
 - About 3 GB of free disk space, or 8 GB with the small [language model](#add-a-language-model).
-- About half a gigabyte of free memory, or 4 GB with the small language model.
+- About 1.2 GB of free memory, or 5 GB with the small language model.
 
 A graphics card is not needed, but it makes the subtitles faster. It has to be an NVIDIA RTX 20 or newer in a computer with an
 Intel or AMD processor, and it needs the
@@ -167,8 +167,8 @@ This is what the small model did on three machines of GitHub, with four virtual 
   so you can try again, use other words, or change the setting yourself.
 - **Repairing a line of subtitles takes 1.3 to 2.5 seconds**, and the TV waits no longer than 2.5. On the slowest of the three,
   every fourth line came too late, and nearly every one while it also wrote the subtitles. accessibiliTV then shows the lines as
-  they were heard, and says that the computer is too slow. The model put three or four of 8 misheard lines right, and left the
-  8 correct ones alone.
+  they were heard, and says that the computer is too slow. The model put three or four of 8 misheard lines right, made another
+  mistake out of one ("in the see" became "in the scene"), and left the 8 correct ones alone.
 - **Translating a line takes about as long.** Of 16 lines, 14 were translated, and 2 stayed in English.
 
 Anything else that keeps the processor busy slows it down a lot. With a graphics card, take `gemma-4-e4b-it`, which is larger
@@ -216,8 +216,8 @@ programs it only means that their next build takes longer.
   download programs and models. LocalAI also looks a few times a day whether its lists of models and engines have changed.
 - **Sound and words are not kept.** LocalAI writes a sound to a temporary file and deletes it after the answer. What stays is
   its owner account, a list of the connected TVs, and when and how much they asked, but not what was said.
-- **Others in your home network could listen in.** The sound and the passwords travel through it without encryption. Use this
-  only in a network where you trust everybody.
+- **Others in your home network could listen in.** Sound, subtitles, wishes and passwords travel through it without encryption.
+  Use this only in a network where you trust everybody.
 - **Keep it out of the internet.** Do not forward its ports in your router, and do not put it on a rented server. Docker opens
   its ports past the firewall `ufw`.
 

@@ -19,7 +19,8 @@ data class Band(
 )
 
 /**
- * How firmly sound is held down for one [Strength]. Every level is relative to the loudness of normal speech.
+ * How firmly sound is held down for one [Strength]. Every level is relative to the loudness of normal speech, or of the
+ * voices in a programme where those are quieter ([UsualLoudness]).
  *
  * The values come from simulations of Android's sound effect with speech, noise, tones, sirens, explosions, screams and
  * loud advertisements, which GuardLoopTest repeats, and with recordings of everyday sounds. Speech has more than four fifths

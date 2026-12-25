@@ -24,15 +24,15 @@ Ten decibels more sound about twice as loud. This is how far sounds stand out ab
 
 | | Without the app | With it |
 | --- | --- | --- |
-| A sudden tone | 23 dB | 1 dB, its first moment 3 to 6 dB |
+| A sudden tone | 23 dB | 1 to 3 dB, its first moment 4 to 8 dB |
 | A sudden noise | 22 dB | 4 to 5 dB, its first moment 8 to 10 dB |
 | An advertisement that is 10 dB louder than the film | 10 dB | 4 dB for two seconds, then about 2 dB on average |
 | 2,000 recordings of everyday sounds ([ESC-50](https://github.com/karolpiczak/ESC-50)), loudest 0.4 seconds | 17 dB for half of them, 20 dB at most | 1 dB for half of them, 6 dB at most |
 | The sharpest hundredth of a second in the same recordings | 22 dB for half of them, 29 dB at most | 6 dB for half of them, 8 dB at most |
 
-The first three rows were measured on virtual TVs with Android 10 to 16. The recordings went through a simulation with Android's own sound engine. Nobody has tried the app on a real TV yet, or judged it by ear.
+The first three rows were measured on virtual TVs with Android 10, 11, 12, 13, 14 and 16. The recordings went through a simulation with Android's own sound engine. Nobody has tried the app on a real TV yet, or judged it by ear.
 
-Sounds that come again were tried in a simulation as well, with advertisements made of the same recordings. From the third time on, about three of four loud moments were turned down before they began, and came out about 4 dB quieter still. That leaves out whatever is loud within the first three seconds of an advertisement, because the app has to recognise it first. In twenty hours of programmes, the TV was turned down for nothing about five times, for a few seconds each and almost only in music that repeats itself. Different advertisements with the same music fool the app more often. When it was wrong too often, it only goes on with those sounds that came as expected three times in a row.
+Sounds that come again were tried in a simulation as well, with advertisements made of the same recordings. At first the app only watches whether it is right. After that, about three of four loud moments were turned down before they began from the third time on, and came out about 4 dB quieter still. That leaves out whatever is loud within the first three seconds of an advertisement, because the app has to recognise it first. In twenty hours of programmes without advertisements, the TV was turned down for nothing about five times, for a few seconds each and almost only in music that repeats itself. With advertisements in between, about one in twenty of these reductions was for nothing, mostly in the advertisements themselves. For somebody who often changes the channel, it was ready for about half of the loud moments. When it was wrong too often, it only goes on with those sounds that came as expected three times in a row.
 
 ## What you need
 
@@ -41,9 +41,9 @@ Sounds that come again were tried in a simulation as well, with advertisements m
 
 ## Install it
 
-1. On the TV, open Settings > System > About and press OK seven times on "Android TV OS build". Go back, open "Developer options" and switch on "USB debugging" or "Network debugging".
+1. On the TV, open Settings > System > About and press OK seven times on "Android TV OS build". On some TVs it is Settings > Device Preferences > About, and the line is called "Build". Go back, open "Developer options" and switch on "USB debugging" or "Network debugging".
 2. Find the address of the TV under Settings > Network & Internet. It looks like `192.168.1.50`.
-3. On the computer, install Google's `adb`. On a Mac this is `brew install android-platform-tools`, on Ubuntu `sudo apt install adb`, and on Windows `winget install Google.PlatformTools`.
+3. On the computer, install Google's `adb`. On a Mac this is `brew install android-platform-tools`, on Ubuntu `sudo apt install adb curl`, and on Windows `winget install Google.PlatformTools`.
 4. Then, with the address of your TV:
 
    ```sh
@@ -54,7 +54,7 @@ Sounds that come again were tried in a simulation as well, with advertisements m
    bash setup-tv.sh 192.168.1.50
    ```
 
-   On Windows, use Git Bash for these two lines. The TV asks whether this computer may connect. Choose "Always allow".
+   On Windows, use Git Bash for these two lines (`winget install Git.Git`). The TV asks whether this computer may connect. Choose "Always allow".
 
 5. Play something in each app that you use for a few minutes. The page "Apps" in accessibiliTV then shows which ones go through the protection.
 
@@ -72,7 +72,7 @@ GitHub builds a test version from every change.
    bash setup-tv.sh 192.168.1.50 app-debug.apk
    ```
 
-A test version cannot be updated. Before you install another one, or a release, remove it with `adb uninstall com.danielpetty.accessibilitv.debug`.
+A test version cannot be updated. Before you install another one, or a release, uninstall it on the TV under Settings > Apps.
 
 ### When something does not work
 
@@ -94,13 +94,15 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 
 ## What it cannot do
 
-- **The first instant of a sudden sound still stands out a little.** The app compares everything with the speech in the same programme. It cannot measure how loud it is in your room, and it is no hearing protection.
+- **The first instant of a sudden sound still stands out a little.** The app cannot measure how loud it is in your room, and it is no hearing protection.
+- **In a film with quiet voices, loud sounds stand out more at first.** When you turn the TV up for the voices, the loud sounds come up as well. The app needs a few seconds to notice if you do that during the film, and otherwise a few minutes. Then it holds loud sounds down by up to 6 dB more. If that is not enough, raise "Extra care" on the page "Protection". What you watch after such a film starts a little quieter, for two or three minutes.
 - **Some sound goes past it.** Surround sound does, and so do some films in Netflix, the TV's own channels and anything on another HDMI input. The app notices most surround sound and such films, and then turns the TV itself down. With the TV's own channels and other HDMI inputs it often notices nothing. Then nothing is held down, and nothing warns you.
-- **Surround sound has to stay off.** While subtitles are on, films with Dolby or DTS sound may otherwise not start at all.
+- **Surround sound has to stay off.** While subtitles are on, or a computer in your home says what loud sounds were, films with Dolby or DTS sound may otherwise not start at all.
+- **Some TVs switch the protection off after a restart or an update.** The set-up script lets the app switch itself back on. Without that, look into the app afterwards.
 - **It cannot turn a soundbar down** when the remote control changes the volume of the soundbar directly.
 - **It has no sure sign for advertisements.** YouTube and Prime Video usually give them away, Netflix, Pluto TV and Tubi do not. There, advertisements are held down like everything else.
 - **Many paid streaming apps keep their sound to themselves.** Android hands out silence then, and there are no subtitles. The app says so. The protection still works.
-- **After the TV restarts, subtitles may need your permission again.** The set-up script takes care of this on most TVs.
+- **After the TV restarts, subtitles and the names of loud sounds may need your permission again.** The set-up script takes care of this on most TVs.
 
 ## What it may do on the TV
 
@@ -108,12 +110,12 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 | --- | --- |
 | Accessibility service | Keeps the protection running and shows subtitles over other apps. It cannot read the screen |
 | Record audio | Android asks for this before it shows how loud the TV is. The app never listens to the room |
-| Access to notifications | Only with it does Android show what other apps say about the thing that they are playing, which gives advertisements away. The notifications themselves are turned away |
+| Access to notifications | Only with it does Android show what other apps say about the thing that they are playing, which gives advertisements away. The app does not look at the notifications themselves, and from Android 12 on they never reach it |
 | Change secure settings (`WRITE_SECURE_SETTINGS`) | Switches the protection back on after the TV has dropped it, and surround sound off |
 | Read system reports (`DUMP`) | Shows where Android sends the sound of each app. It covers reports of all parts of Android, and this app reads no other |
-| Hear what other apps play (`PROJECT_MEDIA`) | Only for subtitles, and only while they are on. The same permission would allow it to record the screen, which this app never does. Android 13 and later show a small sign at the top of the screen for as long |
+| Hear what other apps play (`PROJECT_MEDIA`) | For subtitles, and to find out what loud sounds were. Only while one of the two is on. Connecting a computer in your home with a code switches the second one on, and its page in the app switches it off. The same permission would allow it to record the screen, which this app never does. Android 13 and later show a small sign at the top of the screen for as long |
 
-The last three can only be given for good by a computer. The app also works without them, but then you have to check each app yourself, and give your permission for subtitles after every restart.
+The last three can only be given for good by a computer. The app also works without them. But then nothing switches the protection back on when the TV has dropped it, so look into the app after every restart and update. You also have to check each app yourself, and give your permission for subtitles after every restart.
 
 ## What leaves the TV
 
@@ -121,7 +123,7 @@ Nothing, unless you set up a computer in your home or an assistant.
 
 | Who | Gets what |
 | --- | --- |
-| The computer in your home | The sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. Nothing encrypts this inside your network |
+| The computer in your home | The sound of the TV while it makes subtitles, and a few seconds around each loud moment if it says what they were. If a language model there is your assistant, it also gets everything that Claude would get. Nothing encrypts this inside your network |
 | Claude, if you choose it | Your wishes, your settings, the names of your apps, the list of loud moments, and lines of subtitles that it repairs or translates. Never any sound |
 
 The app is free, and so is everything at home. Anthropic bills your account for what Claude is asked. By our estimate, with the prices of December 2026, a wish costs about 4 cents, and repairing or translating an hour of subtitles less than 10 cents. Wishes go to Claude Opus 5.6 and subtitles to Claude Haiku 5.5, unless you choose other models. Anthropic keeps what Opus 5.6 was sent for 30 days.
@@ -141,7 +143,7 @@ Of a loud moment that comes again, the TV keeps a rough outline of pitch and lou
 | `virtual-tv/` | Tries the app out on a virtual TV and measures what comes out |
 | `scripts/` | Sets a TV up, and makes the key for releases |
 
-The guard runs in a process of its own. It puts Android's own compressor and limiter on everything that the TV mixes, and Android then works inside the sound without any help from the app. Twenty times a second, the guard reads how loud the TV is, steers the limiter and checks that it is still there. If the guard dies, the rest of the app turns the TV down and brings it back.
+The guard runs in a process of its own. It puts Android's own compressor and limiter on everything that the TV mixes, and Android then works inside the sound without any help from the app. Twenty times a second, the guard reads how loud the TV is and steers the limiter, and once a second it checks that the limiter is still there. If the guard dies, the rest of the app turns the TV down and brings it back.
 
 A language model is never part of this. It can only propose settings, and the app decides what it may change: anything that could let more sound through needs your yes.
 
