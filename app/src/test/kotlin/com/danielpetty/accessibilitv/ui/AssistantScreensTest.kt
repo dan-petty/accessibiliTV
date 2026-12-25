@@ -194,8 +194,15 @@ class AssistantScreensTest : RemoteControl() {
         rule.waitForIdle()
         assertTrue("the change does nothing in that app", isThere(hasText(trouble)))
         picture("wish-trouble")
+        val noChange = hasText("All settings are as they were", substring = true)
+        assertFalse(isThere(noChange))
+        rule.runOnUiThread { wish = WishState("Explosions are too loud", isBusy = false, reply = "I have set the protection to strong.") }
+        rule.waitForIdle()
+        assertTrue("whatever the assistant claims", isThere(hasText("Nothing was changed")) && isThere(noChange))
+        picture("wish-answer")
         rule.runOnUiThread { wish = WishState("I want more drama", isBusy = false, problem = WishProblem.NOT_REACHABLE) }
         rule.waitForIdle()
+        assertFalse(isThere(noChange))
         assertTrue("nobody else says so when the assistant does not answer", isThere(hasText(trouble)))
         focus("Try again")
         picture("wish-problem")

@@ -48,6 +48,21 @@ class WishesTest {
     }
 
     @Test
+    fun `an answer without a change is just that, whatever the assistant claims`() = runTest {
+        wishes.fulfil("louder adverts, please") { WishOutcome("I have muted the adverts.", emptyList(), emptyList()) }
+        assertTrue(state.isOnlyAnswer)
+        assertEquals("Nothing was changed", state.headline(atHome = true).title)
+        val others = listOf(outcome(quieterAds), outcome(ask = listOf(gentle)), outcome(problem = WishProblem.TOO_SLOW))
+        for (other in others) {
+            wishes.fulfil("quieter adverts, please") {
+                assertFalse(state.isOnlyAnswer, "there is no answer yet")
+                other
+            }
+            assertFalse(state.isOnlyAnswer, "$other")
+        }
+    }
+
+    @Test
     fun `what could let more sound through waits for the person`() = runTest {
         wishes.fulfil("more drama, but quieter adverts") { outcome(quieterAds, ask = listOf(gentle)) }
         assertEquals(Strength.STANDARD, settings.value.protection.strength)

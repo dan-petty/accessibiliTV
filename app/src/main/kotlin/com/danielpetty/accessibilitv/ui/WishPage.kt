@@ -56,6 +56,9 @@ fun WishPage(
             }
             Remark(text, Modifier.focusRequester(first).focusable())
         }
+        if (state.isOnlyAnswer && state.reply.isNotBlank()) item {
+            Remark("This is only an answer. All settings are as they were. If you wanted something changed, try it in other words.")
+        }
         items(state.done) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Tick()

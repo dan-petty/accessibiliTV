@@ -24,6 +24,9 @@ data class WishState(
 ) {
     /** Only while nothing else has been changed since. */
     fun canBeUndone(settings: Settings) = before != null && before != after && after == settings
+
+    /** Nothing came of the wish but words. A small language model now and then says that it has changed something when it has not. */
+    val isOnlyAnswer get() = !isBusy && problem == null && done.isEmpty() && needAgreement.isEmpty()
 }
 
 /**
