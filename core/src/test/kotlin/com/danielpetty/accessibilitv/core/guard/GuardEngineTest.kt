@@ -23,6 +23,17 @@ class GuardEngineTest {
         change()
     }
 
+    /** [FakeTv] makes sure of that. */
+    @Test
+    fun `the effect is only replaced in silence, also when the volume is so low that the meter hears next to nothing`() {
+        val tv = playing { dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else -70.0 } }
+        tv.run(5.0)
+        tv.output += FakeTv.SURROUND
+        tv.run(5.0)
+        assertEquals(2, tv.builds)
+        assertEquals(1, tv.timesMuted)
+    }
+
     @Test
     fun `sound is guarded from the first moment`() {
         val tv = playing()
@@ -678,6 +689,26 @@ class GuardEngineTest {
             tv.run(after)
             tv.end()
             assertEquals(tv.chosen, tv.step, "$name after $after s, on the screen: $app")
+        }
+    }
+
+    @Test
+    fun `a key that is pressed just when the guard tries out the volume counts`() {
+        fun tv() = FakeTv().apply { dbOfStep = { 5.0 * (it - FakeTv.LOUDEST_STEP) } }
+        val setAtMs = mutableSetOf<Long>()
+        tv().apply { run(20.0) { if (timesSet > 0) setAtMs += this.setAtMs } }
+        assertTrue(setAtMs.size >= 3, "at the start, in the output check and after it: $setAtMs")
+        for (atMs in setAtMs) for (questions in 0..12) for (key in listOf<FakeTv.() -> Unit>(FakeTv::pressDown, FakeTv::pressUp)) {
+            val tv = tv()
+            tv.run(60.0) {
+                if (tv.nowMs == atMs) {
+                    tv.questionsBefore = questions
+                    tv.duringStep = { tv.key() }
+                }
+            }
+            // Android counts from the step that it has just then. In the room, that one was there as well.
+            assertTrue(tv.pressedAtMs > 0 && tv.chosen in listOf(13, 14, 15, 16), "${tv.chosen}")
+            assertEquals(tv.chosen, tv.step, "after $questions questions at $atMs")
         }
     }
 

@@ -203,7 +203,7 @@ class SoundbarTest {
                 repeat(heardS) {
                     tv.run(1.0) {
                         val louderDb = tv.roomDb(speechDb) - before
-                        assertTrue(louderDb < 2.0 + seconds, "$soundbar, step $step of $steps, $what in between: $louderDb dB louder after $seconds s")
+                        assertTrue(louderDb < 1.2 + seconds, "$soundbar, step $step of $steps, $what in between: $louderDb dB louder after $seconds s")
                     }
                     seconds++
                 }
