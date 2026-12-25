@@ -70,6 +70,8 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
     private val address = shown("Address +(\\S+)")
 
     private fun shown(pattern: String) = Regex(pattern).find(shown)?.groupValues?.get(1) ?: error("Nobody has shown $pattern")
+    private val speechPort by lazy { shown("Subtitles +port (\\d+)").toInt() }
+    private val password by lazy { shown("password (\\S+)") }
 
     /** With [matters] false, it is only good to know. */
     private fun check(what: String, isTrue: Boolean, found: Any?, matters: Boolean = true) {
@@ -78,13 +80,13 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
     }
 
     suspend fun subtitles(server: SpeechServer) {
-        val hub = Hub(address, server, if (server == SpeechServer.NEMO_SPEECH) shown("Subtitles +port (\\d+)").toInt() else server.usualPort)
+        val hub = Hub(address, server, if (server == SpeechServer.NEMO_SPEECH) speechPort else server.usualPort)
         fun engine(password: String) = Helpers(Settings(hub = hub), Keys(speech = password)).speech()!!
 
         val refused = checkSpeechServer(engine("something else"), speech)
         check("It does not listen to a TV with a wrong password", refused.state == SpeechState.KEY_REFUSED, refused.state)
 
-        val engine = engine(shown("password (\\S+)"))
+        val engine = engine(password)
         val understood = checkSpeechServer(engine, speech)
         check("It understands recorded speech", ENDS.keys.all { it in understood.words.plain() }, understood)
         val verdict = homeHeadline(hub, now = null, understood)
@@ -154,9 +156,9 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
 
     suspend fun assistant() {
         val port = shown("Sounds +port (\\d+)").toInt()
-        val hub = Hub(address, analysisPort = port, modelPort = port)
+        val hub = Hub(address, speechPort = speechPort, analysisPort = port, modelPort = port)
         val settings = Settings(hub = hub, assistant = Assistant(AssistantProvider.HOME_SERVER), subtitles = Subtitles(pace = CaptionPace.CALM))
-        val keys = Keys(listening = pair(port))
+        val keys = Keys(speech = password, listening = pair(port))
         val helpers = Helpers(settings, keys)
         val offered = helpers.offeredModels()
         check("It offers a language model", helpers.inUse(offered) != null, offered)
@@ -178,10 +180,16 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         println("       ${misheard.count { shown[it] == said[it] }} of ${misheard.size} misheard lines were put right, and ${right.count { shown[it] != said[it] }} of the ${right.size} others changed.")
         val spanish = settings.copy(subtitles = settings.subtitles.copy(translateTo = "es"))
         improve("It translates lines", Helpers(spanish, keys), said.take(ROUNDS))
+
+        println("       Now the subtitles and their repair at the same time, with a line every three seconds.")
+        coroutineScope {
+            launch { showLive(helpers.speech()!!, mustKeepUp = false) }
+            improve("It repairs lines while it writes subtitles", helpers, heard, everyMs = 3_000)
+        }
     }
 
     /** What the screen would show instead of these [lines]. */
-    private suspend fun improve(what: String, helpers: Helpers, lines: List<String>): List<String> = coroutineScope {
+    private suspend fun improve(what: String, helpers: Helpers, lines: List<String>, everyMs: Long = 0): List<String> = coroutineScope {
         val isReady = CompletableDeferred<Unit>()
         var saysTooSlow = false
         val care = helpers.phraseCare { trouble ->
@@ -195,6 +203,7 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
             val (better, took) = measureTimedValue { care.improve(line) }
             if (took.inWholeMilliseconds >= care.deadlineMs) late++
             println("       ${took.inWholeMilliseconds} ms: $line ${if (better == null) "It stays." else "-> $better"}")
+            delay(everyMs - took.inWholeMilliseconds)
             better ?: line
         }
         // Without a graphics card, this may be too slow. Then the app says so after a few lines, and no longer waits.
