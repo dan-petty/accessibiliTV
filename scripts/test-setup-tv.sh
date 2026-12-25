@@ -39,10 +39,16 @@ case "$1 $2" in
         elif [ -e "$TV/app" ]; then
             printf 'package:%s\r\n' "$APP$(get suffix)"
         fi ;;
-    "pm grant") put "granted/$4" yes ;;
+    "pm grant")
+        # Without the number of a profile, this is about the first one.
+        user=0
+        if [ "$3" = --user ]; then user=$4 && shift 2; fi
+        put "granted/$user/$4" yes ;;
     "appops set") put "appops/$4" "$5" ;;
     "appops get") if [ -e "$TV/appops/$4" ]; then printf '%s: %s\r\n' "$4" "$(get "appops/$4")"; else printf 'No operations.\r\n'; fi ;;
     "cmd appops" | "am start") ;;
+    "am get-current-user") get profile | grep . || echo 0 ;;
+    "echo "*) echo "$2" ;;
     "cmd notification") put secure/enabled_notification_listeners "$(get secure/enabled_notification_listeners):$4" ;;
     "cmd audio") put global/encoded_surround_output "$4" ;;
     "settings get") if [ -e "$TV/$3/$4" ]; then get "$3/$4"; else printf null; fi && printf '\r\n' ;;
@@ -55,11 +61,18 @@ case "$1 $2" in
             echo "No services match: $4"
         fi ;;
     "dumpsys package")
+        granted() { [ -e "$TV/granted/$1/android.permission.$2" ] && echo true || echo false; }
         echo "    versionName=1.2.3"
-        for name in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do
-            echo "      android.permission.$name: granted=$([ -e "$TV/granted/android.permission.$name" ] && echo true || echo false)"
+        for name in WRITE_SECURE_SETTINGS DUMP; do
+            echo "      android.permission.$name: granted=$(granted 0 $name)"
+            [ "$(granted 0 $name)" = "$(granted 10 $name)" ] || echo "      android.permission.$name: granted=$(granted 10 $name), userId=10"
+        done
+        for user in 0 10; do
+            echo "    User $user: installed=true"
+            echo "        android.permission.RECORD_AUDIO: granted=$(granted $user RECORD_AUDIO), flags=[ USER_SET]"
         done ;;
     "dumpsys media.audio_policy") get audio_policy ;;
+    "dumpsys deviceidle") put deviceidle "$4" ;;
     *) echo "The pretend TV does not know: $line" >&2 && exit 255 ;;
 esac
 ADB
@@ -97,6 +110,7 @@ holds secure/enabled_accessibility_services "$guard"
 holds secure/accessibility_enabled 1
 holds global/encoded_surround_output 1
 holds appops/PROJECT_MEDIA allow
+holds deviceidle +com.danielpetty.accessibilitv
 says "[ok]      Subtitles stay allowed"
 says "[ok]      Sees by itself which apps go past the protection"
 says "Now play something in each app"
@@ -118,8 +132,33 @@ ends_with 0
 says "asks for permission after every restart"
 holds global/encoded_surround_output 1
 
+begin "a TV with the profile of a child in front"
+printf 10 >"$TV/profile"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+says "All set."
+for permission in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do holds granted/10/android.permission.$permission yes; done
+
+begin "a TV with the profile of a child in front, which only the first one was set up for"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+printf 10 >"$TV/profile"
+run 192.168.1.50 --check
+ends_with 1
+says "[missing] May see how loud the TV is"
+says "[missing] May switch itself back on"
+says "[note]    It cannot see by itself"
+
+begin "a profile that this computer has no access to"
+touch "$TV/app"
+printf 10 >"$TV/profile"
+printf 'pm list packages\n' >"$TV/refuses"
+run 192.168.1.50 --check
+ends_with 1
+says "change to the main profile of the TV first."
+
 begin "a TV that keeps the reports of Android to itself"
-printf 'pm grant com.danielpetty.accessibilitv android.permission.DUMP\n' >"$TV/refuses"
+printf 'pm grant --user 0 com.danielpetty.accessibilitv android.permission.DUMP\n' >"$TV/refuses"
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "[note]    It cannot see by itself"
@@ -144,7 +183,7 @@ run 192.168.1.50 --check
 ends_with 1
 says "[missing] Protection switched on. The TV may have dropped it. Run this without --check."
 says "[missing] Surround sound off"
-if grep -qE "settings (put|delete)|grant|install|am start|appops set|allow_listener|set-encoded" "$TV/log"; then wrong "changed something"; fi
+if grep -qE "settings (put|delete)|grant|install|am start|appops set|allow_listener|set-encoded|deviceidle" "$TV/log"; then wrong "changed something"; fi
 
 begin "nothing installed yet"
 run 192.168.1.50 --check
@@ -192,6 +231,12 @@ touch "$TV/app"
 printf 'pm list packages\n' >"$TV/breaks"
 run 192.168.1.50 --check
 ends_with 1
+says "does not answer any more. Run this again."
+
+begin "a connection that breaks without a word while the TV is looked at"
+printf 'settings get secure enabled_notification_listeners\nsettings get global\nappops get\ndumpsys media\necho\n' >"$TV/breaks"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
 says "does not answer any more"
 
 begin "a TV that leaves the guard out, although it is switched on"
@@ -211,8 +256,8 @@ says "[missing] Loud sounds are held down"
 begin "a protection that somebody has switched off in the app"
 printf '    GuardStatus(enabled=false, coverage=READY, playing=true)\n' >"$TV/guard"
 run 192.168.1.50 "$work/app.apk"
-ends_with 0
-says "[note]    Somebody has switched the protection off in the app"
+ends_with 1
+says "[missing] Loud sounds are held down. Somebody has switched that off in the app."
 
 begin "a TV that stops answering before anything is known about it"
 touch "$TV/app"

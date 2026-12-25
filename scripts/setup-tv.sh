@@ -18,7 +18,11 @@ fail() {
     printf '\n%s\n' "$*" >&2
     exit 1
 }
-gone() { fail "The TV does not answer any more. Run this again."; }
+gone() {
+    local hint=''
+    [ "$user" = 0 ] || hint=" If that does not help, change to the main profile of the TV first."
+    fail "The TV does not answer any more. Run this again.$hint"
+}
 usage() { sed -n '2,8s/^# \{0,1\}//p' "$0" 2>/dev/null || say "Usage: setup-tv.sh [ADDRESS] [FILE.apk | --check]"; }
 
 # Runs one line on the TV. Without /dev/null, adb would swallow whatever is left of this script.
@@ -76,8 +80,11 @@ find_tv() {
 # A test build can be installed next to a release, but two guards would hold everything down twice.
 find_app() {
     local all
-    # Without --user, Android 13 and 14 ask for every user of the TV and give up at the first one that forbids debugging.
-    all=$(tv "pm list packages --user 0 $APP && echo =end=") || gone
+    # Some TVs keep apps and permissions of each profile apart. This is about the one in front, so commands that would mean
+    # the first one or all of them have to say so.
+    user=$(tv "am get-current-user") || user=
+    case $user in '' | *[!0-9]*) user=0 ;; esac
+    all=$(tv "pm list packages --user $user $APP && echo =end=") || gone
     has "$all" =end= || gone
     all=$(printf '%s\n' "$all" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
     case $(printf '%s' "$all" | grep -c .) in
@@ -106,6 +113,7 @@ install_app() {
     result=$(adb -s "$tv" install -r "$apk" </dev/null 2>&1) || true
     case $result in
         *Success*) ;;
+        '') gone ;;
         *UPDATE_INCOMPATIBLE* | *signatures*)
             fail "The app on the TV was signed with another key, so this one cannot replace it. Removing it also removes its settings:
   adb -s $tv uninstall ${app:-$APP}
@@ -136,10 +144,12 @@ allow() {
     # For subtitles, Android would otherwise ask for the sound of other apps after every restart.
     quietly "appops set $app PROJECT_MEDIA allow"
     quietly "cmd appops write-settings"
-    quietly "pm grant $app android.permission.RECORD_AUDIO"
-    quietly "pm grant $app android.permission.WRITE_SECURE_SETTINGS"
+    # Android 11 and 12 only let an app look after its protection once an hour if nobody has opened it for some days.
+    quietly "dumpsys deviceidle whitelist +$app"
+    quietly "pm grant --user $user $app android.permission.RECORD_AUDIO"
+    quietly "pm grant --user $user $app android.permission.WRITE_SECURE_SETTINGS"
     # Lets it read where Android sends the sound of each app. Without this, every app has to be checked by hand.
-    quietly "pm grant $app android.permission.DUMP"
+    quietly "pm grant --user $user $app android.permission.DUMP"
     quietly "cmd notification allow_listener $app/$SESSIONS"
     # Surround sound would go past the protection. The first line is for Android 13 and later, the second for the rest.
     quietly "cmd audio set-encoded-surround-mode 1"
@@ -171,6 +181,15 @@ line() {
 is() { if "$@"; then echo yes; else echo no; fi; }
 has() { [[ $1 == *"$2"* ]]; }
 
+# Whether $permissions, Android's report about the app, has this one for the profile in front. Android writes it below the
+# name of each profile, or adds the number of a profile to the line wherever it differs from the first one.
+may() {
+    printf '%s\n' "$permissions" | awk -v name="android.permission.$1:" -v user="$user" '
+        $1 == "User" { elsewhere = $2 != user ":" }
+        $1 == name && !elsewhere && (!/userId=/ || $0 ~ ("userId=" user "$")) { granted = $2 }
+        END { exit !(granted ~ /^granted=true/) }'
+}
+
 # What the guard says about itself. Its process alone proves nothing, because the access to notifications lives in it as well.
 # Right after a start it has not said anything yet, and while it builds its effect again, it says that it does not work.
 guard_says() {
@@ -199,14 +218,14 @@ check() {
     if has "$guard" coverage=NOT_WORKING; then
         line no "Loud sounds are held down" "This TV does not accept the sound effect. The first page of the app says more."
     elif has "$guard" enabled=false; then
-        say "  [note]    Somebody has switched the protection off in the app, on the page \"Protection\""
+        line no "Loud sounds are held down" "Somebody has switched that off in the app. Switch it on there, on the page \"Protection\"."
     fi
-    line "$(is has "$permissions" "android.permission.RECORD_AUDIO: granted=true")" "May see how loud the TV is"
+    line "$(is may RECORD_AUDIO)" "May see how loud the TV is"
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
-    line "$(is has "$permissions" "android.permission.WRITE_SECURE_SETTINGS: granted=true")" "May switch itself back on"
+    line "$(is may WRITE_SECURE_SETTINGS)" "May switch itself back on"
     line "$(is test "$(setting global encoded_surround_output)" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
     local apps
-    if has "$permissions" "android.permission.DUMP: granted=true"; then
+    if may DUMP; then
         say "  [ok]      Sees by itself which apps go past the protection"
         apps="Now play something in each app that you use. The page \"Apps\" in accessibiliTV shows which ones are protected."
     else
@@ -223,6 +242,8 @@ check() {
         say ""
         say "This device processes Dolby sound itself, and then nothing can hold it down. If its sound settings have \"Dolby audio processing\", switch that off."
     fi
+    # A TV that has stopped answering seems to lack everything.
+    has "$(tv "echo =end=")" =end= || gone
     say ""
     if [ -n "$missing" ]; then
         say "Something is missing, see above."
@@ -233,7 +254,7 @@ check() {
 }
 
 main() {
-    address='' apk='' only_check='' tv='' app=''
+    address='' apk='' only_check='' tv='' app='' user=0
     PAUSE=${PAUSE:-3}
     for word in "$@"; do
         case $word in

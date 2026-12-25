@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.ui
 
 import android.Manifest
 import android.os.Build
+import android.os.Process
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -69,7 +70,7 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
             Step(
                 "6. Let it switch itself back on",
                 "Some TVs end the protection in standby, after a restart or after an update. Only a computer can allow this. The script does it, and so does\n" +
-                    "adb shell pm grant ${LocalContext.current.packageName} android.permission.WRITE_SECURE_SETTINGS",
+                    "adb shell pm grant $PROFILE${LocalContext.current.packageName} android.permission.WRITE_SECURE_SETTINGS",
                 state.revival,
             ) {}
         }
@@ -77,7 +78,7 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
             Step(
                 "7. Let it find out where sound goes",
                 "It then notices within a second when an app goes past the protection, and there is no need to check each app. Only a computer can allow this. The script does it, and so does\n" +
-                    "adb shell pm grant ${LocalContext.current.packageName} android.permission.DUMP",
+                    "adb shell pm grant $PROFILE${LocalContext.current.packageName} android.permission.DUMP",
                 state.paths,
             ) {}
         }
@@ -91,6 +92,9 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
         }
     }
 }
+
+/** In any profile of the TV but the first, "pm grant" has to know which one is meant. Each has 100,000 numbers for its apps. */
+private val PROFILE = (Process.myUid() / 100_000).let { if (it == 0) "" else "--user $it " }
 
 /** Android 14 refuses the guard if the app was first installed from a file on the TV, and does not say so. */
 @Composable
