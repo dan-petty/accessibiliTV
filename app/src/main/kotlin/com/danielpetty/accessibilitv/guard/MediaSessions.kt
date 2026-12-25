@@ -2,18 +2,36 @@ package com.danielpetty.accessibilitv.guard
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import com.danielpetty.accessibilitv.core.ads.PlayState
 import com.danielpetty.accessibilitv.core.ads.SessionSnapshot
+import com.danielpetty.accessibilitv.home.StartReceiver
 
-/** Android only shows media sessions to an app that may read notifications. This one asks for none and looks at none. */
-class SessionListener : NotificationListenerService()
+/**
+ * Android only shows media sessions to an app that may read notifications. This one asks for none and looks at none.
+ *
+ * When a TV ends the whole app, Android starts this part of it again after ten seconds, and before any other. So this has
+ * the app look after the guard as well.
+ */
+class SessionListener : NotificationListenerService() {
+    override fun onListenerConnected() {
+        // Mostly, the guard comes back by itself. A slow TV needs some time for that while it starts.
+        val waitMs = if (SystemClock.elapsedRealtime() < STARTING_MS) 25_000L else 5_000L
+        Handler(mainLooper).postDelayed({ sendBroadcast(Intent(this, StartReceiver::class.java)) }, waitMs)
+    }
+
+    private companion object {
+        const val STARTING_MS = 180_000L
+    }
+}
 
 /** What other apps say about the thing that they are playing. Tells the guard about it whenever something changes. */
 class MediaSessions(

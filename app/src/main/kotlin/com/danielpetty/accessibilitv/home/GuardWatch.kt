@@ -13,10 +13,10 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
-import android.os.UserManager
 import android.util.Log
 import android.widget.Toast
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
+import com.danielpetty.accessibilitv.guard.SessionListener
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -68,7 +68,7 @@ class GuardWatch(private val context: Context) {
         try {
             if (!switch.guardRuns && !note.read().guardWanted) return stop()
             startIfForgotten()
-            if (switch.guardRuns || !isInFront) return
+            if (switch.guardRuns || !context.isInFront) return
             turnDown()
             if (!isTimeToTry(atOnce)) return
             bringBack()
@@ -130,9 +130,6 @@ class GuardWatch(private val context: Context) {
         switch.turnOn()
     }
 
-    /** Android ends the guard while another profile of the TV is in use. Only since Android 12 an app may ask for that. */
-    private val isInFront get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(UserManager::class.java).isUserForeground
-
     private fun alarm(flag: Int): PendingIntent? =
         PendingIntent.getBroadcast(context, 0, Intent(context, StartReceiver::class.java), flag or PendingIntent.FLAG_IMMUTABLE)
 
@@ -148,11 +145,11 @@ class GuardWatch(private val context: Context) {
     }
 }
 
-/** For the alarm, and for the moments when the TV has started or the app was updated. */
+/** For the alarm and [SessionListener], and for the moments when the TV has started or the app was updated. */
 class StartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val watch = GuardWatch(context.applicationContext)
-        // Only the alarm has none.
+        // Only what comes from Android itself has one.
         if (intent.action != null) {
             // Android usually has the guard running by then. But some TVs drop it at such moments.
             if (context.home.note.read().guardWanted) watch.start(firstMs = PATIENCE_MS)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -13,6 +14,7 @@ import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
@@ -75,7 +77,7 @@ class KeeperService : Service() {
                 // Some TVs switch the guard off by themselves, while they start or in standby. [GuardWatch] undoes that.
                 val byItself = SystemClock.elapsedRealtime() < JUST_STARTED_MS || !getSystemService(PowerManager::class.java).isInteractive
                 home.note.update { it.copy(guardWanted = byItself) }
-                disconnect()
+                if (byItself) guardLost() else disconnect()
             }
             null -> Unit
         }
@@ -162,11 +164,14 @@ class KeeperService : Service() {
     }
 }
 
+/** Android ends the guard while another profile of the TV is in use. Only since Android 12 an app may ask for that. */
+internal val Context.isInFront get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || getSystemService(UserManager::class.java).isUserForeground
+
 /** The best that is left while nothing holds loud sounds down. The guard needs the changed [note] to undo it. */
 internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val files = AppFiles(this)
     val protection = files.settings.read().sane().protection
-    if (!protection.enabled) return note
+    if (!protection.enabled || !isInFront) return note
     val audio = getSystemService(AudioManager::class.java)
     val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
     val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes

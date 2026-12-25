@@ -7,6 +7,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
 import android.os.PowerManager
+import android.os.UserManager
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
@@ -80,6 +81,28 @@ class KeeperServiceTest {
         guardStops(isWanted = false, "somebody has switched it off")
         shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
         guardStops(isWanted = true, "nobody can do that while the TV sleeps")
+    }
+
+    @Test
+    fun `a TV that switches the guard off is turned down at once, unless somebody has changed to another profile`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserForeground(false)
+        guardStops(isWanted = true, "a TV that has just started did that by itself")
+        assertEquals("another profile has its own wishes", 10, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserForeground(true)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
+        guardStops(isWanted = false, "somebody has switched it off")
+        assertEquals("then it stays off without further consequences", 10, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+
+        shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        guardStops(isWanted = true, "nobody can do that while the TV sleeps")
+        waitUntil { audio.getStreamVolume(AudioManager.STREAM_MUSIC) < 10 }
+        val lowered = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        assertTrue("from 10 to $lowered", lowered in 1..9)
+        assertEquals(10, note.read().turnedDown.values.single().from)
+        note.update { it.copy(guardWanted = false) }
     }
 
     @Test
