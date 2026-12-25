@@ -83,7 +83,12 @@ class KeeperService : Service() {
             is FromGuard.Goodbye -> {
                 val wanted = !isSwitchedOffByPerson()
                 home.note.update { it.copy(guardWanted = wanted) }
-                if (wanted) guardLost() else disconnect()
+                if (wanted) {
+                    guardLost()
+                } else {
+                    disconnect()
+                    handler.postDelayed({ GuardWatch(applicationContext).tellThatItIsOff() }, PENDING, PATIENCE_MS)
+                }
             }
             null -> Unit
         }

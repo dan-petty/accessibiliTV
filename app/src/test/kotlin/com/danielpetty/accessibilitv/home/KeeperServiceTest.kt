@@ -7,6 +7,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.DeadObjectException
 import android.os.IBinder
+import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
@@ -40,6 +41,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -137,6 +139,34 @@ class KeeperServiceTest {
         guardRunsWith(reader, guardName)
         guardStops(isWanted = true, "it still says something after another app has replaced the list", before = arrayOf("com.example.films/.Keys"), left = arrayOf("com.example.films/.Keys"))
         note.update { it.copy(guardWanted = false) }
+    }
+
+    /** The guide of another app may have somebody replace the list with what is left on it, and that looks the same from here. */
+    @Test
+    fun `the screen says that the guard is off, unless it is on again at once`() {
+        fun messages(): Int {
+            shadowOf(Looper.getMainLooper()).idle()
+            return ShadowToast.shownToastCount()
+        }
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
+        guardStops(isWanted = false, "somebody has switched it off")
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+        assertEquals("the set-up script switches it off and on", 0, messages())
+        // On a slow TV, the guard still has to start.
+        switchedOn(reader, guardName)
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+        assertEquals(0, messages())
+
+        guardStops(isWanted = false, "somebody has switched it off")
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+        guardRunsWith(reader, guardName)
+        // Now somebody switches it off for good.
+        guardStops(isWanted = false, "somebody has switched it off")
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+        assertEquals("it was back in between, so the wait starts over", 0, messages())
+        shadowOf(service.handler.looper).idleFor(Duration.ofMinutes(10))
+        assertEquals("once is enough", 1, messages())
+        assertEquals("Sound protection is off. Open accessibiliTV to switch it on.", ShadowToast.getTextOfLatestToast())
     }
 
     @Test

@@ -59,7 +59,7 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
             Step(
                 "3. Let it recognise advertisements",
                 "Allow access to notifications. On older TVs, this is under \"Apps\", \"Special app access\", \"Notification access\". Only then does Android show what other apps say about the thing that they are playing. " +
-                    "The app does not look at the notifications themselves.",
+                    "The app does not look at the notifications themselves. This also lets it come back after something has ended all of it, such as \"Force stop\".",
                 state.sessions,
                 onSessions,
             )

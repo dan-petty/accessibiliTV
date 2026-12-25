@@ -69,7 +69,8 @@ private val PARTS = listOf(
             "If step 6 on the page \"Set-up\" is done, it usually brings it back within a minute or two, sometimes only after a quarter of an hour. With Android 10, that may take another restart of the TV. " +
             "Without step 6, it often cannot. Then it turns the TV down a little, and a short message on the screen says that the protection has stopped. " +
             "From Android 13 on, that needs your permission for notifications, so also look in here when the TV is quieter than usual. " +
-            "If neither step 3 nor step 6 is done, the app cannot even look after \"Force stop\". Then nothing is held down until you open it and switch the protection on again. " +
+            "If step 3 is not done, the app cannot even look after \"Force stop\". Then nothing is held down until you open it, and without step 6 you also have to switch the protection on again. " +
+            "Setting up another app from a computer can switch the protection off as well. " +
             "And whenever the TV has started, the protection needs a few seconds until it works.",
     "How to switch it off" to
         "Use \"Hold loud sounds down\" on the page \"Protection\". If you do it in the settings of the TV instead, the app may take that for a TV that ends the protection, and switch it on again.",
@@ -80,7 +81,7 @@ private val PARTS = listOf(
     "Wireless headphones can start out too quiet" to
         "The app first has to find out who sets their volume, the TV or the headphones themselves. With new ones, that usually takes seconds. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same. " +
             "A few headphones do it one way today and the other way tomorrow. The first time that happens, a film that starts right after they have connected is not protected until nothing has played for about 20 seconds. From then on, they can start out too quiet each time. " +
-            "If step 6 on the page \"Set-up\" is done, the app is usually sure within two seconds.",
+            "If step 7 on the page \"Set-up\" is done, the app is usually sure within two seconds.",
     "Advertisements are recognised by a sign" to
         "Some apps do not let you wind forward during advertisements, and that is what gives them away. Netflix, Pluto TV and Tubi show no such sign.",
     "It gets to know what comes again" to

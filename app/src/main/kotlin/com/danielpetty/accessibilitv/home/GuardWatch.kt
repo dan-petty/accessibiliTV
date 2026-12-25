@@ -94,13 +94,24 @@ class GuardWatch(private val context: Context) {
 
     /** Nobody should have to find out by a loud sound. Returns false when there is no need for it. */
     private fun tell(): Boolean {
+        // Newer versions of Android start a guard that they have given up when it is switched off and on. Android 10 does not.
+        // One that is not even on the list, although the app has just put it there, is not allowed on this TV.
+        val isGivenUp = switch.isInList && (switch.canBeMoved || Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+        return say("Sound protection has stopped. ${if (isGivenUp) "Restart the TV to get it back." else SWITCH_IT_ON}")
+    }
+
+    /**
+     * Whoever has switched the guard off knows that. But the line with which somebody has set up another app can do it as well,
+     * and they look at their computer then.
+     */
+    fun tellThatItIsOff() {
+        if (!switch.isInList) say("Sound protection is off. $SWITCH_IT_ON")
+    }
+
+    /** Android shows two short lines at most. */
+    private fun say(message: String): Boolean {
         val home = context.home
         if (home.isInView || !home.settings.value.protection.enabled) return false
-        // Newer versions of Android start a guard that they have given up when it is switched off and on. Android 10 does not.
-        val isGivenUp = switch.isInList && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
-        val help = if (switch.canBeMoved || isGivenUp) "Restart the TV to get it back." else "Open accessibiliTV to switch it on."
-        // Android shows two short lines at most.
-        val message = "Sound protection has stopped. $help"
         Log.i("Watch", "Saying on the screen: $message")
         context.mainExecutor.execute { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
         return true
@@ -137,6 +148,7 @@ class GuardWatch(private val context: Context) {
 
         /** What Android needs to start the guard. */
         const val PATIENCE_MS = 5_000L
+        const val SWITCH_IT_ON = "Open accessibiliTV to switch it on."
         val looking = Mutex()
     }
 }
@@ -148,7 +160,7 @@ class StartReceiver : BroadcastReceiver() {
         // Only what comes from Android itself has one.
         if (intent.action != null) {
             // Android usually has the guard running by then. But some TVs drop it at such moments.
-            if (context.home.note.read().guardWanted) watch.start(firstMs = PATIENCE_MS)
+            if (context.home.note.read().guardWanted) watch.start(firstMs = PATIENCE_MS) else watch.tellThatItIsOff()
             return
         }
         val pending = goAsync()

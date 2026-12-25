@@ -489,6 +489,18 @@ def comes_again():
     check(len(firsts) == 2 and statistics.median(firsts[True]) < statistics.median(firsts[False]) - 1.5, "its first moment is quieter than it was before that")
 
 
+def switched_off():
+    """In the settings of the TV, for example. To the app, the line with which somebody sets up another one can look just like that."""
+    before = volume()[0]
+    switch_guard(on=False)
+    check(glimpse("protection is off", "switched-off", 6, known=message), "a message on the screen says that the protection is off")
+    last = (messages() or [None])[-1]
+    check(last == "Sound protection is off. Open accessibiliTV to switch it on.", f"the message says what to do: {last}")
+    check(volume()[0] == before, "the TV is as loud as before")
+    switch_guard(on=True)
+    check_within(30, guard_runs, "the guard is back when somebody switches it on again")
+
+
 def past_the_guard():
     """On some TVs, sound in a hurry goes past all effects if it was there before them. The guard has to notice that."""
     switch_guard(on=False)
@@ -881,6 +893,7 @@ def by_itself(app, highest):
     trial("Subtitles", subtitles)
     trial("Standby", standby)
     trial("The log", keep_log, "log")
+    trial("Switched off", switched_off)
     trial("Past the guard", past_the_guard)
     trial("Clicks of the menus", clicks)
     trial("The log", keep_log, "log-past-the-guard")

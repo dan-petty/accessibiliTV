@@ -305,19 +305,28 @@ class GuardWatchTest {
         assertEquals(3 to "Sound protection has stopped. Restart the TV to get it back.", messages())
     }
 
-    /** Android 10 does not start a guard again that it has given up. But one that is off its list only has to be switched on. */
     @Test
-    fun `the screen says what helps on Android 10`() = runTest {
-        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 29)
-        try {
-            for ((services, help) in listOf(switchedOn to "Restart the TV to get it back.", OTHER to "Open accessibiliTV to switch it on.")) {
-                note.update { KeeperNote(guardWanted = true) }
-                list = services
+    fun `the screen says what helps`() = runTest {
+        val restart = "Sound protection has stopped. Restart the TV to get it back."
+        val open = "Sound protection has stopped. Open accessibiliTV to switch it on."
+        suspend fun messageOn(version: Int, left: String): String? {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", version)
+            ShadowToast.reset()
+            note.update { KeeperNote(guardWanted = true) }
+            repeat(2) {
+                list = left
                 watch.look()
                 minutesLater(1)
-                watch.look()
-                assertEquals("Sound protection has stopped. $help", messages().second)
             }
+            return messages().second
+        }
+        try {
+            assertEquals("Android 10 does not start a guard again that it has given up", restart, messageOn(29, switchedOn))
+            assertEquals("one that is off the list only has to be switched on", open, messageOn(29, OTHER))
+            assertEquals("newer versions start it when somebody switches it off and on", open, messageOn(34, switchedOn))
+            allowSwitching()
+            assertEquals("the app has done that already", restart, messageOn(34, switchedOn))
+            assertEquals("this TV does not allow it, and only the page Set-up tells what to do", open, messageOn(34, OTHER))
         } finally {
             ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 34)
         }
@@ -466,6 +475,23 @@ class GuardWatchTest {
         StartReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull(alarm)
         assertNull(job)
+    }
+
+    /** Whoever sets up another app from a computer looks at that, and not at the TV. */
+    @Test
+    fun `when the TV starts, the screen says once more that the guard is off`() {
+        fun start(): Pair<Int, String?> {
+            ShadowToast.reset()
+            StartReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+            return messages()
+        }
+        assertEquals("the TV starts it by itself", 0, start().first)
+        note.update { KeeperNote(guardWanted = false) }
+        assertEquals("it is on the list, so Android is about to start it", 0, start().first)
+        list = OTHER
+        assertEquals(1 to "Sound protection is off. Open accessibiliTV to switch it on.", start())
+        context.home.change { it.copy(protection = it.protection.copy(enabled = false)) }
+        assertEquals("somebody has switched it off in the app", 0, start().first)
     }
 
     private companion object {
