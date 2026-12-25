@@ -220,8 +220,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         override var peakDb = NOTHING_DB
             private set
 
+        /** What has reached the meter in each step of the last half second: its power, and its peak in dB. */
+        private val heard = ArrayDeque<Pair<Double, Double>>()
+
         override fun build(): Boolean {
             meterBuilds++
+            heard.clear()
             meterOn = (if (keepsEffectOnFirstMixer) 0 else mixer).takeUnless { refusesMeter }
             meterDead = false
             return meterOn != null
@@ -238,22 +242,25 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         private fun read(): Double? {
             peakDb = NOTHING_DB
             if (meterDead || meterOn == null) return null
-            // Each sound with how far its peak lies above its average. For a click, half a second is far longer than it is.
-            val sounds = clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb } +
-                // No peak goes beyond full scale.
-                listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to min(14.0, -it) }, toneDb?.let { it to 3.0 }, alarmDb?.let { it - aheadDb(step) to 10.0 })
-            if (sounds.isEmpty() || meterOn != mixer) return NOTHING_DB
-            val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
-            return max(NOTHING_DB, atMeter(average)).also { peakDb = it + sounds.maxOf { (db, peak) -> db + peak } - average }
+            // No peak goes beyond full scale.
+            val sound = soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to min(14.0, -it) }
+            heard.addLast(atMeter(listOfNotNull(sound, toneDb?.let { it to 3.0 }, alarmDb?.let { it - aheadDb(step) to 10.0 })))
+            if (heard.size > AVERAGED_STEPS) heard.removeFirst()
+            // The level of a click is that of the half second around it, which is far longer than the click.
+            val click = atMeter(clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb })
+            peakDb = max(click.second, heard.maxOf { it.second })
+            return max(NOTHING_DB, powerToDb(click.first + heard.map { it.first }.average()))
         }
 
-        private fun atMeter(average: Double): Double {
+        /** Power and peak of these sounds at the meter. Each comes with its level and with how far its peak lies above that. */
+        private fun atMeter(sounds: List<Pair<Double, Double>>): Pair<Double, Double> {
             // Android mutes in its mixer, also where the volume is applied later.
-            if (muted && volumePlace != VolumePlace.ELSEWHERE) return Double.NEGATIVE_INFINITY
+            if (sounds.isEmpty() || meterOn != mixer || muted && volumePlace != VolumePlace.ELSEWHERE) return 0.0 to NOTHING_DB
+            val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
             var level = average + aheadDb(this@FakeTv.step)
             val held = setting
             if (meterAfterEffect && effectInPlace && held != null) level = min(level + held.inputGainDb, held.limiterThresholdDb) + held.trimDb
-            return level
+            return dbToPower(level) to level + sounds.maxOf { (db, peak) -> db + peak } - average
         }
 
         override fun release() {
@@ -464,5 +471,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         const val MIXED_AT_ONCE_MS = 50L
         const val LOUDEST_STEP = 20
         const val NOTHING_DB = -96.0
+
+        /** Android's meter shows the average of the last half second. */
+        const val AVERAGED_STEPS = 10
     }
 }

@@ -51,6 +51,9 @@ class GuardController(
     private val usual: UsualLoudness = UsualLoudness(),
 ) {
     private val leveller = Leveller()
+
+    /** The gains that were known when the output came into use. */
+    private var gainsBefore = emptyMap<String, Double>()
     private var windows = LoudnessWindows(TICK_MS)
     private var loudness: Loudness? = null
     private var app: String? = null
@@ -67,6 +70,9 @@ class GuardController(
 
     /** What the effect was told in the last ticks, newest last, as far back as a meter behind it can still hear. */
     private val told = ArrayDeque<EffectSetting>()
+
+    /** The volume in the last ticks, as far back as the meter may still hold what was heard at it. */
+    private val volumes = ArrayDeque<Double>()
 
     /** Loudness of the last three seconds ahead of the guard, relative to normal speech. Null without a reading. */
     val loudnessDb: Double? get() = loudness?.lastThreeSeconds?.minus(SPEECH_LUFS)
@@ -95,7 +101,7 @@ class GuardController(
 
     /** The volume is applied elsewhere, so all sound so far was [byDb] quieter than it seemed, or louder when that is below 0. */
     fun correctLoudness(byDb: Double) {
-        leveller.correct(byDb, app?.let(knownGains::get))
+        leveller.correct(byDb, app?.let(gainsBefore::get))
         usual.startOver()
     }
 
@@ -109,12 +115,15 @@ class GuardController(
             val isNewOutput = moment.output != output
             app = moment.app
             output = moment.output
+            if (isNewOutput) gainsBefore = knownGains.toMap()
             leveller.startOver(app?.let(knownGains::get), isNewOutput)
             usual.newProgramme()
             windows.reset()
             loudness = null
         }
         val volumeDb = if (moment.volumeDb.isNaN()) 0.0 else moment.volumeDb.coerceIn(LOWEST_VOLUME_DB, 0.0)
+        volumes.addLast(volumeDb)
+        if (volumes.size > VOLUME_TICKS) volumes.removeFirst()
         // Loudness is judged as if the volume were at its maximum, so that a change of volume does not look like a change
         // in the programme.
         val rmsDb = levelAheadOfEffect(moment)
@@ -122,13 +131,12 @@ class GuardController(
             loudness = windows.add(if (rmsDb <= PathWatch.NOTHING_DB) SILENCE_DB else rmsDb - volumeDb, moment.channels)
         }
         val heard = loudness.takeIf { rmsDb != null }
-        momentDb = heard?.now?.minus(SPEECH_LUFS)
+        val nowDb = heard?.now?.minus(SPEECH_LUFS)
         val speechDb = speechDb(moment, heard)
-        loudDb = momentDb?.minus(min(0.0, speechDb - inputGain))
-        val limitedDb = (momentDb ?: 0.0) - speechDb + (if (rmsDb == null) 0.0 else told.lastOrNull()?.run { levelBehindLimiter(rmsDb) - rmsDb } ?: 0.0)
-        leftDb = limitedDb + trim
-
+        val limitedDb = (nowDb ?: 0.0) - speechDb + (if (rmsDb == null) 0.0 else told.lastOrNull()?.run { levelBehindLimiter(rmsDb) - rmsDb } ?: 0.0)
         val protection = moment.protection
+        describe(nowDb, limitedDb, speechDb, volumeDb, protection)
+
         val profile = SoundProfile.of(protection.strength)
         val levelled = if (protection.enabled) {
             if (heard == null) {
@@ -162,6 +170,19 @@ class GuardController(
             told.addLast(it)
             if (told.size > METER_TICKS + ANSWER_TICKS) told.removeFirst()
         }
+    }
+
+    /** Puts the last half second in relation to speech, for the list of loud moments. The protection does not depend on it. */
+    private fun describe(nowDb: Double?, limitedDb: Double, speechDb: Double, volumeDb: Double, protection: ActiveProtection) {
+        // When the TV is turned down or muted, the meter goes on hearing for a while what was louder before.
+        val beforeDb = volumes.max() - volumeDb
+        // The limits take minutes to come back up after something quiet. The list does not have to wait for that.
+        val lateDb = min(usual.latelyDb - usual.db, -speechDb)
+        // What turns the voices down as well brings nothing closer to them.
+        val withVoicesDb = max(trim, -protection.softenVoicesDb)
+        momentDb = nowDb?.minus(beforeDb)
+        loudDb = momentDb?.minus(min(0.0, speechDb + lateDb - inputGain))
+        leftDb = limitedDb - beforeDb - lateDb + trim - withVoicesDb
     }
 
     /** About how loud speech in this programme goes into the compressor, relative to normal speech and never above that. */
@@ -233,6 +254,9 @@ class GuardController(
 
         /** A new setting reaches the effect about a tenth of a second after the reading it answers. */
         private const val ANSWER_TICKS = 2
+
+        /** The meter's half second, and as much again because on another output it has to be built first. */
+        private const val VOLUME_TICKS = 20
 
         /** Relative to normal speech, which still looks louder than quiet speech behind a limiter at this level. */
         private const val LOWEST_LIMITER_BEFORE_METER_DB = -3.0

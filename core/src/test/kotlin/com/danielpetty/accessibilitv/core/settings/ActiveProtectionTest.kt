@@ -29,8 +29,10 @@ class ActiveProtectionTest {
             quietHours = QuietHours(enabled = true, startMinute = 0, endMinute = 60, softenDb = 3.0),
             apps = mapOf(player to AppRule(softenDb = 2.0)),
         )
-        assertEquals(13.0, settings.protectionIn(Situation(player, 30, isAd = true)).softenDb)
-        assertEquals(5.0, settings.protectionIn(Situation(player, 30, isAd = false)).softenDb)
+        val advert = settings.protectionIn(Situation(player, 30, isAd = true))
+        assertEquals(13.0 to 5.0, advert.softenDb to advert.softenVoicesDb, "only the advert is turned down for being one")
+        val programme = settings.protectionIn(Situation(player, 30, isAd = false))
+        assertEquals(5.0 to 5.0, programme.softenDb to programme.softenVoicesDb)
         assertEquals(0.0, settings.protectionIn(Situation("com.other", 90, isAd = false)).softenDb)
     }
 

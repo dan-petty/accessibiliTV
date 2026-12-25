@@ -384,6 +384,18 @@ class GuardEngineTest {
         }
         val untouched = limitDb {}
         assertEquals(untouched, limitDb { repeat(2) { pressMute().also { run(1.0) } } }, 0.2, "mute")
+        fun forAWhile(seconds: Double, then: Int) = limitDb {
+            soundDb = speechDb
+            choose(6)
+            run(seconds)
+            soundDb = speechDb - 6
+            run(20.0)
+            choose(then)
+        }
+        assertEquals(untouched, forAWhile(120.0, then = 9), 0.2, "back up after a loud scene, but not all the way")
+        assertEquals(untouched, forAWhile(120.0, then = 10), 0.2, "back up after a loud scene")
+        assertEquals(untouched - 2, forAWhile(120.0, then = 11), 0.3, "louder than before")
+        assertTrue(forAWhile(1_200.0, then = 10) < untouched - 3, "by then they were used to the lower volume")
         val lowered = limitDb {
             bypasses = true
             run(5.0)
@@ -980,7 +992,9 @@ class GuardEngineTest {
         }
         tv.run(10.0)
         tv.pressMute()
-        tv.run(60.0) { if (tv.nowMs > 10_100) assertEquals(Coverage.READY, tv.status.coverage) }
+        // The meter goes on hearing what was there before.
+        tv.run(0.6)
+        tv.run(60.0) { assertEquals(Coverage.READY, tv.status.coverage) }
         tv.pressMute()
         tv.run(5.0) { assertEquals(15, tv.step) }
         assertEquals(Coverage.PROTECTED, tv.status.coverage)

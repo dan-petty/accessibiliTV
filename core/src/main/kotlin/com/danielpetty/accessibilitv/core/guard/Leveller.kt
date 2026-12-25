@@ -27,7 +27,7 @@ class Leveller {
     var earned = 0.0
         private set
 
-    /** The gain with which the output came into use. */
+    /** The gain with which the output came into use. The app may have been another one then. */
     private var brought = 0.0
 
     private var hotFor = 0.0
@@ -55,7 +55,7 @@ class Leveller {
     fun correct(byDb: Double, known: Double?) {
         val needless = max(0.0, byDb)
         earned = max(min(earned, 0.0), min(earned + needless, known ?: 0.0))
-        programme = max(min(programme, 0.0), min(programme + needless, brought))
+        programme = max(min(programme, 0.0), minOf(programme + needless, brought, known ?: 0.0))
         clearTimers()
     }
 

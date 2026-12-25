@@ -76,6 +76,19 @@ class GuardControllerTest {
         }
     }
 
+    @Test
+    fun `a loud app keeps its gain on a new output, also when another app was on first`() {
+        val controller = GuardController(mutableMapOf("loud" to -13.0))
+        // Android does not turn the sound down here, but the guard thinks so.
+        fun wrongly(app: String, seconds: Double, fromMs: Long, rmsDb: Double) =
+            controller.run(seconds, fromMs) { Moment(it, protection(), app, rmsDb = rmsDb, volumeDb = -16.0, output = "headphones", isVolumeCertain = false) }
+        wrongly("home", 5.0, 0, speechDb)
+        wrongly("loud", 1.0, 5_000, speechDb + 13)
+        controller.correctLoudness(16.0)
+        val gains = (0 until 200).map { controller.tick(Moment(6_000 + it * 50L, protection(), "loud", rmsDb = speechDb + 13, output = "headphones")).inputGainDb }
+        assertTrue(gains.max() < -11, "${gains.max()}")
+    }
+
     /** Otherwise the gain would come back within seconds when somebody turns the TV up to make up for it. */
     @Test
     fun `while it is only a guess how loud everything is, nothing is levelled, but limits and loud events still count`() {

@@ -1,5 +1,8 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.settings.AppRule
+import com.danielpetty.accessibilitv.core.settings.QuietHours
+import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +37,89 @@ class LoudMomentTest {
             tv.run(3.0)
         }
         assertEquals(emptyList(), tv.loudMoments)
+    }
+
+    /** Android's meter shows the average of the last half second, and most of that was heard at the volume from before. */
+    @Test
+    fun `turning the TV down or muting it is no loud moment`() {
+        fun moments(happens: FakeTv.() -> Unit): List<LoudMoment> {
+            val tv = FakeTv(known).apply { soundDb = speechDb }
+            tv.output = "TV speakers"
+            tv.choose(2)
+            tv.output = "HDMI"
+            tv.run(5.0)
+            tv.happens()
+            tv.run(5.0)
+            return tv.loudMoments
+        }
+        assertEquals(emptyList(), moments { repeat(6) { pressMute().also { run(1.0) } } }, "mute")
+        assertEquals(emptyList(), moments { repeat(12) { choose(step - 1).also { run(0.1) } } }, "volume down is held")
+        assertEquals(emptyList(), moments { choose(0) }, "straight to 0")
+        assertEquals(emptyList(), moments { output = "TV speakers" }, "an output with a much lower volume")
+        assertEquals(emptyList(), moments { output = "TV speakers"; mixer = 1 }, "the same, and the meter stays behind")
+        val real = moments { soundDb = speechDb + 18; repeat(2) { run(0.4).also { choose(step - 1) } }; run(1.0); soundDb = speechDb }
+        assertEquals(18.0, real.single().loudDb, 0.5, "a loud sound during which somebody presses a key")
+    }
+
+    /** The limits take minutes to come back up after quiet voices. The numbers in the list should be right at once. */
+    @Test
+    fun `what counts as loud is judged by the voices of right now`() {
+        fun loudDb(before: FakeTv.() -> Unit): Double {
+            val tv = FakeTv(known)
+            tv.before()
+            tv.soundDb = speechDb
+            tv.run(40.0)
+            tv.soundDb = speechDb + 16
+            tv.run(2.0)
+            tv.soundDb = speechDb
+            tv.run(3.0)
+            return tv.loudMoments.single().loudDb
+        }
+        fun FakeTv.quietVoices() {
+            soundDb = speechDb - 9
+            run(420.0)
+        }
+        assertEquals(16.0, loudDb { }, 0.5)
+        assertEquals(16.0, loudDb { quietVoices(); app = "news" }, 1.0, "after a film with quiet voices")
+        assertEquals(16.0, loudDb { quietVoices() }, 1.0, "after a long quiet scene")
+        val tv = FakeTv(known).apply { quietVoices() }
+        tv.soundDb = speechDb + 7
+        tv.run(2.0)
+        tv.soundDb = speechDb - 9
+        tv.run(3.0)
+        assertEquals(13.0, tv.loudMoments.single().loudDb, 1.0, "in the film itself, whose voices count as 6 dB down at most")
+    }
+
+    @Test
+    fun `what turns the voices down as well brings no sound closer to them`() {
+        fun leftDb(change: Settings): Double {
+            val tv = FakeTv(known).apply { soundDb = speechDb }
+            tv.settings = change
+            tv.run(5.0)
+            tv.soundDb = speechDb + 20
+            tv.run(2.0)
+            tv.soundDb = speechDb
+            tv.run(3.0)
+            return tv.loudMoments.single().leftDb
+        }
+        val usual = leftDb(Settings())
+        assertTrue(usual > 1)
+        for (db in listOf(4.0, 10.0)) {
+            assertEquals(usual, leftDb(Settings(quietHours = QuietHours(enabled = true, startMinute = 0, endMinute = 0, softenDb = db))), 0.1, "quiet hours")
+            assertEquals(usual, leftDb(Settings(apps = mapOf("film" to AppRule(softenDb = db)))), 0.1, "an app that is turned down")
+        }
+    }
+
+    @Test
+    fun `an advertisement is compared with the programme around it`() {
+        fun leftDb(softenDb: Double, softenVoicesDb: Double): Double {
+            val controller = GuardController()
+            val rule = protection(softenDb = softenDb).copy(softenVoicesDb = softenVoicesDb)
+            repeat(60) { controller.tick(Moment(it * GuardController.TICK_MS, rule, "app", isAd = true, rmsDb = speechDb + 20)) }
+            return controller.leftDb
+        }
+        assertEquals(leftDb(0.0, 0.0) - 8, leftDb(8.0, 0.0), 0.1)
+        assertEquals(leftDb(0.0, 0.0) - 8, leftDb(12.0, 4.0), 0.1, "in quiet hours")
     }
 
     @Test

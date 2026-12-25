@@ -21,6 +21,9 @@ class UsualLoudness(db: Double = 0.0) {
     private var recentDb: Double? = null
     private var lastMs: Long? = null
 
+    /** The same for the last ten seconds, but never below [db]. When normal voices are back, this knows it minutes earlier. */
+    val latelyDb: Double get() = max(db, min(0.0, recentDb ?: db))
+
     /** Takes in how loud the last seconds of a programme were, relative to normal speech. Call it again and again. */
     fun hear(nowMs: Long, loudnessDb: Double) {
         val seconds = ((nowMs - (lastMs ?: nowMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
@@ -40,7 +43,7 @@ class UsualLoudness(db: Double = 0.0) {
      * out otherwise. Loud sounds then stay as loud as they were.
      */
     fun turnedUp(byDb: Double) {
-        val recent = recentDb ?: return
+        val recent = recentDb?.takeUnless { byDb.isNaN() } ?: return
         db = min(db, max(db - byDb, max(recent, LOWEST_DB)))
     }
 
@@ -59,7 +62,10 @@ class UsualLoudness(db: Double = 0.0) {
         /** As quiet as voices get when Android mixes surround sound down and halves it on the way. */
         const val LOWEST_DB = -6.0
 
-        /** With these two, it settles where the programme is louder for two fifths of the time. That is about where speech is. */
+        /**
+         * With these two, it settles where the programme is louder for two fifths of the time. That is about where speech is, as
+         * long as people talk for that much of the time.
+         */
         private const val UP_PER_SECOND = 0.03
         private const val DOWN_PER_SECOND = 0.02
         private const val RECENT_S = 10.0

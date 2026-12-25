@@ -18,6 +18,9 @@ class PathFinder(
     var isHalved = false
         private set
 
+    /** Android does that with some of the sound here. So another player may well mean another loudness. */
+    private var wasHalved = false
+
     /** When the question was asked that [answer] belongs to. */
     private var answerMs = LONG_AGO
     private var askedMs = LONG_AGO
@@ -83,10 +86,12 @@ class PathFinder(
         if (nowMs - askedMs >= PATIENCE_MS) isWaiting = false
         if (!fits && !isWaiting) doubt(nowMs)
         val since = doubtMs
-        if (since != null && nowMs - since >= SETTLE_MS && nowMs - askedMs >= GAPS_MS[questions.coerceAtMost(GAPS_MS.lastIndex)]) ask(nowMs)
+        if (since != null && nowMs - since >= SETTLE_MS && nowMs - askedMs >= gapMs()) ask(nowMs)
         // Android can move sound to another output without a word. So silence casts doubt on what was said before it.
         return answer.takeUnless { it == SoundPath.GUARDED && answerMs < (nothingMs ?: LONG_AGO) }
     }
+
+    private fun gapMs() = GAPS_MS[questions.coerceAtMost(if (wasHalved) LONGEST_GAP_WHEN_HALVED else GAPS_MS.lastIndex)]
 
     private fun ask(nowMs: Long) {
         doubtMs = null
@@ -101,6 +106,7 @@ class PathFinder(
                 answerMs = nowMs
                 isWaiting = false
                 if (said?.path != null) isHalved = said.isHalved
+                if (isHalved) wasHalved = true
                 said?.volumeDb?.let { saysVolume(it, nowMs) }
             }
         }
@@ -110,6 +116,7 @@ class PathFinder(
         /** A player needs a moment until it really plays. */
         const val SETTLE_MS = 700L
         val GAPS_MS = longArrayOf(0, 1_000, 5_000, 10_000, 20_000, 30_000, 60_000)
+        private const val LONGEST_GAP_WHEN_HALVED = 3
 
         /** An answer that takes longer than this does not come any more. */
         const val PATIENCE_MS = 3_000L

@@ -100,6 +100,10 @@ class GuardEngine(
     /** The step that the guard has just gone back up to. */
     private var raisedTo: Int? = null
 
+    /** How loud the TV was before it was turned down, and when. Soon going back up to there says nothing about the voices in what plays. */
+    private var turnedDownFromDb = Double.NEGATIVE_INFINITY
+    private var turnedDownAtMs = 0L
+
     /** Extra trim that hides a big jump between two volume steps. It is there before the jump and fades afterwards. */
     private var cushion = 0.0
     private var cushionedAtMs: Long? = null
@@ -334,6 +338,7 @@ class GuardEngine(
             outputCheckTries = 0
             faintChecks = 0
             turnedDown = null
+            turnedDownFromDb = Double.NEGATIVE_INFINITY
             shownBefore = memory.outputs[tv.output]?.takeIf { it.heard }
             hidesTone = shownBefore?.meterAfterEffect == true
             seenStep = null
@@ -352,6 +357,7 @@ class GuardEngine(
         if (tv.app != app) {
             app = tv.app
             settled = false
+            turnedDownFromDb = Double.NEGATIVE_INFINITY
             finder.startOver()
             watch.startOver()
         }
@@ -646,8 +652,16 @@ class GuardEngine(
         if (last != null && last > step && step != keeper.lowered?.to) noticeReaction(nowMs)
         // Neither what the guard does itself nor the key "mute" says how loud somebody wants it.
         val isChosen = last != null && last != step && last != 0 && step != 0 && step != raisedTo && step != keeper.lowered?.to
+        if (nowMs - turnedDownAtMs > SOON_BACK_MS) turnedDownFromDb = Double.NEGATIVE_INFINITY
+        if (last != null && last > step) {
+            turnedDownFromDb = maxOf(turnedDownFromDb, volumeInRoomDb(last))
+            turnedDownAtMs = nowMs
+        }
         if (last != null && last < step) {
-            if (isChosen) controller.turnedUp(volumeInRoomDb(step) - volumeInRoomDb(last))
+            val from = maxOf(volumeInRoomDb(last), turnedDownFromDb)
+            val now = volumeInRoomDb(step)
+            if (isChosen && now > from) controller.turnedUp(now - from)
+            if (now >= from) turnedDownFromDb = Double.NEGATIVE_INFINITY
             raisedTo = null
         }
         if (isChosen && isHeard(tv)) {
@@ -959,6 +973,9 @@ class GuardEngine(
 
         /** Long enough to find the remote control. */
         const val REACTION_MS = 10_000L
+
+        /** A loud scene or a phone call is over by then. Whoever has not turned the TV back up is used to it. */
+        const val SOON_BACK_MS = 600_000L
 
         /** A new setting has reached the sound after this long. */
         const val ARRIVE_MS = 150L

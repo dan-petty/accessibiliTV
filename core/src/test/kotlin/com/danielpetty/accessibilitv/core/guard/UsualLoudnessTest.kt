@@ -64,16 +64,37 @@ class UsualLoudnessTest {
     }
 
     @Test
+    fun `it knows within seconds when normal voices are back, although it follows slowly`() {
+        play(420) { -9.0 }
+        assertEquals(UsualLoudness.LOWEST_DB, usual.latelyDb)
+        play(30) { 0.0 }
+        assertEquals(0.0, usual.latelyDb, 0.5)
+        assertEquals(-5.1, usual.db, 0.1)
+        play(60) { -15.0 }
+        assertEquals(usual.db, usual.latelyDb, "a quiet scene")
+        play(30) { 10.0 }
+        assertEquals(0.0, usual.latelyDb, "loud sounds are no voices")
+    }
+
+    @Test
+    fun `nothing happens when Android does not know how much louder the TV is now`() {
+        play(20) { -4.0 }
+        usual.turnedUp(Double.NaN)
+        assertEquals(-0.4, usual.db, 0.01)
+    }
+
+    @Test
     fun `it never leaves its few decibels, whatever comes`() {
         val random = Random(1)
         repeat(100_000) {
             nowMs += random.nextLong(-1_000, 5_000)
             when (random.nextInt(20)) {
-                0 -> usual.turnedUp(random.nextDouble(0.0, 60.0))
+                0 -> usual.turnedUp(listOf(random.nextDouble(0.0, 60.0), Double.NaN, Double.POSITIVE_INFINITY).random(random))
                 1 -> usual.newProgramme()
                 else -> usual.hear(nowMs, listOf(Double.NEGATIVE_INFINITY, -200.0, -27.9, -10.0, 0.0, 30.0).random(random))
             }
             assertTrue(usual.db in UsualLoudness.LOWEST_DB..0.0, "${usual.db}")
+            assertTrue(usual.latelyDb in usual.db..0.0, "${usual.latelyDb}")
         }
     }
 }

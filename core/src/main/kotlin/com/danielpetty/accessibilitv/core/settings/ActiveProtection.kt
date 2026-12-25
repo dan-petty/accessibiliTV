@@ -22,6 +22,8 @@ data class ActiveProtection(
     /** How far quiet speech may be lifted, in dB. */
     val liftDb: Double,
     val mute: Boolean,
+    /** How much of [softenDb] also applies to the programme around an advertisement, in dB. */
+    val softenVoicesDb: Double = softenDb,
     /** How far the TV's own volume goes down while an app cannot be protected, in dB. */
     val lowerUnprotectedDb: Double = 0.0,
 ) {
@@ -51,12 +53,14 @@ fun Settings.protectionIn(situation: Situation): ActiveProtection {
     fun adjusted(onlyAds: Boolean) = adjustments.filter { it.app == situation.app && it.onlyAds == onlyAds }.sumOf { it.db }
     var soften = rule?.softenDb ?: 0.0
     if (quietHours.covers(situation.minuteOfDay)) soften += quietHours.softenDb
+    val softenVoices = soften
     if (adAction != AdAction.LEAVE) soften += ads.softenDb + adjusted(onlyAds = true)
     return ActiveProtection(
         enabled = protection.enabled,
         strength = rule?.strength ?: protection.strength,
         extraCareDb = (protection.extraCareDb + adjusted(onlyAds = false)).within(0.0, Protection.MAX_EXTRA_CARE_DB),
         softenDb = soften.within(0.0, MAX_REDUCTION_DB),
+        softenVoicesDb = softenVoices.within(0.0, MAX_REDUCTION_DB),
         // Without subtitles, nobody tells the guard when somebody speaks.
         liftDb = if (subtitles.enabled) protection.liftQuietSpeechDb else 0.0,
         mute = adAction == AdAction.MUTE,

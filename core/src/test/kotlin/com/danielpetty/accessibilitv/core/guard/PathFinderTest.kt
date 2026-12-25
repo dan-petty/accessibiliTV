@@ -9,13 +9,14 @@ class PathFinderTest {
     /** Answers at once, unless [silent]. */
     private class Report : PathReport {
         var says: SoundPath? = SoundPath.GUARDED
+        var isHalved = false
         var silent = false
         var asked = 0
         private var late: ((SoundPaths?) -> Unit)? = null
 
         /** The report that leads to [says]. */
         private fun paths() = when (says) {
-            SoundPath.GUARDED -> listOf(SoundPaths.Way("MIXER", true, 1, volumeDb = -28.0))
+            SoundPath.GUARDED -> listOf(SoundPaths.Way("MIXER", true, 1, volumeDb = -28.0, isHalved = isHalved))
             SoundPath.OTHER_MIXER -> listOf(SoundPaths.Way("MIXER", true, 0), SoundPaths.Way("MIXER", false, 1, volumeDb = -28.0))
             SoundPath.PAST -> listOf(SoundPaths.Way("DIRECT", false, 1))
             null -> null
@@ -79,6 +80,28 @@ class PathFinderTest {
             run(0.5)
         }
         assertTrue(report.asked in 10..16, "asked ${report.asked} times in ten minutes")
+    }
+
+    /** There, another player may well mean another loudness. */
+    @Test
+    fun `where Android halves surround sound, the next question never has to wait long`() {
+        fun longestWait(): Double {
+            var longest = 0.0
+            repeat(30) {
+                run(3.0)
+                finder.playersChanged(nowMs)
+                val before = report.asked
+                val from = nowMs
+                while (report.asked == before) run(0.05)
+                longest = maxOf(longest, (nowMs - from) / 1000.0)
+            }
+            return longest
+        }
+        assertTrue(longestWait() > 50)
+        report.isHalved = true
+        assertTrue(longestWait() > 50, "that has to be found out first")
+        report.isHalved = false
+        assertTrue(longestWait() <= 10.7, "${longestWait()}")
     }
 
     @Test
