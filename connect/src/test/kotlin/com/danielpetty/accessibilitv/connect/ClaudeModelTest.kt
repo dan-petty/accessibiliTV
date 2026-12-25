@@ -404,6 +404,8 @@ class ClaudeModelTest {
         repeat(3) { server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build()) }
         assertEquals(Trouble.TOO_SLOW, troubleOf(ClaudeModel("test-key", baseUrl = server.url("/").toString(), patience = Duration.ofMillis(300))))
         assertEquals(1, server.requestCount)
+        // The SDK says so when it has one. It could end first now and then, and the wish would be sent again.
+        assertNull(server.takeRequest().headers["X-Stainless-Read-Timeout"], "there is no second clock")
     }
 
     @Test

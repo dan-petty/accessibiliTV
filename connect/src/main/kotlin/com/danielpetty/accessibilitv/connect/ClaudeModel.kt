@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.connect
 
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.core.JsonValue
+import com.anthropic.core.Timeout
 import com.anthropic.errors.AnthropicException
 import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.models.beta.AnthropicBeta
@@ -68,7 +69,8 @@ class ClaudeModel(
     private val client = AnthropicOkHttpClient.builder()
         .apiKey(this.apiKey)
         .baseUrl(baseUrl)
-        .timeout(patience)
+        // One clock for the whole answer. Another one for the pieces of it could end first, and look like a connection that broke.
+        .timeout(Timeout.builder().connect(Duration.ofSeconds(5)).read(Duration.ZERO).write(Duration.ZERO).request(patience).build())
         .maxRetries(0)
         .build()
 
