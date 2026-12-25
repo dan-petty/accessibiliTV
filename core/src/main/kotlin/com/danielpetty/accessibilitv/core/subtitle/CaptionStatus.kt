@@ -63,7 +63,7 @@ fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Bool
         SpeechState.NOT_USABLE -> when {
             home -> Headline(Mood.BAD, "Nobody is listening", status.speech.inWords())
             !subtitles.tvUnderstands() -> Headline(Mood.BAD, "The TV only understands English", "A computer in your home can listen to other languages. See \"Home computer\".")
-            else -> Headline(Mood.BAD, "The TV cannot do this right now", "It is too slow or too busy, or it lacks room for the 75 MB that this takes. It tries again now and then. A computer in your home can listen instead.")
+            else -> Headline(Mood.BAD, "The TV cannot do this right now", "It is too slow or too busy, or it has less than 150 MB of room left. It tries again now and then. A computer in your home can listen instead.")
         }
     }
 }

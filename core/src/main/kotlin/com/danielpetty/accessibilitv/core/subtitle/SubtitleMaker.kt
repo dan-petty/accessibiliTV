@@ -35,6 +35,7 @@ class SubtitleMaker(
     )
     private val pauses = PauseFinder()
     private var phrase = ""
+    private var lastFrameMs: Long? = null
     private val ears = Ears()
     private val session = engine.open(if (calm) SentenceCutter(ears) else ears)
 
@@ -66,13 +67,26 @@ class SubtitleMaker(
         if (synchronized(composer) { pauses.sound(samples, nowMs()) }) session.pause()
     }
 
+    /** No sound follows for a while, so what was said up to now is complete. */
+    fun pause() = session.pause()
+
     /** Shows for a moment what a sound was, if the person wants to know. */
     fun describe(sound: String) {
         if (style.describeSounds) synchronized(composer) { composer.sound(sound, nowMs()) }
     }
 
-    /** What belongs on the screen now. */
-    fun frame(): CaptionFrame = synchronized(composer) { composer.frame(nowMs()) }
+    /** What belongs on the screen now. Whoever draws it asks several times a second. */
+    fun frame(): CaptionFrame = synchronized(composer) {
+        val now = nowMs()
+        // Nobody has asked for a while, so the TV has slept, and what is left in here was said before that.
+        if (now - (lastFrameMs ?: now) > SLEPT_MS) composer.clear()
+        lastFrameMs = now
+        composer.frame(now)
+    }
 
     override fun close() = session.close()
+
+    private companion object {
+        const val SLEPT_MS = 5_000L
+    }
 }

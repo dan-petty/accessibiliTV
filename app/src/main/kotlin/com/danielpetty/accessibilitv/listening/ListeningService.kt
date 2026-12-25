@@ -124,7 +124,14 @@ class ListeningService : Service() {
             main,
         )
         val power = getSystemService(PowerManager::class.java)
-        sound = AppSound(fresh, isAwake = { power.isInteractive }, ::heard, onLost = { main.post { if (projection == fresh) soundLost() } })
+        sound = AppSound(
+            fresh,
+            isAwake = { power.isInteractive },
+            ::heard,
+            // Otherwise the end of a sentence would come on the screen when the TV wakes up hours later.
+            onSleep = { maker?.pause() },
+            onLost = { main.post { if (projection == fresh) soundLost() } },
+        )
         Listening.update { it.copy(isRunning = true, wasRefused = false, isWithoutSound = false) }
     }
 

@@ -22,6 +22,8 @@ class AppSound(
     private val isAwake: () -> Boolean,
     /** Takes 20 milliseconds of sound at a time, on a thread of its own. It must not wait for anything. */
     private val onSound: (ShortArray) -> Unit,
+    /** The TV goes to sleep. More sound only follows when it is awake again. */
+    private val onSleep: () -> Unit,
     /** Android hands out nothing any more, and trying again has not helped. */
     private val onLost: () -> Unit,
 ) : AutoCloseable {
@@ -70,7 +72,11 @@ class AppSound(
                 if (filled == stereo.size) {
                     onSound(format.convert(stereo))
                     filled = 0
-                    if (++pieces % PIECES_A_SECOND == 0 && !isAwake()) return true
+                    if (++pieces % PIECES_A_SECOND == 0 && !isAwake()) {
+                        // Once the recording is released, nothing may keep the processor running any more.
+                        onSleep()
+                        return true
+                    }
                 }
             }
             return false

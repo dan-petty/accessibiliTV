@@ -14,6 +14,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
@@ -49,6 +50,9 @@ class KeeperService : Service() {
         super.onCreate()
         files = AppFiles(this)
         note = files.keeperNote.read()
+        // Android counts how often the TV was started. The note about asking is only good for one of these times.
+        val start = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, 0)
+        if (note.start != start) keep(note.copy(start = start, askedForSound = CaptionRevival.Asked()))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY

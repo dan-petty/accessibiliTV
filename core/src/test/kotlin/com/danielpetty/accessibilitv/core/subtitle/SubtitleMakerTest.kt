@@ -17,12 +17,14 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SubtitleMakerTest {
     private class FakeEngine : SpeechEngine {
         override val revises = false
         lateinit var ears: SpeechEvents
+        private var said = ""
         var pauses = 0
         var isClosed = false
 
@@ -32,6 +34,8 @@ class SubtitleMakerTest {
                 override fun hear(samples: ShortArray) = Unit
                 override fun pause() {
                     pauses++
+                    ears.finished(said)
+                    said = ""
                 }
 
                 override fun close() {
@@ -40,7 +44,10 @@ class SubtitleMakerTest {
             }
         }
 
-        fun speak(text: String) = wordsOf(text).let { words -> for (n in 1..words.size) ears.heard(words.take(n).joinToString(" ")) }
+        fun speak(text: String) {
+            said = text
+            wordsOf(text).let { words -> for (n in 1..words.size) ears.heard(words.take(n).joinToString(" ")) }
+        }
     }
 
     private class Translator(private val takesMs: Long) : AssistantModel {
@@ -107,6 +114,26 @@ class SubtitleMakerTest {
         engine.speak("Hello there")
         play(level = 0, ms = 3_000)
         assertEquals(1, engine.pauses)
+    }
+
+    @Test
+    fun `half a sentence from before standby does not come on the screen hours later`() = runTest {
+        for (pace in CaptionPace.entries) for (sleepsDeeply in listOf(false, true)) {
+            val maker = maker(Subtitles(pace = pace))
+            maker.frame()
+            engine.speak("Ask not what your country can")
+            maker.pause()
+            // In deep sleep this app does not run at all.
+            if (sleepsDeeply) advanceTimeBy(8.hours) else repeat(600) {
+                maker.frame()
+                advanceTimeBy(100)
+            }
+            repeat(200) {
+                maker.hear(ShortArray(320))
+                assertTrue(maker.shown().isEmpty(), "$pace: ${maker.shown()}")
+                advanceTimeBy(20)
+            }
+        }
     }
 
     @Test

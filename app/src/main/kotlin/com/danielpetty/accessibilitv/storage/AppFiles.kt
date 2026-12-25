@@ -37,6 +37,7 @@ data class KeeperNote(
     val guardWanted: Boolean = false,
     /** Outputs that were turned down while the guard was gone. */
     val turnedDown: Map<String, LoweredVolume> = emptyMap(),
-    /** How often it has asked Android for the sound of other apps lately. */
+    /** How often it has asked Android for the sound of other apps lately, and which start of the TV that belongs to. */
     val askedForSound: CaptionRevival.Asked = CaptionRevival.Asked(),
+    val start: Int = 0,
 )

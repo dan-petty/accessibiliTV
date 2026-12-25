@@ -34,8 +34,11 @@ class VoskRecogniser(context: Context) : Recogniser {
     private fun unpackedModel(context: Context): Model {
         val storage = context.getExternalFilesDir(null) ?: throw IOException("There is no storage")
         val folder = File(storage, FOLDER)
-        // Vosk writes this file last.
-        if (!File(folder, "$MODEL/uuid").exists() && storage.usableSpace < ROOM_NEEDED) throw IOException("There is no room")
+        // Vosk writes this file last. After an accident it is missing or empty, and then the copy takes room and is good for nothing.
+        if (File(folder, "$MODEL/uuid").length() == 0L) {
+            folder.deleteRecursively()
+            if (storage.usableSpace < ROOM_NEEDED) throw IOException("There is no room")
+        }
         return try {
             Model(StorageService.sync(context, MODEL, FOLDER))
         } catch (e: IOException) {
