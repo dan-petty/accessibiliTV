@@ -187,6 +187,84 @@ class GuardControllerTest {
     }
 
     @Test
+    fun `in a film with quiet voices everything is held down by as much more`() {
+        val normal = GuardController().run(1.0) { Moment(it, protection(), rmsDb = speechDb) }
+        val quiet = GuardController(usual = UsualLoudness(-4.0)).run(1.0) { Moment(it, protection(), rmsDb = speechDb - 4) }
+        assertEquals(normal.limiterThresholdDb - 4, quiet.limiterThresholdDb, 0.05)
+        normal.bands.zip(quiet.bands) { one, other -> assertEquals(one.thresholdDb - 4, other.thresholdDb, 0.05) }
+        assertEquals(0.0, quiet.trimDb + quiet.inputGainDb, 1e-9, "the voices keep their level")
+    }
+
+    @Test
+    fun `lifted voices are no longer as quiet, and the limits go up with them`() {
+        val controller = GuardController(usual = UsualLoudness(-6.0))
+        val lifted = controller.run(15.0) { Moment(it, protection(liftDb = 4.0), rmsDb = speechDb - 6, speech = true) }
+        assertEquals(4.0, lifted.inputGainDb, 0.1)
+        assertEquals(GuardController.SPEECH_LUFS - 2 + SoundProfile.of(Strength.STANDARD).limiterDb, lifted.limiterThresholdDb, 0.1)
+    }
+
+    @Test
+    fun `only programmes say how loud speech is`() {
+        fun limit(change: (Moment) -> Moment) = GuardController().run(300.0) { change(Moment(it, protection(), rmsDb = speechDb - 6)) }.limiterThresholdDb
+        val usual = GuardController.SPEECH_LUFS + SoundProfile.of(Strength.STANDARD).limiterDb
+        assertEquals(usual - 6, limit { it }, 0.1)
+        assertEquals(usual, limit { it.copy(isAd = true) }, "an advertisement")
+        assertEquals(usual, limit { it.copy(playing = false) }, "clicks in a menu")
+        assertEquals(usual, limit { it.copy(rmsDb = null) }, "nothing is known")
+    }
+
+    @Test
+    fun `with a meter behind the effect, limits that went down for quiet voices come back up as well`() {
+        for (strength in Strength.entries) for (careDb in listOf(0.0, 3.0, 6.0, 12.0)) {
+            val controller = GuardController()
+            var told = EffectSetting(emptyList(), GuardController.OPEN_THRESHOLD_DB, 0.0, 0.0)
+            var now = 0L
+            fun limitAfter(level: Double): Double {
+                repeat(10 * 60 * 20) {
+                    now += GuardController.TICK_MS
+                    told = controller.tick(Moment(now, protection(strength, careDb), rmsDb = told.levelBehindLimiter(level) + told.trimDb, meterAfterEffect = true))
+                }
+                return told.limiterThresholdDb
+            }
+            val before = limitAfter(speechDb)
+            val quiet = limitAfter(speechDb - 6)
+            assertTrue(quiet <= before && (careDb > 0 || quiet < before - 3), "$strength with $careDb dB of extra care: $quiet after $before")
+            assertEquals(before, limitAfter(speechDb), 1.0, "$strength with $careDb dB of extra care")
+        }
+    }
+
+    /** Two guards get the same random situations, and only one of them pays attention to quiet voices. */
+    @Test
+    fun `attention to quiet voices never raises a limit`() {
+        var lower = 0
+        for (seed in 0 until 100) {
+            val random = Random(seed)
+            val attentive = GuardController(usual = UsualLoudness(random.nextDouble(UsualLoudness.LOWEST_DB, 0.0)))
+            val other = GuardController()
+            var now = 0L
+            var protection = protection()
+            var rmsDb = speechDb
+            var volumeDb = 0.0
+            repeat(1_500) {
+                now += random.nextLong(20, 120)
+                if (random.nextInt(60) == 0) {
+                    protection = protection(Strength.entries.random(random), extraCareDb = random.nextDouble(0.0, 12.0), liftDb = random.nextDouble(0.0, 8.0), enabled = random.nextInt(9) > 0)
+                }
+                if (random.nextInt(30) == 0) rmsDb = speechDb + random.nextDouble(-20.0, 10.0)
+                if (random.nextInt(200) == 0) volumeDb = random.nextDouble(-40.0, 0.0)
+                if (random.nextInt(200) == 0) attentive.turnedUp(random.nextDouble(0.0, 6.0))
+                val moment = Moment(now, protection, rmsDb = (rmsDb + volumeDb).takeIf { random.nextInt(20) > 0 }, volumeDb = volumeDb, speech = random.nextBoolean())
+                val setting = attentive.tick(moment)
+                val without = other.tick(moment.copy(playing = false))
+                assertTrue(setting.limiterThresholdDb <= without.limiterThresholdDb + 1e-9, "seed $seed: ${setting.limiterThresholdDb} instead of ${without.limiterThresholdDb} dB")
+                setting.bands.zip(without.bands) { one, two -> assertTrue(one.thresholdDb <= two.thresholdDb + 1e-9, "seed $seed") }
+                if (setting.limiterThresholdDb < without.limiterThresholdDb - 1) lower++
+            }
+        }
+        assertTrue(lower > 20_000, "it made a difference only $lower times")
+    }
+
+    @Test
     fun `an advertisement does not change what the programme earned`() {
         val known = mutableMapOf<String, Double>()
         val controller = GuardController(known)

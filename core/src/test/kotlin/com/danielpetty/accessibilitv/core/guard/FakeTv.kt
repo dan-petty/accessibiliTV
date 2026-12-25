@@ -25,6 +25,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var bypasses = false
     var tunnelled = false
 
+    /** The app plays surround sound, and Android halves it while it mixes it down to two speakers. */
+    var isHalved = false
+
     /** False in standby. */
     var awake = true
 
@@ -124,6 +127,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     /** The last level that the meter showed. */
     private var shown = NOTHING_DB
 
+    private val mixedDownDb get() = if (isHalved) -6.0 else 0.0
     val effectInPlace get() = effectOn == mixer && !effectDead
     val somethingLeft get() = effectOn != null || meterOn != null || toneDb != null
 
@@ -180,7 +184,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
             if (meterDead || meterOn == null) return null
             // Each sound with how far its peak lies above its average. For a click, half a second is far longer than it is.
             val sounds = clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb } +
-                listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it to 14.0 }, toneDb?.let { it to 3.0 })
+                listOfNotNull(soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to 14.0 }, toneDb?.let { it to 3.0 })
             if (sounds.isEmpty() || meterOn != mixer) return NOTHING_DB
             val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
             return max(NOTHING_DB, atMeter(average)).also { peakDb = it + sounds.maxOf { (db, peak) -> db + peak } - average }
@@ -249,7 +253,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         return when {
             soundDb == null -> null
             bypasses || tunnelled -> SoundPaths(listOf(SoundPaths.Way("MIXER", holds, 0), SoundPaths.Way("DIRECT", false, 1)))
-            holds -> SoundPaths(listOf(SoundPaths.Way("MIXER", true, 1, volumeDb)))
+            holds -> SoundPaths(listOf(SoundPaths.Way("MIXER", true, 1, volumeDb, isHalved)))
             else -> SoundPaths(listOf(SoundPaths.Way("MIXER", !effectDead && effectOn != null, 0), SoundPaths.Way("MIXER", false, 1, volumeDb)))
         }
     }
@@ -373,7 +377,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         val volumeDb = dbOfStep(if (muted) 0 else step)
         val held = setting.takeIf { effectInPlace && !bypasses && !tunnelled } ?: return sound + volumeDb
         val ahead = if (volumePlace == VolumePlace.BEFORE_EFFECT) volumeDb else 0.0
-        return min(ahead + sound + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + volumeDb - ahead
+        return min(ahead + sound + mixedDownDb + held.inputGainDb, held.limiterThresholdDb) + held.trimDb + volumeDb - ahead
     }
 
     companion object {

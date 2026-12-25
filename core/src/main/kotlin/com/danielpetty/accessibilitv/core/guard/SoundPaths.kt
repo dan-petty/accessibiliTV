@@ -26,12 +26,19 @@ data class SoundPaths(val ways: List<Way>) {
         val guarded: Boolean,
         /** How many films, songs and games play here. */
         val playing: Int,
-        /** How far Android turns them down before it mixes them, in dB. Null when that is not clear. */
+        /** How far the volume of the TV turns them down before Android mixes them, in dB. Null when that is not clear. */
         val volumeDb: Double? = null,
+        /** Android mixes surround sound down to two speakers here, and halves it on the way. */
+        val isHalved: Boolean = false,
     )
 
-    /** How far Android turns the sound down before it reaches the effect, in dB, or null when that is not clear. */
-    val volumeDb: Double? get() = ways.singleOrNull { it.guarded && it.playing > 0 }?.volumeDb
+    private val guarded get() = ways.singleOrNull { it.guarded && it.playing > 0 }
+
+    /** How far the volume of the TV turns the sound down before it reaches the effect, in dB, or null when that is not clear. */
+    val volumeDb: Double? get() = guarded?.volumeDb
+
+    /** Android has halved what reaches the effect, on top of that. */
+    val isHalved: Boolean get() = guarded?.isHalved == true
 
     /** Null when the report leaves it open, most of all because nothing plays. */
     val path: SoundPath?
@@ -51,10 +58,14 @@ data class SoundPaths(val ways: List<Way>) {
         }
 }
 
-/** Reads the output of "dumpsys media.audio_flinger". [guardPid] is the process that holds the effect. */
-fun soundPaths(report: String, guardPid: Int) = SoundPaths(report.split(NEXT).flatMap { waysOf(it, guardPid) })
+/**
+ * Reads the output of "dumpsys media.audio_flinger". [guardPid] is the process that holds the effect. Before version 12L,
+ * Android [halvesSurround] sound when it has to mix it down to two speakers.
+ */
+fun soundPaths(report: String, guardPid: Int, halvesSurround: Boolean = false) =
+    SoundPaths(report.split(NEXT).flatMap { waysOf(it, guardPid, halvesSurround) })
 
-private fun waysOf(part: String, guardPid: Int): List<SoundPaths.Way> {
+private fun waysOf(part: String, guardPid: Int, halvesSurround: Boolean): List<SoundPaths.Way> {
     val kind = OUTPUT.matchAt(part, 0)?.groupValues?.get(1) ?: return emptyList()
     // After that comes history, with sounds that are long gone.
     val now = part.substringBefore("\n  Local log:")
@@ -62,12 +73,13 @@ private fun waysOf(part: String, guardPid: Int): List<SoundPaths.Way> {
     if (COPY in now) return emptyList()
     val guarded = now.split(EFFECT).drop(1).any { isGuard(it, guardPid) }
     if (kind.startsWith("MMAP")) return listOf(SoundPaths.Way(kind, guarded, MMAP_SOUND.findAll(now).count { it.destructured.let { (usage, content) -> isMedia(usage, content) } }))
-    val sounds = SOUND.findAll(now).filter { row -> row.destructured.let { (_, stream, usage, content) -> stream == MUSIC && isMedia(usage, content) } }
+    val sounds = SOUND.findAll(now).filter { row -> row.destructured.let { (_, _, stream, usage, content) -> stream == MUSIC && isMedia(usage, content) } }
     // Android adds sound that is in a hurry after the effect, even where it mixes both.
     val (fast, mixed) = sounds.toList().partition { it.groupValues[1].isNotEmpty() }
     val volumes = mixed.mapNotNull { volumeDb(now.substring(it.range.last + 1).lineSequence().first()) }
     val volumeDb = if (volumes.isEmpty() || volumes.max() - volumes.min() > 1) null else volumes.average()
-    return listOf(SoundPaths.Way(kind, guarded, mixed.size, volumeDb), SoundPaths.Way("FAST", false, fast.size)).filter { it.kind != "FAST" || it.playing > 0 }
+    val isHalved = halvesSurround && TWO_SPEAKERS in now && mixed.any { isSurround(it.groupValues[2]) }
+    return listOf(SoundPaths.Way(kind, guarded, mixed.size, volumeDb, isHalved), SoundPaths.Way("FAST", false, fast.size)).filter { it.kind != "FAST" || it.playing > 0 }
 }
 
 /**
@@ -80,6 +92,9 @@ private fun volumeDb(row: String): Double? {
     val (gain, left, right, fading) = numbers
     return if (abs(left - right) <= 1) gain - left - fading else null
 }
+
+/** [speakers] has one bit for each, unless one of the first two says that it is something else. */
+private fun isSurround(speakers: String) = speakers.toLong(16).let { it < OTHER_THAN_SPEAKERS && it.countOneBits() > 2 }
 
 /** The same choice as Android's list of players gets in this app. */
 private fun isMedia(usage: String, content: String) = usage in MEDIA && content != SONIFICATION
@@ -105,12 +120,14 @@ private val NEXT = Regex("\n(?=(?:Output|Input) thread )")
 private val OUTPUT = Regex("Output thread \\S+, name .+, tid -?\\d+, type \\d+ \\((\\w+)\\):")
 private val COPY = Regex("\n  Output devices?: .*REMOTE_SUBMIX")
 private val EFFECT = Regex("\n\\s*Effect ID \\d+:")
+private const val TWO_SPEAKERS = "\n  Channel count: 2\n"
+private const val OTHER_THAN_SPEAKERS = 1L shl 30
 
 /** Process and on newer versions its owner, session and port. */
 private const val WHO = "\\d+(?:/ *\\d+)? +\\d+ +\\d+"
 
-/** A sound that plays now: whether it is in a hurry, who plays it, its state and format, and then stream, usage and content. */
-private val SOUND = Regex("(?m)^ *(F\\d+)? *[A-Z?]? +\\d+ +yes +$WHO +\\S+ +0x\\p{XDigit}+ +\\p{XDigit}{8} +\\p{XDigit}{8} +\\d+ +(\\d+) +(\\p{XDigit}+) +(\\p{XDigit}+) ")
+/** A sound that plays now: whether it is in a hurry, who plays it, its state and format, its speakers, and then stream, usage and content. */
+private val SOUND = Regex("(?m)^ *(F\\d+)? *[A-Z?]? +\\d+ +yes +$WHO +\\S+ +0x\\p{XDigit}+ +\\p{XDigit}{8} +(\\p{XDigit}{8}) +\\d+ +(\\d+) +(\\p{XDigit}+) +(\\p{XDigit}+) ")
 
 /** The same where an app writes into the memory of the hardware. */
 private val MMAP_SOUND = Regex("(?m)^ *$WHO +\\p{XDigit}{8} +\\p{XDigit}{8} +\\d+ +0x\\p{XDigit}+ +(\\p{XDigit}+) +(\\p{XDigit}+)\\b")

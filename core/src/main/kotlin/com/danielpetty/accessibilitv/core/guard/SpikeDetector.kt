@@ -9,7 +9,7 @@ import kotlin.math.max
 data class LoudEvent(
     /** Start, on the clock that the readings used. */
     val atMs: Long,
-    /** The loudest half second ahead of the guard, in dB relative to normal speech. A shorter bang was louder than this. */
+    /** The loudest half second ahead of the guard, in dB relative to speech. A shorter bang was louder than this. */
     val peakDb: Double,
     val durationMs: Long = 0,
 )
@@ -18,7 +18,7 @@ data class LoudEvent(
  * Notices sudden loud sounds, for the log. It has no part in holding them down.
  *
  * It takes the readings of Android's meter, each of which covers the last half second. A sound counts when it stands
- * 10 dB above what came before and also 10 dB above normal speech. Below that, the start of a sentence after a pause
+ * 10 dB above what came before and also 10 dB above speech. Below that, the start of a sentence after a pause
  * would count as well.
  */
 class SpikeDetector {
@@ -32,7 +32,7 @@ class SpikeDetector {
     /** The sound that is loud right now, if any. */
     val current: LoudEvent? get() = event
 
-    /** Adds one reading, in dB relative to normal speech. Returns a sound that has ended. */
+    /** Adds one reading, in dB relative to speech in the same programme. Returns a sound that has ended. */
     fun add(nowMs: Long, levelDb: Double): LoudEvent? {
         val elapsed = lastMs?.let { nowMs - it } ?: 0
         if (elapsed !in 0..GAP_MS) reset()

@@ -14,6 +14,10 @@ class PathFinder(
 ) {
     private var answer: SoundPath? = null
 
+    /** What Android has said about surround sound the last time that something played. A break changes nothing about it. */
+    var isHalved = false
+        private set
+
     /** When the question was asked that [answer] belongs to. */
     private var answerMs = LONG_AGO
     private var askedMs = LONG_AGO
@@ -96,6 +100,7 @@ class PathFinder(
                 answer = said?.path
                 answerMs = nowMs
                 isWaiting = false
+                if (said?.path != null) isHalved = said.isHalved
                 said?.volumeDb?.let { saysVolume(it, nowMs) }
             }
         }

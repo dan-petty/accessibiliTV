@@ -93,6 +93,9 @@ class GuardEngine(
     /** Apps in which the person has turned the TV back up, and when. That is their wish for today, and not for ever. */
     private val turnedUpMs = mutableMapOf<String?, Long>()
 
+    /** The step that the guard has just gone back up to. */
+    private var raisedTo: Int? = null
+
     /** Extra trim that hides a big jump between two volume steps. It is there before the jump and fades afterwards. */
     private var cushion = 0.0
     private var cushionedAtMs: Long? = null
@@ -193,6 +196,8 @@ class GuardEngine(
         noticeVolume(step, tv, nowMs)
         val traits = traitsOf(tv.output)
         val volumeDb = if (traits.volumePlace == VolumePlace.BEFORE_EFFECT) volume.dbOf(step) else 0.0
+        // Nobody chose this one, but to the guard it is the same.
+        val aheadDb = volumeDb + if (finder.isHalved) HALF_DB else 0.0
         readMeter(nowMs)
         val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
         val isVolumeCertain = isVolumeCertain(tv.output, volumeDb)
@@ -210,11 +215,12 @@ class GuardEngine(
                 isAd = isAd,
                 rmsDb = level.takeUnless { checkStep == CheckStep.SILENT },
                 meterAfterEffect = traits.meterAfterEffect,
-                volumeDb = volumeDb,
+                volumeDb = aheadDb,
                 speech = tv.speech,
                 expectedDb = expectedDb,
                 output = tv.output,
                 isVolumeCertain = isVolumeCertain,
+                playing = tv.playing,
             ),
         )
         noticeLoudness(tv, isAd, learned, nowMs)
@@ -222,7 +228,7 @@ class GuardEngine(
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
         val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
         val silenced = keepEffect(setting, tv, nowMs)
-        aheadOfMeterDb = volumeDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
+        aheadOfMeterDb = aheadDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
         val passedCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)]
         val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), path, passedCheck == false, hearsOnlyClicks()), nowMs)
@@ -439,9 +445,10 @@ class GuardEngine(
 
     private fun noticeLoudness(tv: TvState, isAd: Boolean, learned: LearnedResponse?, nowMs: Long) {
         // The test tone and the silence of the checks are no part of any programme.
-        val level = controller.momentDb.takeIf { tv.playing && checkTrim == 0.0 } ?: return spikes.reset().also { loud = null }
-        learned?.hear(nowMs, level, meter)
-        val finished = spikes.add(nowMs, level)
+        val isProgramme = tv.playing && checkTrim == 0.0
+        controller.momentDb?.takeIf { isProgramme }?.let { learned?.hear(nowMs, it, meter) }
+        val loudDb = controller.loudDb.takeIf { isProgramme } ?: return spikes.reset().also { loud = null }
+        val finished = spikes.add(nowMs, loudDb)
         val now = finished ?: spikes.current ?: return
         // What is only noticed now may have begun a while ago. Then something that is expected since then came too late.
         val expected = expectedSinceMs.let { it != null && nowMs - it >= SpikeDetector.WINDOW_MS }
@@ -490,6 +497,10 @@ class GuardEngine(
             if (tv.output !in saidAhead) finder.askAgain(nowMs)
         }
         if (last != null && last > step && step != keeper.lowered?.to) noticeReaction(nowMs)
+        if (last != null && last < step) {
+            if (last != 0 && step != raisedTo) controller.turnedUp(volume.dbOf(step) - volume.dbOf(last))
+            raisedTo = null
+        }
         // Otherwise the TV is muted. Which step it has shows when the sound comes back.
         if (step != 0) noticeWhoSetsVolume(step, last, tv.output)
         val before = keeper.lowered
@@ -583,7 +594,9 @@ class GuardEngine(
             cushion -= rise
             cushionedAtMs = nowMs
         } else if (since == null || nowMs - since >= ARRIVE_MS) {
-            volume.set(keeper.raise(step, nowMs) ?: return)
+            val next = keeper.raise(step, nowMs) ?: return
+            raisedTo = next
+            volume.set(next)
             cushionedAtMs = null
         }
     }
@@ -725,6 +738,9 @@ class GuardEngine(
 
         /** Android rounds what it says. */
         const val SAME_DB = 1.5
+
+        /** What Android takes away from surround sound that it mixes down to two speakers. */
+        const val HALF_DB = -6.02
 
         /** Long enough to find the remote control. */
         const val REACTION_MS = 10_000L

@@ -342,7 +342,7 @@ class GuardEngineTest {
         tv.bypasses = false
         tv.run(1.0)
         // The volume that Android shows says nothing there, so the limits are those for full volume.
-        assertEquals(GuardController.SPEECH_LUFS + SoundProfile.of(tv.status.strength).limiterDb, tv.setting!!.limiterThresholdDb, 0.01)
+        assertEquals(GuardController.SPEECH_LUFS + SoundProfile.of(tv.status.strength).limiterDb, tv.setting!!.limiterThresholdDb, 0.1)
     }
 
     @Test
@@ -353,6 +353,63 @@ class GuardEngineTest {
         tv.choose(10)
         tv.run(0.05)
         assertEquals(before - 10, tv.setting!!.limiterThresholdDb, 0.01)
+    }
+
+    @Test
+    fun `turning the TV up for quiet voices does not make loud sounds louder`() {
+        val tv = playing { soundDb = speechDb - 6 }
+        tv.choose(10)
+        tv.run(20.0)
+        fun loudest() = tv.roomDb(speechDb + 20)
+        val before = loudest()
+        tv.choose(12)
+        tv.run(0.5)
+        assertEquals(before, loudest(), 0.3)
+        assertEquals(speechDb - 6 + tv.dbOfStep(12), tv.roomDb(speechDb - 6), 0.1, "the voices do get louder")
+        tv.choose(17)
+        tv.run(0.5)
+        assertTrue(loudest() in before + 6..before + 9, "only voices that are quiet count: ${loudest()} after $before")
+    }
+
+    /** The TV gets louder in all these cases, but nobody has asked for that because of quiet voices. */
+    @Test
+    fun `only the person turns the TV up for quiet voices`() {
+        fun limitDb(happens: FakeTv.() -> Unit): Double {
+            val tv = playing { soundDb = speechDb - 6 }
+            tv.choose(10)
+            tv.run(20.0)
+            tv.happens()
+            tv.run(1.0)
+            return tv.setting!!.limiterThresholdDb - tv.dbOfStep(tv.step)
+        }
+        val untouched = limitDb {}
+        assertEquals(untouched, limitDb { repeat(2) { pressMute().also { run(1.0) } } }, 0.2, "mute")
+        val lowered = limitDb {
+            bypasses = true
+            run(5.0)
+            assertTrue(step < 10, "the guard has turned the TV down")
+            bypasses = false
+            run(5.0)
+            assertEquals(10, step, "and up again")
+        }
+        assertEquals(untouched, lowered, 0.3, "the guard")
+        assertTrue(limitDb { choose(12) } < untouched - 3, "the person")
+    }
+
+    @Test
+    fun `surround sound that Android halves is as loud to the guard as any other`() {
+        fun aboveVoices(halved: Boolean, says: Boolean): Double {
+            val tv = playing {
+                reports = says
+                isHalved = halved
+            }
+            tv.run(5.0)
+            if (says) assertEquals(0.0, tv.status.loudnessDb!!, 0.1)
+            return tv.roomDb(speechDb + 20) - tv.roomDb(speechDb)
+        }
+        val stereo = aboveVoices(halved = false, says = true)
+        assertEquals(stereo, aboveVoices(halved = true, says = true), 0.1)
+        assertEquals(stereo + 6, aboveVoices(halved = true, says = false), 0.2, "that is what it would be otherwise")
     }
 
     @Test

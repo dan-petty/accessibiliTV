@@ -54,13 +54,15 @@ class Leveller {
 
     /**
      * One step. [target] is the loudness speech should have, in LUFS, and [liftDb] how far quiet speech may be raised.
-     * [leftDb] is about what compressor and limiter leave of the last half second, relative to [target]. [speech] says that
-     * someone has spoken in the last few seconds. During an advertisement ([isAd]) the earned gain is kept, so that the
-     * programme comes back at the right level.
+     * Speech in this programme comes out [speechDb] above [target], which is never more than 0, and a loud event stands out
+     * from there. [leftDb] is about what compressor and limiter leave of the last half second, relative to the same. [speech]
+     * says that someone has spoken in the last few seconds. During an advertisement ([isAd]) the earned gain is kept, so that
+     * the programme comes back at the right level.
      */
     fun tick(
         seconds: Double,
         target: Double,
+        speechDb: Double,
         loudness: Loudness,
         leftDb: Double,
         profile: SoundProfile,
@@ -83,10 +85,10 @@ class Leveller {
         }
 
         // A loud event is turned down fast and released soon. How fast the gain itself moves is up to the controller.
-        val level = loudness.now + programme
-        val wanted = if (level > target + profile.jumpDb - 1) min(0.0, profile.landDb - leftDb) else 0.0
-        hotFor = if (level > target + profile.jumpDb) hotFor + seconds else 0.0
-        val certain = hotFor >= 0.2 - TINY || level > target + profile.jumpDb + UNMISTAKABLE_DB
+        val aboveDb = loudness.now + programme - target - speechDb
+        val wanted = if (aboveDb > profile.jumpDb - 1) min(0.0, profile.landDb - leftDb) else 0.0
+        hotFor = if (aboveDb > profile.jumpDb) hotFor + seconds else 0.0
+        val certain = hotFor >= 0.2 - TINY || aboveDb > profile.jumpDb + UNMISTAKABLE_DB
         calmFor = if (wanted > eventDb) calmFor + seconds else 0.0
         if (wanted < eventDb && certain || calmFor >= CALM_S - TINY) eventDb = wanted
 

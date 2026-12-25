@@ -2,8 +2,10 @@ package com.danielpetty.accessibilitv.core.guard
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Reads reports from virtual TVs with the guard running, shortened, and changes them into what other TVs would say. */
 class SoundPathsTest {
@@ -52,6 +54,23 @@ class SoundPathsTest {
         val louder = sound.replace("  -28     0     0     0  ", "  -10     0     0     0  ")
         assertEquals(-28.0, soundPaths(playing.replace(sound, "$sound\n$sound"), guardPid).volumeDb)
         assertNull(soundPaths(playing.replace(sound, "$sound\n$louder"), guardPid).volumeDb)
+    }
+
+    @Test
+    fun `older versions halve surround sound when they mix it down to two speakers`() {
+        for (name in listOf("android-10-with-subtitles", "android-11")) {
+            val old = report(name)
+            fun isHalved(speakers: String, report: String = old, halvesSurround: Boolean = true) =
+                soundPaths(report.replace(" A  0x000 00000001 00000003  48000  3 ", " A  0x000 00000001 $speakers  48000  3 "), reports.getValue(name), halvesSurround).isHalved
+            for (surround in listOf("0000003F", "0000060F", "0000063F", "00000033")) {
+                assertTrue(isHalved(surround), "$name, $surround")
+                assertFalse(isHalved(surround, halvesSurround = false), "$name, $surround on a newer version")
+                val sixSpeakers = old.replaceFirst("  Channel count: 2\n  Channel mask: 0x00000003 ", "  Channel count: 6\n  Channel mask: 0x0000003f ")
+                assertFalse(isHalved(surround, sixSpeakers), "$name, $surround for six speakers")
+            }
+            // One speaker, two, and six channels without a word on where they belong.
+            for (other in listOf("00000001", "00000003", "8000003F")) assertFalse(isHalved(other), "$name, $other")
+        }
     }
 
     @Test

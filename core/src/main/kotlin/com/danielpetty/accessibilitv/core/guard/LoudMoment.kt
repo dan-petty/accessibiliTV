@@ -12,7 +12,7 @@ data class LoudMoment(
     /** Package name of the app that was playing, or null when it was unknown. */
     val app: String? = null,
     val isAd: Boolean = false,
-    /** The loudest half second ahead of the guard, in dB relative to normal speech. */
+    /** The loudest half second ahead of the guard, in dB relative to speech. If a programme has quiet voices, those count. */
     val loudDb: Double,
     /** About what the guard left of it, on the same scale. */
     val leftDb: Double,

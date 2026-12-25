@@ -51,6 +51,22 @@ class GuardLoopTest {
         }
     }
 
+    /** People turn the TV up for such a film, and its loud sounds come up as well. */
+    @Test
+    fun `a film with quiet voices is held down as much as any other`() {
+        for (strength in Strength.entries) for (quieter in listOf(3.0, 6.0)) {
+            fun leftOf(sound: Sound, usual: UsualLoudness): Double {
+                val run = runGuard(speech.gain(-quieter).lasting(6.0) + sound.gain(-quieter), GuardController(usual = usual), protection(strength))
+                return loudest(run.after, 6.0, 8.0) + quieter
+            }
+            for (sound in listOf(TestSounds.tone(2.0, 1_000.0, speechLevel + 20), TestSounds.cry(2.0, speechLevel + 20), TestSounds.pink(2.0, speechLevel + 20, seed = 3))) {
+                val usual = loudest(runGuard(speech.lasting(6.0) + sound, fixed = protection(strength)).after, 6.0, 8.0)
+                assertEquals(usual, leftOf(sound, UsualLoudness(-quieter)), 0.3, "$strength, $quieter dB quieter")
+                assertTrue(leftOf(sound, UsualLoudness()) > usual + 1, "$strength, $quieter dB quieter: that is what it would be otherwise")
+            }
+        }
+    }
+
     /** The leveller hardly takes this for an event, so the effect has to do it alone. */
     @Test
     fun `a cry only ten decibels above speech is held down as well`() {

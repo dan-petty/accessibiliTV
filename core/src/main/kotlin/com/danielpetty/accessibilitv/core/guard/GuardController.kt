@@ -20,7 +20,7 @@ data class Moment(
     /** On some devices the meter hears the sound after the effect and not before it. */
     val meterAfterEffect: Boolean = false,
     val channels: Int = 2,
-    /** Volume that Android has already applied to the sound before it reaches the effect, in dB. Never above 0. */
+    /** How far Android has turned the sound down before it reaches the effect, in dB. Never above 0. */
     val volumeDb: Double = 0.0,
     /** Someone has spoken in the last few seconds. */
     val speech: Boolean = false,
@@ -30,6 +30,8 @@ data class Moment(
     val output: String = "",
     /** It is more than a guess where the volume is applied. Otherwise everything may be quieter than it seems, so nothing is kept for later. */
     val isVolumeCertain: Boolean = true,
+    /** Some app plays media. Clicks in the menus and the tone of the checks say nothing about how loud speech is. */
+    val playing: Boolean = true,
 )
 
 /**
@@ -46,6 +48,7 @@ data class Moment(
 class GuardController(
     /** The gain that suited each app last time, by package name. The caller may keep it between runs. */
     private val knownGains: MutableMap<String, Double> = mutableMapOf(),
+    private val usual: UsualLoudness = UsualLoudness(),
 ) {
     private val leveller = Leveller()
     private var windows = LoudnessWindows(TICK_MS)
@@ -72,7 +75,11 @@ class GuardController(
     var momentDb: Double? = null
         private set
 
-    /** About what the guard left of [momentDb]. */
+    /** The same relative to speech in this programme, where that is quieter than normal. */
+    var loudDb: Double? = null
+        private set
+
+    /** About what the guard left of [loudDb]. */
     var leftDb = 0.0
         private set
 
@@ -83,7 +90,13 @@ class GuardController(
     }
 
     /** The volume is applied elsewhere, so all sound so far was [byDb] quieter than it seemed, or louder when that is below 0. */
-    fun correctLoudness(byDb: Double) = leveller.correct(byDb)
+    fun correctLoudness(byDb: Double) {
+        leveller.correct(byDb)
+        usual.startOver()
+    }
+
+    /** Somebody has turned the TV up by [byDb]. */
+    fun turnedUp(byDb: Double) = usual.turnedUp(byDb)
 
     fun tick(moment: Moment): EffectSetting {
         val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
@@ -92,6 +105,7 @@ class GuardController(
             app = moment.app
             output = moment.output
             leveller.startOver(app?.let(knownGains::get))
+            usual.newProgramme()
             windows.reset()
             loudness = null
         }
@@ -102,29 +116,31 @@ class GuardController(
         if (rmsDb != null) {
             loudness = windows.add(if (rmsDb <= PathWatch.NOTHING_DB) SILENCE_DB else rmsDb - volumeDb, moment.channels)
         }
-        momentDb = loudness?.now?.minus(SPEECH_LUFS)?.takeIf { rmsDb != null }
-        val limitedDb = (momentDb ?: 0.0) + (if (rmsDb == null) 0.0 else told.lastOrNull()?.run { levelBehindLimiter(rmsDb) - rmsDb } ?: 0.0)
+        val heard = loudness.takeIf { rmsDb != null }
+        momentDb = heard?.now?.minus(SPEECH_LUFS)
+        val speechDb = speechDb(moment, heard)
+        loudDb = momentDb?.minus(min(0.0, speechDb - inputGain))
+        val limitedDb = (momentDb ?: 0.0) - speechDb + (if (rmsDb == null) 0.0 else told.lastOrNull()?.run { levelBehindLimiter(rmsDb) - rmsDb } ?: 0.0)
         leftDb = limitedDb + trim
 
         val protection = moment.protection
         val profile = SoundProfile.of(protection.strength)
         val levelled = if (protection.enabled) {
-            val heard = loudness.takeIf { rmsDb != null }
             if (heard == null) {
                 leveller.tickBlind(seconds)
             } else {
                 // Without the trim, because that is where the leveller's answer to a loud event goes.
-                leveller.tick(seconds, SPEECH_LUFS, heard, limitedDb, profile, protection.liftDb, moment.speech, moment.isAd)
+                leveller.tick(seconds, SPEECH_LUFS, speechDb, heard, limitedDb, profile, protection.liftDb, moment.speech, moment.isAd)
             }
         } else {
             0.0
         }
         if (protection.enabled && moment.isVolumeCertain) app?.let { knownGains[it] = min(0.0, leveller.earned) }
         inputGain = moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
-        trim = moveTrim(moment, volumeDb, seconds)
+        trim = moveTrim(moment, speechDb, volumeDb, seconds)
 
         // Channels share their power in stereo. In surround, speech comes from the centre alone and is that much stronger there.
-        val base = SPEECH_LUFS + (if (moment.channels > 2) CENTRE_ONLY_DB else 0.0) - protection.extraCareDb
+        val base = SPEECH_LUFS + speechDb + (if (moment.channels > 2) CENTRE_ONLY_DB else 0.0) - protection.extraCareDb
         val open = OPEN_THRESHOLD_DB.takeIf { !protection.enabled }
         val relax = RELAX_PER_SECOND * seconds
         val wantedBands = DoubleArray(profile.bands.size) { open ?: (base + profile.bands[it].thresholdDb) }
@@ -141,6 +157,15 @@ class GuardController(
             told.addLast(it)
             if (told.size > METER_TICKS + ANSWER_TICKS) told.removeFirst()
         }
+    }
+
+    /** About how loud speech in this programme goes into the compressor, relative to normal speech and never above that. */
+    private fun speechDb(moment: Moment, heard: Loudness?): Double {
+        if (heard != null && moment.playing && !moment.isAd) usual.hear(moment.elapsedMs, heard.lastThreeSeconds - SPEECH_LUFS + min(0.0, inputGain))
+        // To a meter behind the effect, everything that is held down a lot looks quiet. So the limits could get stuck down there.
+        val limiterDb = SoundProfile.of(moment.protection.strength).limiterDb - moment.protection.extraCareDb
+        val lowest = if (moment.meterAfterEffect) LOWEST_LIMITER_BEFORE_METER_DB - limiterDb else UsualLoudness.LOWEST_DB
+        return min(0.0, max(usual.db, lowest) + max(0.0, inputGain))
     }
 
     private fun levelAheadOfEffect(moment: Moment): Double? {
@@ -161,24 +186,24 @@ class GuardController(
     private fun heard(gainDb: (EffectSetting) -> Double): Double =
         powerToDb(told.dropLast(ANSWER_TICKS).ifEmpty { told }.map { dbToPower(gainDb(it)) }.average())
 
-    private fun moveTrim(moment: Moment, volumeDb: Double, seconds: Double): Double {
+    private fun moveTrim(moment: Moment, speechDb: Double, volumeDb: Double, seconds: Double): Double {
         if (moment.elapsedMs >= freshUntilMs) freshDb = 0.0
         val protection = moment.protection
         if (!protection.enabled) return moveTo(trim, 0.0, down = 0.0, up = TRIM_UP_PER_SECOND * seconds)
         if (protection.mute) return moveTo(trim, MUTE_DB, down = MUTE_PER_SECOND * seconds, up = 0.0)
         // What was turned down in advance does not have to be turned down again when it comes.
-        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + maxOf(freshDb, aheadDb(moment, volumeDb), -leveller.eventDb))
+        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + maxOf(freshDb, aheadDb(moment, speechDb, volumeDb), -leveller.eventDb))
         // Coming back from silence starts at a level that can just be heard, so there is no long gap.
         val from = if (wanted > trim) max(trim, -MAX_REDUCTION_DB) else trim
         return moveTo(from, wanted, down = TRIM_DOWN_PER_SECOND * seconds, up = TRIM_UP_PER_SECOND * seconds)
     }
 
-    /** How far to turn down for a sound that is about to come: by what the limiter would leave of it above normal speech. */
-    private fun aheadDb(moment: Moment, volumeDb: Double): Double {
+    /** How far to turn down for a sound that is about to come: by what the limiter would leave of it above speech. */
+    private fun aheadDb(moment: Moment, speechDb: Double, volumeDb: Double): Double {
         val expected = moment.expectedDb?.takeUnless { it.isNaN() } ?: return 0.0
         val effect = told.lastOrNull() ?: return 0.0
-        val speechRmsDb = SPEECH_LUFS - LoudnessWindows.aboveMeterDb(moment.channels) + volumeDb
-        return (effect.levelBehindLimiter(speechRmsDb + expected) - speechRmsDb).coerceIn(0.0, MOST_AHEAD_DB)
+        val normalDb = SPEECH_LUFS - LoudnessWindows.aboveMeterDb(moment.channels) + volumeDb
+        return (effect.levelBehindLimiter(normalDb + expected) - normalDb - speechDb).coerceIn(0.0, MOST_AHEAD_DB)
     }
 
     private fun moveTo(from: Double, to: Double, down: Double, up: Double): Double = to.coerceIn(from - down, from + up)
@@ -198,6 +223,9 @@ class GuardController(
 
         /** A new setting reaches the effect about a tenth of a second after the reading it answers. */
         private const val ANSWER_TICKS = 2
+
+        /** Relative to normal speech, which still looks louder than quiet speech behind a limiter at this level. */
+        private const val LOWEST_LIMITER_BEFORE_METER_DB = -3.0
 
         private const val CENTRE_ONLY_DB = 3.0
         private const val LOWEST_VOLUME_DB = -60.0

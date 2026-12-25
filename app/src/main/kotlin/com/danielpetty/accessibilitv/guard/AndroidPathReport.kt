@@ -32,7 +32,7 @@ class AndroidPathReport(private val context: Context, private val handler: Handl
         if (isBusy || !isAllowed(context)) return answer(null)
         isBusy = true
         thread(name = "report") {
-            val paths = read()?.let { soundPaths(it, Process.myPid()) }
+            val paths = read()?.let { soundPaths(it, Process.myPid(), halvesSurround = Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) }
             handler.post {
                 isBusy = false
                 if (paths != last) Log.i("Guard", "Android says that sound goes ${paths?.path ?: "somewhere"}: ${paths?.ways}")
