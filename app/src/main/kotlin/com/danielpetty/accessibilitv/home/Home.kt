@@ -320,6 +320,7 @@ class Home(private val context: Context) {
 
     /** Somebody has opened the app. Some TVs end an app so thoroughly that Android leaves it alone until then. */
     fun opened() {
+        setup.cameBack()
         look()
         scope.launch {
             GuardWatch(context).look()

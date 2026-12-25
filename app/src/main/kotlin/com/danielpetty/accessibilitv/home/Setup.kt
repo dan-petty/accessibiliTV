@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.guard.AndroidPathReport
@@ -40,6 +41,15 @@ class Setup(private val context: Context) {
     private val outputs = Outputs(context.getSystemService(AudioManager::class.java), context.contentResolver)
     private val switch = GuardSwitch(context)
 
+    /** The page of the TV that was opened last. */
+    @Volatile
+    private var opened: String? = null
+    private var openedMs = 0L
+
+    /** Pages that this TV announces but does not have. */
+    @Volatile
+    private var missing = emptySet<String>()
+
     fun look() = SetupState(
         guard = switch.isOn,
         loudness = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -52,34 +62,55 @@ class Setup(private val context: Context) {
 
     /** Starts the guard if a computer has allowed that before, or opens the page on which the person can do it. */
     suspend fun switchGuardOn() {
-        if (!switch.canBeMoved) return open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        if (!switch.canBeMoved) return open(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         // A guard that runs says something several times a second.
         if (Guard.status.value == null) switch.turnOn()
     }
 
-    fun openSessions() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    fun openSessions() = open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
 
     /** Turns surround sound off if a computer has allowed that before, or opens the page on which the person can do it. */
     fun changeSurround() {
         if (switch.canBeMoved) Settings.Global.putInt(context.contentResolver, Outputs.SURROUND_SETTING, Outputs.SURROUND_NEVER)
-        if (!outputs.isSurroundOff()) open(Intent(Settings.ACTION_SOUND_SETTINGS))
+        if (!outputs.isSurroundOff()) open(Settings.ACTION_SOUND_SETTINGS)
+    }
+
+    /**
+     * Call this whenever the app is in front again. On some TVs with Android 10 or 11 the settings announce a page that they do
+     * not have, and end when they look for it. Then the app is back sooner than a person could be.
+     */
+    fun cameBack() {
+        val page = opened ?: return
+        opened = null
+        if (page == Settings.ACTION_SETTINGS || SystemClock.elapsedRealtime() - openedMs >= TOO_SOON_MS) return
+        Log.i("Setup", "The page for $page is gone at once")
+        missing += page
+        open(page)
     }
 
     /** Not every TV has every page. The settings themselves are always there. */
-    private fun open(page: Intent) {
-        for (intent in listOf(page, Intent(Settings.ACTION_SETTINGS))) {
+    private fun open(page: String) {
+        for (action in listOf(page, Settings.ACTION_SETTINGS) - missing) {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             // In place of a page that is missing, some TVs only have a note that nothing can open it.
             if (intent.resolveActivity(context.packageManager)?.packageName.orEmpty().endsWith("frameworkpackagestubs")) continue
             try {
-                return context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                openedMs = SystemClock.elapsedRealtime()
+                opened = action
+                return context.startActivity(intent)
             } catch (e: ActivityNotFoundException) {
-                Log.i("Setup", "This TV has no page for ${intent.action}")
+                Log.i("Setup", "This TV has no page for $action")
             } catch (e: SecurityException) {
-                Log.i("Setup", "This TV does not open the page for ${intent.action}")
+                Log.i("Setup", "This TV does not open the page for $action")
             }
         }
     }
 
     private fun listeners() = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
         .split(':').mapNotNull(ComponentName::unflattenFromString)
+
+    private companion object {
+        /** Slow TVs need more than a second to start their settings. */
+        const val TOO_SOON_MS = 2_000L
+    }
 }

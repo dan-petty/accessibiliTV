@@ -55,7 +55,15 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
                 onSessions,
             )
         }
-        item { Step("4. Turn surround sound off", "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\". If you do not see it, open \"Advanced sound settings\" first.", state.surroundOff, onSurround) }
+        item {
+            Step(
+                "4. Turn surround sound off",
+                "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\". If you do not see it, open \"Advanced sound settings\" first. " +
+                    "If only the first page of the settings opens, look for \"Sound\" there or under \"Device Preferences\".",
+                state.surroundOff,
+                onSurround,
+            )
+        }
         item { ActionRow("5. Check your apps", "Finds out which apps the protection reaches on this TV.", onClick = onCheckApps) }
         item {
             Step(
