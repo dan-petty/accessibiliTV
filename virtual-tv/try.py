@@ -620,6 +620,12 @@ def forced_to_stop(by_hand):
         check_within(60, lambda: volume()[0] < before, "the TV is turned down when the app may not switch the guard on")
         says_that_it_has_stopped(said, "Open accessibiliTV to switch it on.")
         switch_guard(on=True)
+        time.sleep(15)
+        if version() == 30 and not guard_runs():
+            # It can take the guard for one that has crashed. The app says that it has to go off and on again then.
+            say("  Android 11 has not started it, so off and on again")
+            switch_guard(on=False)
+            switch_guard(on=True)
     check_within(60, guard_runs, "the guard is back after a forced stop")
     time.sleep(3)
     check_volume(before, "the TV is as loud as before")

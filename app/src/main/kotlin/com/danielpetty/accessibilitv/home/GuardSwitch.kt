@@ -44,10 +44,18 @@ class GuardSwitch(private val context: Context) {
 
     /** If the switch is on already, it goes off first. Only then does Android start a guard that it has given up. */
     suspend fun turnOn() {
-        if (isInList) {
-            write(others())
-            delay(PAUSE_MS)
+        if (!isInList) {
+            putOnList()
+            // Android 11 can take a guard that somebody has stopped with the rest of the app for one that it has given up.
+            startNow()
+            if (guardRuns) return
         }
+        write(others())
+        delay(PAUSE_MS)
+        putOnList()
+    }
+
+    private fun putOnList() {
         write(others() + guard.flattenToString())
         Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
     }

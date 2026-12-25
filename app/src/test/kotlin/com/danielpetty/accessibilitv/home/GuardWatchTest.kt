@@ -31,6 +31,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,10 +186,42 @@ class GuardWatchTest {
     }
 
     @Test
-    fun `a guard that the TV has taken off its list is put back`() = runTest {
+    fun `a guard that the TV has taken off its list is put back, and gets the time that a slow TV needs`() = runTest {
         allowSwitching()
         list = OTHER
-        watch.look()
+        val look = launch { watch.look() }
+        advanceTimeBy(100)
+        guardAnswers()
+        advanceTimeBy(1_100)
+        for (second in 1..12) {
+            assertEquals("after $second seconds", switchedOn, list)
+            advanceTimeBy(1_000)
+        }
+        guardRuns(true)
+        guardAnswers()
+        advanceTimeBy(1_100)
+        assertEquals(switchedOn, list)
+        assertEquals("the app has let go of it", 0, asking)
+        look.join()
+        assertEquals(switchedOn, list)
+    }
+
+    /** Android 11 can mistake a guard that somebody has stopped with the rest of the app for one that it has given up. */
+    @Test
+    fun `a guard that Android does not start although it is back on the list is switched off and on`() = runTest {
+        allowSwitching()
+        list = OTHER
+        val look = launch { watch.look() }
+        advanceTimeBy(100)
+        guardAnswers()
+        advanceTimeBy(1_100)
+        assertEquals("it is on the list again", switchedOn, list)
+        guardAnswers()
+        advanceTimeBy(1_100)
+        assertEquals("but Android has not started it", OTHER, list)
+        advanceTimeBy(2_000)
+        assertEquals(switchedOn, list)
+        look.join()
         assertEquals(switchedOn, list)
     }
 
@@ -345,10 +378,16 @@ class GuardWatchTest {
     fun `somebody who switches the guard on in the app only has to wait if Android has given it up`() = runTest {
         allowSwitching()
         list = OTHER
-        watch.switchOn()
+        val first = launch { watch.switchOn() }
+        runCurrent()
         assertEquals(switchedOn, list)
-        assertEquals(0, currentTime)
+        guardRuns(true)
+        guardAnswers()
+        first.join()
+        assertEquals(switchedOn, list)
+        assertTrue("$currentTime ms", currentTime <= 1_000)
 
+        guardRuns(false)
         val switching = launch { watch.switchOn() }
         advanceTimeBy(1_000)
         assertEquals("it may just be starting", switchedOn, list)
