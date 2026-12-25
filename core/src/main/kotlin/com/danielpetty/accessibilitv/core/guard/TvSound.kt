@@ -103,4 +103,9 @@ data class TvState(
     val others: Boolean = false,
     /** The sound goes over the air, to headphones or a speaker. Most of them set the volume themselves. */
     val wireless: Boolean = false,
+    /**
+     * The sound goes over a cable to a soundbar or receiver. Some of them take every change of the volume that an app makes
+     * for a key press, or for nothing at all, and put their own number back a moment later.
+     */
+    val soundbar: Boolean = false,
 )

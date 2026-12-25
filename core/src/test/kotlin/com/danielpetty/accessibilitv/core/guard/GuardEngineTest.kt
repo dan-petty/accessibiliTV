@@ -468,11 +468,14 @@ class GuardEngineTest {
             tv.run(4.0)
             assertNull(tv.toneDb, "waits for a quiet moment")
             var loudest = -200.0
-            tv.run(20.0) { tv.toneDb?.let { tone -> loudest = maxOf(loudest, tone + if (place == VolumePlace.ELSEWHERE) 0.0 else tv.dbOfStep(tv.step)) } }
+            // Behind the effect, the first check only shows that the meter sits there.
+            tv.run(if (after) 30.0 else 20.0) {
+                tv.toneDb?.let { tone -> loudest = maxOf(loudest, tone + if (place == VolumePlace.ELSEWHERE) 0.0 else tv.dbOfStep(tv.step)) }
+                assertEquals(tv.chosen, tv.step, "the volume stays as it is")
+            }
             assertEquals(OutputTraits(place, after, heard = true), tv.saved.outputs["HDMI"], "$place, meter after effect: $after")
             assertTrue(loudest <= OutputCheck.TONE_DB + 0.01, "the tone reaches $loudest dB")
             assertNull(tv.toneDb)
-            assertEquals(tv.chosen, tv.step)
         }
     }
 
@@ -499,8 +502,7 @@ class GuardEngineTest {
             before = tv.toneDb
         }
         assertEquals(5, tones)
-        assertEquals(OutputTraits(heard = false), tv.saved.outputs["HDMI"])
-        assertEquals(tv.chosen, tv.step)
+        assertNull(tv.saved.outputs["HDMI"])
     }
 
     @Test
@@ -537,14 +539,13 @@ class GuardEngineTest {
 
     @Test
     fun `the output check makes way for a film, for the remote and for standby`() {
-        for (disturb in listOf<FakeTv.() -> Unit>({ soundDb = speechDb }, { choose(12) }, { choose(17) }, { awake = false })) for (after in listOf(6.0, 7.0, 10.5)) {
+        for (disturb in listOf<FakeTv.() -> Unit>({ soundDb = speechDb }, { choose(12) }, { choose(17) }, { pressMute() }, { awake = false })) for (after in listOf(5.2, 7.0, 9.4)) {
             val tv = FakeTv()
             tv.run(after)
             assertNotNull(tv.toneDb)
             tv.disturb()
             tv.run(0.1)
             assertNull(tv.toneDb)
-            assertEquals(tv.chosen, tv.step)
             assertTrue(tv.saved.outputs.isEmpty())
         }
     }
@@ -808,17 +809,36 @@ class GuardEngineTest {
     }
 
     @Test
-    fun `an output that goes away during the check gets its volume back later`() {
+    fun `a check of one output says nothing about the next one`() {
         val tv = FakeTv()
-        tv.run(10.0)
-        assertTrue(tv.step < tv.chosen)
+        tv.run(9.0)
+        assertNotNull(tv.toneDb)
         tv.output = "Bluetooth"
-        tv.run(1.0)
-        assertEquals(15, tv.step)
-        tv.output = "HDMI"
-        tv.run(3.0)
-        assertEquals(15, tv.step)
-        assertTrue(tv.saved.loweredVolumes.isEmpty())
+        tv.mixer = 1
+        tv.volumePlace = headphones
+        tv.run(0.1)
+        assertNull(tv.toneDb)
+        tv.run(40.0)
+        assertEquals(mapOf("Bluetooth" to OutputTraits(headphones, heard = true)), tv.saved.outputs)
+    }
+
+    /** At full volume, the tone cannot tell where the volume sits. That makes no difference there, but it does later. */
+    @Test
+    fun `an output that was at full volume is checked again once it is not`() {
+        for (place in VolumePlace.entries) for (after in listOf(false, true)) {
+            val tv = FakeTv(chosenStep = FakeTv.LOUDEST_STEP).apply {
+                volumePlace = place
+                meterAfterEffect = after
+            }
+            tv.run(120.0)
+            val isKnown = place == VolumePlace.ELSEWHERE
+            assertEquals(OutputTraits(if (isKnown) place else VolumePlace.BEFORE_EFFECT, after, heard = isKnown), tv.saved.outputs["HDMI"])
+            tv.run(120.0) { assertNull(tv.toneDb, "that is enough for now") }
+            if (isKnown) continue
+            tv.choose(10)
+            tv.run(60.0)
+            assertEquals(OutputTraits(place, after, heard = true), tv.saved.outputs["HDMI"])
+        }
     }
 
     @Test
@@ -950,20 +970,6 @@ class GuardEngineTest {
         tv.restartGuard()
         tv.run(5.0)
         assertEquals(15, tv.step)
-    }
-
-    @Test
-    fun `mute during the output check leaves nothing behind`() {
-        val tv = FakeTv()
-        tv.run(10.0)
-        assertTrue(tv.step < 15)
-        tv.pressMute()
-        tv.run(3.0)
-        assertTrue(tv.muted)
-        tv.pressMute()
-        tv.run(3.0)
-        assertEquals(15, tv.step)
-        assertTrue(tv.saved.loweredVolumes.isEmpty())
     }
 
     @Test

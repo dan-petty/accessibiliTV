@@ -24,14 +24,6 @@ class HeadphonesTest {
             dbAnyway = { share.getOrNull(it - 1)?.let { part -> mediaDb(100.0 * (steps * part).toInt() / steps) } ?: 0.0 }
         }
 
-    /** Android's own curve for media. */
-    private fun mediaDb(percent: Double): Double {
-        val points = listOf(1.0 to -58.0, 20.0 to -40.0, 60.0 to -17.0, 100.0 to 0.0)
-        val at = percent.coerceIn(1.0, 100.0)
-        val (low, high) = points.zipWithNext().first { (_, high) -> at <= high.first }
-        return low.second + (at - low.first) * (high.second - low.second) / (high.first - low.first)
-    }
-
     private fun each(test: (steps: Int, share: List<Double>, says: Boolean) -> Unit) {
         for (steps in listOf(15, 25)) for (share in shares) for (says in listOf(false, true)) test(steps, share, says)
     }
@@ -52,8 +44,8 @@ class HeadphonesTest {
     fun `what Android turns down anyway is not taken for the volume`() = each { steps, share, _ ->
         for (known in listOf(false, true)) for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (step in 1..steps) {
             val tv = tv(steps, share, step, place, known = known)
-            // Without a step that is clearly lower, there is nothing to find out.
-            if (tv.dbOfStep(step) - tv.dbOfStep(1) < OutputCheck.CLEAR_DROP_DB) continue
+            // Close to full volume it makes no difference where the volume sits, so nothing can tell.
+            if (tv.dbAnyway(step) - tv.dbOfStep(step) < OutputCheck.CLEAR_DB) continue
             tv.run(120.0)
             assertEquals(OutputTraits(place, heard = true), tv.saved.outputs["Bluetooth"], "step $step of $steps, $share, known $known")
         }
@@ -115,7 +107,7 @@ class HeadphonesTest {
     fun `a meter behind the effect does not hide what headphones do`() = each { steps, share, _ ->
         for (known in listOf(false, true)) for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (step in 1..steps) {
             val tv = tv(steps, share, step, place, known = known).apply { meterAfterEffect = true }
-            if (tv.dbOfStep(step) - tv.dbOfStep(1) < OutputCheck.CLEAR_DROP_DB) continue
+            if (tv.dbAnyway(step) - tv.dbOfStep(step) < OutputCheck.CLEAR_DB) continue
             tv.run(120.0)
             assertEquals(OutputTraits(place, meterAfterEffect = true, heard = true), tv.saved.outputs["Bluetooth"], "step $step of $steps, $share, known $known")
             // Somebody changes a setting of the headphones.
@@ -147,10 +139,10 @@ class HeadphonesTest {
         }
     }
 
-    /** A soundbar can take over the volume a little after the guard has looked for the first time. */
+    /** The TV can take over the volume a little after the guard has looked for the first time. */
     @Test
     fun `where the volume cannot be changed any more, the sound comes back slowly`() {
-        val tv = tv(15, shares[1], 11)
+        val tv = tv(15, emptyList(), 11).apply { output = "HDMI" }
         tv.soundDb = speechDb
         tv.run(1.0)
         tv.volumePlace = VolumePlace.ELSEWHERE
@@ -159,7 +151,7 @@ class HeadphonesTest {
         assertEquals(speechDb + 2 * tv.dbOfStep(11), before, 2.0, "so far it is too quiet")
         tv.soundDb = null
         tv.run(60.0)
-        assertEquals(VolumePlace.ELSEWHERE, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+        assertEquals(VolumePlace.ELSEWHERE, tv.saved.outputs.getValue("HDMI").volumePlace)
         tv.soundDb = speechDb
         var seconds = 0
         repeat(30) {

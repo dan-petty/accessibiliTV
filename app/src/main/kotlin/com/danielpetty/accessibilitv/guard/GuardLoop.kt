@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -185,6 +186,8 @@ class GuardLoop(
             awake = power.isInteractive,
             others = players.hasOthers,
             wireless = output.type in Outputs.BLUETOOTH,
+            // Android 13 refuses to change the volume of those that only know the keys of a remote control. That shows at once.
+            soundbar = output.type in Outputs.SOUNDBARS && Build.VERSION.SDK_INT != Build.VERSION_CODES.TIRAMISU,
         )
         volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)

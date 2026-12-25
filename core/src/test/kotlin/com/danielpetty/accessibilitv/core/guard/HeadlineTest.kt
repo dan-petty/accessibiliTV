@@ -34,6 +34,22 @@ class HeadlineTest {
     }
 
     @Test
+    fun `it does not claim that a soundbar is turned down when nobody can tell`() {
+        val past = playing.copy(coverage = Coverage.BYPASSED, volumeLowered = true, isLoweringDoubtful = true)
+        val ready = GuardStatus(coverage = Coverage.READY, volumeLowered = true, isLoweringDoubtful = true)
+        val texts = listOf(
+            headline(past, switchedOn = true, app = "Films").detail,
+            past.warning("Films"),
+            troubleWithProtection(ready, past, GuardMemory(), switchedOn = true, app = "Films").orEmpty(),
+        )
+        for (text in texts) {
+            assertContains(text, "it may not do that. If it stays loud, turn it down yourself.")
+            assertFalse("is turned down" in text)
+        }
+        assertFalse("soundbar" in past.copy(volumeLowered = false).warning("Films"))
+    }
+
+    @Test
     fun `a change that the guard does not know about yet comes before any good news`() {
         for (status in listOf(playing, playing.copy(enabled = false), playing.copy(coverage = Coverage.BYPASSED))) {
             val headline = headline(status, switchedOn = true, app = "Films", isSaved = false)

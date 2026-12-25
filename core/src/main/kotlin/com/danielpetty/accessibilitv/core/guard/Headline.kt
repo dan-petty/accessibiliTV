@@ -20,7 +20,7 @@ fun headline(status: GuardStatus?, switchedOn: Boolean, app: String, isSaved: Bo
         return Headline(Mood.CARE, "Your last change does not count yet", "This TV cannot save it right now, perhaps because its storage is full. Removing an app that you do not need helps. This app keeps trying.")
     }
     if (!status.enabled) return Headline(Mood.OFF, "The protection is off", "Loud sounds are not held down.")
-    val lowered = if (status.volumeLowered) " The TV is turned down for now." else ""
+    val lowered = status.loweredInWords()?.let { " $it" }.orEmpty()
     val place = if (status.playing) "$app on ${status.output}." else "Nothing is playing right now."
     return when (status.coverage) {
         Coverage.PROTECTED -> Headline(Mood.GOOD, "Sudden loud sounds are held down", place)
@@ -58,10 +58,17 @@ fun troubleWithProtection(now: GuardStatus?, last: GuardStatus?, memory: GuardMe
         // The previews in the menu of an app may go through the guard when its films do not.
         val goesPast = last.app?.let { memory.goesThrough(it, last.output) } == false
         val known = if (goesPast) last.copy(coverage = Coverage.BYPASSED, isDoubtful = false) else last
-        known.copy(enabled = now.enabled, volumeLowered = now.volumeLowered)
+        known.copy(enabled = now.enabled, volumeLowered = now.volumeLowered, isLoweringDoubtful = now.isLoweringDoubtful)
     }
     val headline = headline(status, switchedOn, app, isSaved)
     return "${headline.title}. ${headline.detail}".takeIf { headline.mood == Mood.CARE || headline.mood == Mood.BAD }
+}
+
+/** What the guard does about sound that it cannot hold down, or null when it does nothing. */
+private fun GuardStatus.loweredInWords() = when {
+    !volumeLowered -> null
+    isLoweringDoubtful -> "The soundbar or receiver was asked to turn down, but it may not do that. If it stays loud, turn it down yourself."
+    else -> "The TV is turned down for now."
 }
 
 /** What to put on top of [app] while it [GuardStatus.isUnprotected]. */
@@ -71,11 +78,7 @@ fun GuardStatus.warning(app: String): String {
         isDoubtful -> "Nothing can be heard from $app. Perhaps it sends its sound past the protection."
         else -> "$app sends its sound past the protection."
     }
-    val then = when {
-        volumeLowered -> "The TV is turned down for now."
-        isDoubtful -> "Then sudden loud sounds are not held down."
-        else -> "Sudden loud sounds are not held down."
-    }
+    val then = loweredInWords() ?: if (isDoubtful) "Then sudden loud sounds are not held down." else "Sudden loud sounds are not held down."
     return "$what $then"
 }
 

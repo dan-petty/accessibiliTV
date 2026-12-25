@@ -6,9 +6,30 @@ import com.danielpetty.accessibilitv.core.settings.Settings
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.test.assertTrue
 
 private class GuardDied : RuntimeException()
+
+/** Android's own curve for media: how far it turns the sound down at this share of the highest step. */
+fun mediaDb(percent: Double): Double {
+    val points = listOf(1.0 to -58.0, 20.0 to -40.0, 60.0 to -17.0, 100.0 to 0.0)
+    val at = percent.coerceIn(1.0, 100.0)
+    val (low, high) = points.zipWithNext().first { (_, high) -> at <= high.first }
+    return low.second + (at - low.first) * (high.second - low.second) / (high.first - low.first)
+}
+
+/** What becomes of a new volume that an app sets for a soundbar which only knows the keys of a remote control. */
+enum class Soundbar {
+    /** Android presses "volume up" or "volume down" once, and then shows the number of the soundbar again. So it is up to Android 12L. */
+    GETS_A_KEY,
+
+    /** The soundbar hears nothing of it, and Android does not notice. So it is on Android 14. */
+    HEARS_NOTHING,
+
+    /** The soundbar hears nothing of it, but Android shows its number again. So it is from Android 15 on. */
+    SHOWS_ITS_NUMBER,
+}
 
 /** A TV for tests. One app plays sound of a steady level through a mixer, on which the effect and the meter sit. */
 class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private val loudestStep: Int = LOUDEST_STEP) {
@@ -70,7 +91,25 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         VolumePlace.AFTER_EFFECT -> dbAnyway(step)
         VolumePlace.ELSEWHERE -> 0.0
     }
-    private fun behindDb(step: Int) = if (volumePlace == VolumePlace.BEFORE_EFFECT) 0.0 else dbOfStep(step)
+    private fun behindDb(step: Int) = when {
+        soundbar != null -> dbOfStep(soundbarStep)
+        volumePlace == VolumePlace.BEFORE_EFFECT -> 0.0
+        else -> dbOfStep(step)
+    }
+
+    /** The soundbar at the other end of the cable, if there is one that goes its own way, and its own volume in the steps of the TV. */
+    var soundbar: Soundbar? = null
+        set(value) {
+            field = value
+            soundbarStep = step
+        }
+    var soundbarStep = chosenStep
+        private set
+    private var showsNumberAtMs: Long? = null
+
+    /** How often the guard has set the volume. */
+    var timesSet = 0
+        private set
 
     /** What becomes of the sound at this step when there is no guard. */
     fun volumeDb(step: Int) = aheadDb(step) + behindDb(step)
@@ -232,9 +271,17 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         override fun set(step: Int) {
             if (!alive) return
             if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")
+            timesSet++
+            tellSoundbar(step - this.step)
             if (volumePlace != VolumePlace.ELSEWHERE) steps[device] = step
             if (step == 0) timesMuted++
             muted = step == 0
+        }
+
+        private fun tellSoundbar(change: Int) {
+            if (change == 0) return
+            if (soundbar == Soundbar.GETS_A_KEY) soundbarStep = (soundbarStep + change.sign).coerceIn(0, loudestStep)
+            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + SOUNDBAR_MS
         }
     }
 
@@ -321,8 +368,15 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             val due = answers.filter { it.first <= nowMs }
             answers -= due.toSet()
             due.forEach { it.second() }
+            if (showsNumberAtMs.let { it != null && nowMs >= it }) {
+                showsNumberAtMs = null
+                steps[device] = soundbarStep
+            }
             each()
-            val tv = TvState(soundDb != null, tunnelled || wantsTunnel, app, output, device, awake = awake, others = alarmDb != null, wireless = "Bluetooth" in output)
+            val tv = TvState(
+                soundDb != null, tunnelled || wantsTunnel, app, output, device,
+                awake = awake, others = alarmDb != null, wireless = "Bluetooth" in output, soundbar = soundbar != null,
+            )
             try {
                 volume.startTick(tv.device)
                 status = engine.tick(nowMs, tv, settings)
@@ -336,6 +390,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
                 val chosen = maxOf(1, chosenSteps.getValue(device))
                 assertTrue(step <= chosen, "the guard turned the volume of $device up to $step, but the person chose $chosen")
             }
+            if (soundbar != null) assertTrue(soundbarStep <= chosen, "the guard turned the soundbar up to $soundbarStep, but the person chose $chosen")
         }
     }
 
@@ -350,6 +405,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         val before = beforeZero.remove(device)
         if (wanted == 0) beforeZero[device] = this.step to chosen
         steps[device] = wanted
+        soundbarStep = wanted
         chosenSteps[device] = before?.takeIf { (same) -> same == wanted }?.second ?: wanted
     }
 
@@ -364,7 +420,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         endedSilence = muted
         muted = false
         if (volumePlace == VolumePlace.ELSEWHERE) return
-        steps[device] = (step + 1).coerceAtMost(loudestStep)
+        // Android counts from its own number, but shows that of the soundbar in the end.
+        soundbarStep = ((if (soundbar != null) soundbarStep else step) + 1).coerceAtMost(loudestStep)
+        steps[device] = soundbarStep
         chosenSteps[device] = maxOf(step, chosen)
         beforeZero -= device
     }
@@ -398,6 +456,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     companion object {
         const val SURROUND = " with surround sound"
         const val ANSWER_MS = 80L
+
+        /** By then, the number of the soundbar is back. */
+        const val SOUNDBAR_MS = 300L
 
         /** The longest piece of sound that a TV mixes at once. */
         const val MIXED_AT_ONCE_MS = 50L

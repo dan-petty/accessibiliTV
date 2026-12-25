@@ -99,7 +99,8 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 - **Some sound goes past it.** Surround sound does, and so do some films in Netflix, the TV's own channels and anything on another HDMI input. The app notices most surround sound and such films, and then turns the TV itself down. With the TV's own channels and other HDMI inputs it often notices nothing. Then nothing is held down, and nothing warns you.
 - **Surround sound has to stay off.** While subtitles are on, or a computer in your home says what loud sounds were, films with Dolby or DTS sound may otherwise not start at all.
 - **Some TVs switch the protection off after a restart or an update.** The set-up script lets the app switch itself back on. Without that, look into the app afterwards.
-- **It cannot turn a soundbar down** when the remote control changes the volume of the soundbar directly.
+- **It cannot turn every soundbar down.** It tries to when sound goes past it. But when the remote control changes the volume of the soundbar directly, many soundbars take no orders from an app. The app asks once, and says so if it cannot tell whether that helped.
+- **The first film with new wireless headphones can start out too quiet.** The app first has to find out who sets their volume. That usually takes seconds. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same.
 - **It has no sure sign for advertisements.** YouTube and Prime Video usually give them away, Netflix, Pluto TV and Tubi do not. There, advertisements are held down like everything else.
 - **Many paid streaming apps keep their sound to themselves.** Android hands out silence then, and there are no subtitles. The app says so. The protection still works.
 - **After the TV restarts, subtitles and the names of loud sounds may need your permission again.** The set-up script takes care of this on most TVs.

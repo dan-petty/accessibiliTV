@@ -67,6 +67,11 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
             AudioDeviceInfo.TYPE_BLE_BROADCAST,
         )
 
+        /** Android keeps these for soundbars and receivers. */
+        val SOUNDBARS = setOf(
+            AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE,
+        )
+
         private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
         private val KINDS = mapOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "TV speakers",
