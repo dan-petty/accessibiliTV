@@ -6,10 +6,10 @@ import java.io.IOException
 
 /**
  * The one [KeeperNote] of the main process, whose parts take turns in changing it. What storage has no room for is still
- * known here for as long as the process lives.
+ * known here for as long as the process lives. By then, the TV has started [start] times.
  */
-class KeptNote(private val file: JsonFile<KeeperNote>) {
-    private var note = file.read()
+class KeptNote(private val file: JsonFile<KeeperNote>, start: Int) {
+    private var note = file.read().atStart(start)
 
     @Synchronized
     fun read() = note

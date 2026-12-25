@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings.Global
 import android.util.Log
 import com.danielpetty.accessibilitv.connect.Helpers
 import com.danielpetty.accessibilitv.connect.HomeNetwork
@@ -80,7 +81,7 @@ class Home(private val context: Context) {
     val setup = Setup(context)
 
     /** What [KeeperService] and [GuardWatch] need to stand in for the guard. */
-    val note = KeptNote(files.keeperNote)
+    val note = KeptNote(files.keeperNote, start = Global.getInt(context.contentResolver, Global.BOOT_COUNT, 0))
     val version: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 
     /** For work that may go on when a screen is closed. An accident in it must not end the app. */

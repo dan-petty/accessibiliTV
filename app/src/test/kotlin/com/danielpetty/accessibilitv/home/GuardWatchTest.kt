@@ -11,18 +11,22 @@ import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
+import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings.Secure
 import android.view.accessibility.AccessibilityManager
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.guard.GuardService
+import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.guard.playThrough
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
+import com.danielpetty.accessibilitv.storage.KeptNote
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -163,7 +167,9 @@ class GuardWatchTest {
         assertTrue(tries())
         assertFalse(tries())
         assertTrue(tries(atOnce = true))
-        note.update { it.copy(loss = GuardLoss(tries = 9, triedAtMs = SystemClock.elapsedRealtime() + 3_600_000)) }
+        assertFalse(tries())
+        val file = AppFiles(context).keeperNote
+        note.update { KeptNote(file, start = it.start + 1).read() }
         assertTrue("that was before the TV started", tries())
     }
 
@@ -196,6 +202,18 @@ class GuardWatchTest {
         volume = 6
         watch.look()
         assertEquals("whoever turns the TV up again means it", 6, volume)
+    }
+
+    /** The guard does that itself when an app goes past it. If it dies then, only its own note says so. */
+    @Test
+    fun `a TV that the guard has turned down before is low enough, and whoever turns it up then means it`() = runTest {
+        val output = Outputs(audio, context.contentResolver).inUse().device
+        AppFiles(context).guardMemory.write(GuardMemory(loweredVolumes = mapOf(output to LoweredVolume(from = 10, to = 6))))
+        watch.look()
+        assertEquals(6, volume)
+        volume = 10
+        watch.look()
+        assertEquals(10, volume)
     }
 
     @Test
@@ -255,6 +273,24 @@ class GuardWatchTest {
         assertEquals(3 to "Sound protection has stopped. Restart the TV to get it back.", messages())
     }
 
+    /** Android 10 does not start a guard again that it has given up. But one that is off its list only has to be switched on. */
+    @Test
+    fun `the screen says what helps on Android 10`() = runTest {
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 29)
+        try {
+            for ((services, help) in listOf(switchedOn to "Restart the TV to get it back.", OTHER to "Open accessibiliTV to switch it on.")) {
+                note.update { KeeperNote(guardWanted = true) }
+                list = services
+                watch.look()
+                minutesLater(1)
+                watch.look()
+                assertEquals("Sound protection has stopped. $help", messages().second)
+            }
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 34)
+        }
+    }
+
     @Test
     fun `nobody hears that the protection has stopped who has switched it off or looks at the app`() = runTest {
         context.home.isInView = true
@@ -269,6 +305,20 @@ class GuardWatchTest {
             minutesLater(1)
         }
         assertEquals(0, messages().first)
+    }
+
+    @Test
+    fun `a guard that runs is left alone, and nobody hears that it has stopped`() = runTest {
+        allowSwitching()
+        guardRuns(true)
+        repeat(30) {
+            watch.look()
+            minutesLater(1)
+        }
+        assertEquals(0, messages().first)
+        assertEquals(GuardLoss(), note.read().loss)
+        assertEquals(switchedOn, list)
+        assertEquals(6, volume)
     }
 
     @Test

@@ -16,7 +16,6 @@ import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
 import android.os.UserManager
-import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
@@ -34,7 +33,6 @@ import com.danielpetty.accessibilitv.link.text
 import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
-import kotlinx.coroutines.launch
 
 /**
  * Watches over the guard from the main process. When the guard dies, its sound effect dies with it. This service then
@@ -44,16 +42,17 @@ class KeeperService : Service() {
     private val thread = HandlerThread("keeper").apply { start() }
     internal val handler = Handler(thread.looper)
     private val incoming = Messenger(Handler(thread.looper) { receive(it); true })
+    private val switch by lazy { GuardSwitch(applicationContext) }
+
+    /** The accessibility services of other apps that were on beside the guard when it last said something. */
+    private var otherServices: Set<String>? = null
+
+    /** What was known of an earlier loss of the guard when it came the last time, and when that was. */
+    private var lossBefore = GuardLoss()
+    private var arrivedMs = 0L
     private val revival by lazy { CaptionRevival(home.note.read().askedForSound) }
     private val homeScreen by lazy {
         packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        // Android counts how often the TV was started. The note about asking is only good for one of these times.
-        val start = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, 0)
-        home.note.update { if (it.start == start) it else it.copy(start = start, askedForSound = CaptionRevival.Asked()) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
@@ -74,20 +73,29 @@ class KeeperService : Service() {
         when (val said = message.text?.let(FromGuard::decode)) {
             is FromGuard.Status -> {
                 Guard.heard(said.status)
+                // If it still talks but is not in the list, another app has just replaced that. Then what was there before counts.
+                if (switch.isInList) otherServices = switch.otherServices
                 bringSubtitlesBack(said.status)
             }
             is FromGuard.Loud -> home.noteLoud(said.moment)
             // Whatever a guard says that has died in the meantime is no longer right.
             is FromGuard.TookOver -> if (guard == Guard.line) home.note.update { it.copy(turnedDown = emptyMap()) }
             is FromGuard.Goodbye -> {
-                // Some TVs switch the guard off by themselves, while they start or in standby. [GuardWatch] undoes that.
-                val byItself = SystemClock.elapsedRealtime() < JUST_STARTED_MS || !getSystemService(PowerManager::class.java).isInteractive
-                home.note.update { it.copy(guardWanted = byItself) }
-                if (byItself) guardLost() else disconnect()
+                val wanted = !isSwitchedOffByPerson()
+                home.note.update { it.copy(guardWanted = wanted) }
+                if (wanted) guardLost() else disconnect()
             }
             null -> Unit
         }
     }
+
+    /**
+     * Some TVs switch the guard off by themselves, while they start or in standby. And who sets up another app may have been
+     * told to replace the whole list of such services with that one. A person at the switch only takes the guard off the list.
+     */
+    private fun isSwitchedOffByPerson() = SystemClock.elapsedRealtime() >= JUST_STARTED_MS &&
+        getSystemService(PowerManager::class.java).isInteractive &&
+        switch.otherServices == otherServices
 
     /** After a restart, Android has forgotten that this app may hear the others. */
     private fun bringSubtitlesBack(status: GuardStatus) {
@@ -117,6 +125,8 @@ class KeeperService : Service() {
 
     private fun guardArrived(guard: Messenger) {
         Guard.line = guard
+        lossBefore = home.note.read().loss
+        arrivedMs = SystemClock.elapsedRealtime()
         handler.removeCallbacksAndMessages(PENDING)
         try {
             // This tells of the end of the guard sooner than anything else does.
@@ -144,8 +154,10 @@ class KeeperService : Service() {
         Log.w("Keeper", "The guard is gone")
         disconnect()
         handler.removeCallbacksAndMessages(PENDING)
-        home.note.update(::turnDown)
-        handler.postDelayed({ home.scope.launch { GuardWatch(applicationContext).look() } }, PENDING, PATIENCE_MS)
+        val hasDiedSoon = SystemClock.elapsedRealtime() - arrivedMs < PROVEN_MS
+        home.note.update { turnDown(if (hasDiedSoon) it.copy(loss = lossBefore) else it) }
+        // Newer versions of Android soon stop an app in the background, but not while it works on one of these.
+        handler.postDelayed({ sendBroadcast(Intent(this, StartReceiver::class.java)) }, PENDING, PATIENCE_MS)
     }
 
     private companion object {
@@ -157,6 +169,9 @@ class KeeperService : Service() {
 
         /** Android itself brings the guard back within a second or so, if at all. */
         const val PATIENCE_MS = 4_000L
+
+        /** A guard that dies sooner each time is no better than one that does not start. Both are tried less and less often. */
+        const val PROVEN_MS = 10_000L
 
         /** Slow TVs need more than a minute until they are ready. */
         const val JUST_STARTED_MS = 180_000L

@@ -65,10 +65,12 @@ private val PARTS = listOf(
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
     "It does not always run" to
-        "Some TVs end the protection in standby, after a restart or after an update. The app keeps looking whether it still runs. " +
+        "Some TVs end the protection in standby, after a restart or after an update. Some apps that clean up do that as well, and so does \"Force stop\" in the settings of the TV. The app keeps looking whether it still runs. " +
             "If step 6 on the page \"Set-up\" is done, it usually brings it back within a minute or two, sometimes only after a quarter of an hour. With Android 10, that may take another restart of the TV. " +
             "Without step 6, it often cannot. Then it turns the TV down a little, and a short message on the screen says that the protection has stopped. " +
-            "After \"Force stop\" in the settings of the TV, the app cannot even look, and nothing is held down until you open it once. Some apps that clean up do the same to others.",
+            "From Android 13 on, that needs your permission for notifications, so also look in here when the TV is quieter than usual. " +
+            "If neither step 3 nor step 6 is done, the app cannot even look after \"Force stop\". Then nothing is held down until you open it and switch the protection on again. " +
+            "And whenever the TV has started, the protection needs a few seconds until it works.",
     "How to switch it off" to
         "Use \"Hold loud sounds down\" on the page \"Protection\". If you do it in the settings of the TV instead, the app may take that for a TV that ends the protection, and switch it on again.",
     "It only works in one profile of the TV" to

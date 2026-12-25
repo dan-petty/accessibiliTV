@@ -29,9 +29,14 @@ data class GuardLoss(
         return before.copy(tries = before.tries + 1, triedAtMs = nowMs, triedAsleep = !awake)
     }
 
-    /** Ask this before the next try, so that the last one had time to work. It says so more than once, because nobody may be looking. */
-    fun isTimeToTell(nowMs: Long, awake: Boolean) =
-        awake && !isFirstTry(awake) && (timesTold == 0 || timesTold < OFTEN_ENOUGH && nowMs - toldAtMs >= TELL_AGAIN_MS)
+    /**
+     * Ask this before the next try. Nothing is said before the last one had time to work. It says so more than once, because
+     * nobody may be looking, and then once in a while, because it may be another evening.
+     */
+    fun isTimeToTell(nowMs: Long, awake: Boolean): Boolean {
+        if (!awake || isFirstTry(awake) || nowMs - triedAtMs < WORKING_MS) return false
+        return timesTold == 0 || nowMs - toldAtMs >= if (timesTold < OFTEN_ENOUGH) TELL_AGAIN_MS else NEXT_EVENING_MS
+    }
 
     fun told(nowMs: Long) = copy(timesTold = timesTold + 1, toldAtMs = nowMs)
 
@@ -40,5 +45,7 @@ data class GuardLoss(
 
 private const val FIRST_PAUSE_MS = 2 * 60_000L
 private const val LONGEST_PAUSE_MS = 30 * 60_000L
+private const val WORKING_MS = 30_000L
 private const val OFTEN_ENOUGH = 3
 private const val TELL_AGAIN_MS = 10 * 60_000L
+private const val NEXT_EVENING_MS = 6 * 3_600_000L

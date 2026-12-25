@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.home
 
+import android.content.ComponentName
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
@@ -11,6 +12,7 @@ import android.os.Messenger
 import android.os.Parcel
 import android.os.PowerManager
 import android.os.UserManager
+import android.provider.Settings.Secure
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
@@ -19,6 +21,7 @@ import com.danielpetty.accessibilitv.core.guard.OutputTraits
 import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
+import com.danielpetty.accessibilitv.guard.GuardService
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.guard.playThrough
 import com.danielpetty.accessibilitv.link.sendText
@@ -50,6 +53,8 @@ class KeeperServiceTest {
     private val service = Robolectric.buildService(KeeperService::class.java).create().get()
     private val keeper = Messenger(service.onBind(null))
     private var guard = PretendGuard()
+    private val guardName = ComponentName(context, GuardService::class.java).flattenToString()
+    private val reader = "com.example.reader/.ScreenReader"
 
     /** What the keeper sees of a guard in another process. */
     private class PretendGuard : Binder() {
@@ -87,9 +92,23 @@ class KeeperServiceTest {
         assertEquals(why, wanted, note.read().guardWanted)
     }
 
-    private fun guardStops(isWanted: Boolean, why: String) {
+    /** The accessibility services that are switched on. */
+    private fun switchedOn(vararg services: String) {
+        Secure.putString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES, services.joinToString(":"))
+    }
+
+    /** The guard runs while these [services] are switched on. */
+    private fun guardRunsWith(vararg services: String) {
+        switchedOn(*services)
         say(FromGuard.Status(GuardStatus()))
         assertWanted(true, "it runs")
+        shadowOf(service.handler.looper).idle()
+    }
+
+    /** When the guard stops, [left] are still switched on. */
+    private fun guardStops(isWanted: Boolean, why: String, left: Array<String> = arrayOf("com.example.reader/com.example.reader.ScreenReader"), before: Array<String> = arrayOf(reader, guardName)) {
+        guardRunsWith(*before)
+        switchedOn(*left)
         say(FromGuard.Goodbye)
         // Whatever comes after the last word would be read later.
         Thread.sleep(if (isWanted) 300 else 0)
@@ -101,8 +120,23 @@ class KeeperServiceTest {
         guardStops(isWanted = true, "a TV that has just started did that by itself")
         ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
         guardStops(isWanted = false, "somebody has switched it off")
+        guardStops(isWanted = true, "somebody has set up another app, whose guide replaces the whole list", left = arrayOf("com.example.films/.Keys"))
+        guardStops(isWanted = true, "or empties it first", left = emptyArray())
         shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
         guardStops(isWanted = true, "nobody can do that while the TV sleeps")
+    }
+
+    /** In the settings of the TV, a person changes one after the other. */
+    @Test
+    fun `whoever changes another service first may switch the guard off all the same`() {
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
+        for ((before, then) in listOf(arrayOf(reader, guardName) to arrayOf(guardName), arrayOf(guardName) to arrayOf(guardName, reader))) {
+            guardRunsWith(*before)
+            guardStops(isWanted = false, "from ${before.size} to ${then.size}", before = then, left = then.filter { it != guardName }.toTypedArray())
+        }
+        guardRunsWith(reader, guardName)
+        guardStops(isWanted = true, "it still says something after another app has replaced the list", before = arrayOf("com.example.films/.Keys"), left = arrayOf("com.example.films/.Keys"))
+        note.update { it.copy(guardWanted = false) }
     }
 
     @Test
@@ -133,7 +167,7 @@ class KeeperServiceTest {
     fun `a volume that the watch has turned down goes to the guard, which brings it back`() {
         guardStops(isWanted = true, "a TV that has just started did that by itself")
         val lowered = mapOf("TV speakers" to LoweredVolume(from = 10, to = 6))
-        note.update { it.copy(turnedDown = lowered, loss = GuardLoss(tries = 2, timesTold = 1)) }
+        note.update { it.copy(turnedDown = lowered) }
         say(FromGuard.Status(GuardStatus()))
         waitUntil { guard.told.isNotEmpty() }
         assertEquals(listOf(ToGuard.TakeOver(lowered)), guard.told)
@@ -142,7 +176,6 @@ class KeeperServiceTest {
         say(FromGuard.TookOver)
         waitUntil { note.read().turnedDown.isEmpty() }
         assertEquals(emptyMap<String, LoweredVolume>(), note.read().turnedDown)
-        assertEquals("the next time, everything is tried at once again", GuardLoss(), note.read().loss)
     }
 
     /** Its last words can still arrive then. */
@@ -156,6 +189,47 @@ class KeeperServiceTest {
         say(FromGuard.TookOver)
         Thread.sleep(200)
         assertEquals(10, note.read().turnedDown.values.single().from)
+        note.update { it.copy(guardWanted = false) }
+    }
+
+    /** Otherwise the TV would go down and up again every few seconds for the whole evening, and nobody would be told why. */
+    @Test
+    fun `a guard that dies again each time is tried less and less often, like one that does not start`() {
+        val loss = GuardLoss(tries = 2, triedAtMs = 5, timesTold = 1)
+        note.update { it.copy(loss = loss) }
+        repeat(3) {
+            guard = PretendGuard()
+            say(FromGuard.Status(GuardStatus()))
+            assertWanted(true, "it runs")
+            shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(9))
+            assertEquals("should the whole app end now, that is something else", GuardLoss(), note.read().loss)
+            guard.die()
+            shadowOf(service.handler.looper).idle()
+            assertEquals(loss, note.read().loss)
+        }
+        guard = PretendGuard()
+        say(FromGuard.Status(GuardStatus()))
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(11))
+        guard.die()
+        shadowOf(service.handler.looper).idle()
+        assertEquals("the next time, everything is tried at once again", GuardLoss(), note.read().loss)
+        note.update { it.copy(guardWanted = false) }
+    }
+
+    /** Newer versions of Android stop an app in the background after ten seconds, but not while it works on a broadcast. */
+    @Test
+    fun `when the guard does not come back by itself, the app looks after it`() {
+        fun looks() = shadowOf(context).broadcastIntents.count { it.component?.className == StartReceiver::class.java.name }
+        for ((times, comesBack) in listOf(1 to false, 1 to true, 2 to false)) {
+            guard = PretendGuard()
+            say(FromGuard.Status(GuardStatus()))
+            shadowOf(service.handler.looper).idle()
+            guard.die()
+            shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+            if (comesBack) say(FromGuard.Status(GuardStatus()).also { guard = PretendGuard() })
+            shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(3))
+            assertEquals(times, looks())
+        }
         note.update { it.copy(guardWanted = false) }
     }
 

@@ -24,6 +24,14 @@ class GuardSwitch(private val context: Context) {
     val isOn: Boolean
         get() = isInList && Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
 
+    /** Android has started the guard then, or has given it up. */
+    val isInList: Boolean
+        get() = guard in services().map(ComponentName::unflattenFromString)
+
+    /** The accessibility services of other apps that are on. Some TVs write them in another order, or with longer names. */
+    val otherServices: Set<String>
+        get() = others().mapNotNull { ComponentName.unflattenFromString(it)?.flattenToString() }.toSet()
+
     /** The app may only move the switch itself after `adb shell pm grant`. */
     val canBeMoved: Boolean
         get() = context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
@@ -66,8 +74,6 @@ class GuardSwitch(private val context: Context) {
         if (isStarting && withTimeoutOrNull(STARTING_MS) { started.await() } != null) delay(TELLING_MS)
         context.unbindService(nobody)
     }
-
-    private val isInList get() = guard in services().map(ComponentName::unflattenFromString)
 
     private fun services() = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').filter { it.isNotBlank() }
 

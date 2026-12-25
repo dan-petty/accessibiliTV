@@ -15,7 +15,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
-import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.guard.SessionListener
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -89,8 +88,7 @@ class GuardWatch(private val context: Context) {
         val awake = power.isInteractive
         var isTime = false
         note.update { note ->
-            // The clock starts over with the TV.
-            var loss = note.loss.takeIf { it.triedAtMs <= nowMs } ?: GuardLoss()
+            var loss = note.loss
             if (loss.isTimeToTell(nowMs, awake) && tell()) loss = loss.told(nowMs)
             isTime = atOnce || loss.isTimeToTry(nowMs, awake)
             note.copy(loss = if (isTime) loss.tried(nowMs, awake) else loss)
@@ -102,11 +100,13 @@ class GuardWatch(private val context: Context) {
     private fun tell(): Boolean {
         val home = context.home
         if (home.isInView || !home.settings.value.protection.enabled) return false
-        // Android 10 does not start a guard again that it has given up. Newer versions do when it was switched off and on.
-        val help = if (switch.canBeMoved || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "Restart the TV to get it back." else "Open accessibiliTV to switch it on."
-        Log.i("Watch", "Saying on the screen that the protection has stopped")
+        // Newer versions of Android start a guard that they have given up when it is switched off and on. Android 10 does not.
+        val isGivenUp = switch.isInList && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+        val help = if (switch.canBeMoved || isGivenUp) "Restart the TV to get it back." else "Open accessibiliTV to switch it on."
         // Android shows two short lines at most.
-        context.mainExecutor.execute { Toast.makeText(context, "Sound protection has stopped. $help", Toast.LENGTH_LONG).show() }
+        val message = "Sound protection has stopped. $help"
+        Log.i("Watch", "Saying on the screen: $message")
+        context.mainExecutor.execute { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
         return true
     }
 

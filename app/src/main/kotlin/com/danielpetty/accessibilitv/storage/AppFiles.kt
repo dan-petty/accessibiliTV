@@ -41,8 +41,12 @@ data class KeeperNote(
     val guardWanted: Boolean = false,
     /** Outputs that were turned down while the guard was gone. */
     val turnedDown: Map<String, LoweredVolume> = emptyMap(),
-    val loss: GuardLoss = GuardLoss(),
-    /** How often it has asked Android for the sound of other apps lately, and which start of the TV that belongs to. */
-    val askedForSound: CaptionRevival.Asked = CaptionRevival.Asked(),
+    /** The number of the start of the TV that the rest belongs to. Android counts them. */
     val start: Int = 0,
-)
+    val loss: GuardLoss = GuardLoss(),
+    /** How often it has asked Android for the sound of other apps lately. */
+    val askedForSound: CaptionRevival.Asked = CaptionRevival.Asked(),
+) {
+    /** What still holds once the TV has started for the [number]th time. */
+    fun atStart(number: Int) = if (number == start) this else copy(start = number, loss = GuardLoss(), askedForSound = CaptionRevival.Asked())
+}
