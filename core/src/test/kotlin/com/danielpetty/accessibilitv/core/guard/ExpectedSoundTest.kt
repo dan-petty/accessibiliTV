@@ -67,6 +67,24 @@ class ExpectedSoundTest {
     }
 
     @Test
+    fun `the log claims nothing when the limiter alone was enough`() {
+        val tv = FakeTv(GuardMemory(outputs = outputs)).apply { settings = Settings(Protection(extraCareDb = 12.0)) }
+        val settings = tv.play(oneThatKnows())
+        for (loud in Broadcasts.loud) assertEquals(0.0, settings.at(loud.start - 0.1).trimDb, 0.1)
+        assertEquals(setOf(false), tv.loudMoments.map { it.expected }.toSet())
+    }
+
+    @Test
+    fun `what is expected ends up where it would have without learning`() {
+        for (strength in Strength.entries) {
+            val (knowing, other) = listOf(oneThatKnows(), null).map { learned ->
+                FakeTv(GuardMemory(outputs = outputs)).apply { settings = Settings(Protection(strength = strength)) }.play(learned)
+            }
+            for (loud in Broadcasts.loud) assertEquals(other.at(loud.endInclusive).trimDb, knowing.at(loud.endInclusive).trimDb, 1.0, "$strength")
+        }
+    }
+
+    @Test
     fun `apart from that, everything stays as it is without learning`() {
         val knowing = FakeTv(GuardMemory(outputs = outputs)).play(oneThatKnows())
         val other = FakeTv(GuardMemory(outputs = outputs)).play(null)

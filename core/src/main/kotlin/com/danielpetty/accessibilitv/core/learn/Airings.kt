@@ -11,13 +11,24 @@ internal class Airing(val sound: KnownSound, private val startMs: Long, var chec
     var loudestExpectedDb = 0.0
     var loudestHeardDb = 0.0
 
-    /** When it was last expected to be loud. */
+    /** Since when that moment was expected to be loud, and when it was last. */
+    var loudSinceMs = 0L
     var loudMs = 0L
+
+    /** What was expected to be loud is about as loud as that. */
+    val hasCome get() = loudestHeardDb >= loudestExpectedDb - KnownSound.ABOUT_DB
+
+    /** It is on at a much lower level than the last times, for example on another station. */
+    @Volatile
+    var isQuieter = false
 
     fun stepAt(ms: Long) = ((ms - startMs) / STEP_MS).toInt()
 
-    /** How loud it is about to be, relative to normal speech. Null when it is not going to be loud. */
-    fun expectedDb(nowMs: Long) = sound.expectedDb(stepAt(nowMs))
+    /** How loud it was about to be the last times, relative to normal speech. Null when it was not loud from here on. */
+    fun knownDb(nowMs: Long) = sound.expectedDb(stepAt(nowMs))
+
+    /** How loud it is about to be. Null when nothing has to be turned down for it. */
+    fun expectedDb(nowMs: Long) = if (isQuieter) null else knownDb(nowMs)
 }
 
 /**
@@ -57,11 +68,13 @@ internal class Airings(private val trace: SoundTrace, private val sounds: KnownS
             val step = airing.stepAt(nowMs)
             val over = airing.misses == MOST_MISSES || step >= airing.sound.signs.steps
             if (!over && airing.sound.isLoudAt(step)) {
+                if (airing.loudestExpectedDb == 0.0) airing.loudSinceMs = nowMs
                 airing.loudMs = nowMs
                 airing.loudestExpectedDb = max(airing.loudestExpectedDb, airing.sound.loudness[step].toDouble())
                 airing.loudestHeardDb = max(airing.loudestHeardDb, loudDb)
+                airing.isQuieter = !airing.hasCome && (airing.isQuieter || nowMs - airing.loudSinceMs >= PATIENCE_MS)
             } else if (airing.loudestExpectedDb > 0 && (over || nowMs - airing.loudMs >= CALM_MS)) {
-                sounds.judge(airing.sound, came = airing.loudestHeardDb >= airing.loudestExpectedDb - KnownSound.ABOUT_DB)
+                sounds.judge(airing.sound, came = airing.hasCome)
                 airing.loudestExpectedDb = 0.0
                 airing.loudestHeardDb = 0.0
             }
@@ -97,5 +110,8 @@ internal class Airings(private val trace: SoundTrace, private val sounds: KnownS
         const val CHECK = 120
         const val STILL_LIKE = 0.08
         const val MOST_MISSES = 2
+
+        /** The meter shows late that something is loud, and this may come a little later than it did. */
+        const val PATIENCE_MS = 1_000L
     }
 }

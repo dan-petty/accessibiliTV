@@ -83,6 +83,10 @@ class GuardController(
     var leftDb = 0.0
         private set
 
+    /** How far the sound is turned down because something loud is about to come, or has come as expected. Not below 0. */
+    var aheadDb = 0.0
+        private set
+
     /** Something has started to play. Until its loudness is known, it starts a little quieter. */
     fun newSound(nowMs: Long) {
         freshUntilMs = nowMs + FRESH_MS
@@ -189,21 +193,26 @@ class GuardController(
     private fun moveTrim(moment: Moment, speechDb: Double, volumeDb: Double, seconds: Double): Double {
         if (moment.elapsedMs >= freshUntilMs) freshDb = 0.0
         val protection = moment.protection
+        aheadDb = if (protection.enabled) aheadDb(moment, speechDb, volumeDb) else 0.0
         if (!protection.enabled) return moveTo(trim, 0.0, down = 0.0, up = TRIM_UP_PER_SECOND * seconds)
         if (protection.mute) return moveTo(trim, MUTE_DB, down = MUTE_PER_SECOND * seconds, up = 0.0)
         // What was turned down in advance does not have to be turned down again when it comes.
-        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + maxOf(freshDb, aheadDb(moment, speechDb, volumeDb), -leveller.eventDb))
+        val wanted = -min(MAX_REDUCTION_DB, protection.softenDb + maxOf(freshDb, aheadDb, -leveller.eventDb))
         // Coming back from silence starts at a level that can just be heard, so there is no long gap.
         val from = if (wanted > trim) max(trim, -MAX_REDUCTION_DB) else trim
         return moveTo(from, wanted, down = TRIM_DOWN_PER_SECOND * seconds, up = TRIM_UP_PER_SECOND * seconds)
     }
 
-    /** How far to turn down for a sound that is about to come: by what the limiter would leave of it above speech. */
+    /**
+     * How far to turn down for a sound that is about to come: by what the limiter would leave of it above speech. With a gentle
+     * protection, loud sounds may stay a little above that.
+     */
     private fun aheadDb(moment: Moment, speechDb: Double, volumeDb: Double): Double {
         val expected = moment.expectedDb?.takeUnless { it.isNaN() } ?: return 0.0
         val effect = told.lastOrNull() ?: return 0.0
         val normalDb = SPEECH_LUFS - LoudnessWindows.aboveMeterDb(moment.channels) + volumeDb
-        return (effect.levelBehindLimiter(normalDb + expected) - normalDb - speechDb).coerceIn(0.0, MOST_AHEAD_DB)
+        val allowedDb = max(0.0, SoundProfile.of(moment.protection.strength).landDb)
+        return (effect.levelBehindLimiter(normalDb + expected) - normalDb - speechDb - allowedDb).coerceIn(0.0, MOST_AHEAD_DB)
     }
 
     private fun moveTo(from: Double, to: Double, down: Double, up: Double): Double = to.coerceIn(from - down, from + up)

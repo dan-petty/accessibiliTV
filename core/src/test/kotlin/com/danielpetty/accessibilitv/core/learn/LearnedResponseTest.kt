@@ -205,6 +205,15 @@ class LearnedResponseTest {
     }
 
     @Test
+    fun `when it plays much quieter than before, the guard soon stops waiting for something loud`() {
+        val listener = Listener(Broadcasts.knownIn(folder))
+        val expected = listener.play(Broadcasts.broadcast(7).gain(-10.0)).keys
+        val start = Broadcasts.loud.first().start
+        assertTrue(expected.any { it < start } && expected.max() < start + 1.4, "expected at $expected")
+        assertExpectsWhatComes(listener.play(Broadcasts.broadcast(8)))
+    }
+
+    @Test
     fun `a damaged file costs only the sound in it`() {
         Broadcasts.knownIn(folder)
         File(folder, "1.json").copyTo(File(folder, "2.json")).writeText("""{"opening":[1,2""")

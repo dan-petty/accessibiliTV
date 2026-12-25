@@ -105,7 +105,7 @@ class LearnedResponse(
             lastMs = new.atMs
             trace.add(new.atMs, bands.of(new.samples), new.loudDb, onStep = airings::recognise)
             airings.follow(new.atMs, new.loudDb)
-            surprises.hear(new.atMs, new.loudDb, expected = airings.now.any { it.expectedDb(new.atMs) != null })
+            surprises.hear(new.atMs, new.loudDb, expected = airings.now.any { it.knownDb(new.atMs) != null })
         }
 
         fun startOver() {

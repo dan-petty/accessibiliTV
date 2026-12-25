@@ -112,8 +112,8 @@ class GuardEngine(
     private val spikes = SpikeDetector()
     private var loud: LoudMoment? = null
 
-    /** Since when a known sound has been about to be loud, or has been loud as expected. */
-    private var expectedSinceMs: Long? = null
+    /** Since when the sound has been turned down for something that is about to be loud, or is loud as expected. */
+    private var aheadSinceMs: Long? = null
     private var lastLoud: LoudMoment? = null
 
     // The checks.
@@ -204,8 +204,6 @@ class GuardEngine(
         // A meter behind the effect would hear what the guard does with a sound that it knows, and answer to that. And there
         // is nothing to learn while it is only a guess how loud everything is.
         val learned = learned.takeIf { isVolumeCertain && !traits.meterAfterEffect }
-        val expectedDb = if (protection.enabled) learned?.expectedDb(nowMs) else null
-        expectedSinceMs = if (expectedDb == null) null else expectedSinceMs ?: nowMs
 
         val wanted = controller.tick(
             Moment(
@@ -217,12 +215,13 @@ class GuardEngine(
                 meterAfterEffect = traits.meterAfterEffect,
                 volumeDb = aheadDb,
                 speech = tv.speech,
-                expectedDb = expectedDb,
+                expectedDb = learned?.expectedDb(nowMs),
                 output = tv.output,
                 isVolumeCertain = isVolumeCertain,
                 playing = tv.playing,
             ),
         )
+        aheadSinceMs = if (controller.aheadDb < NOTICEABLE_DB) null else aheadSinceMs ?: nowMs
         noticeLoudness(tv, isAd, learned, nowMs)
         fadeCushion()
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
@@ -450,8 +449,8 @@ class GuardEngine(
         val loudDb = controller.loudDb.takeIf { isProgramme } ?: return spikes.reset().also { loud = null }
         val finished = spikes.add(nowMs, loudDb)
         val now = finished ?: spikes.current ?: return
-        // What is only noticed now may have begun a while ago. Then something that is expected since then came too late.
-        val expected = expectedSinceMs.let { it != null && nowMs - it >= SpikeDetector.WINDOW_MS }
+        // What is only noticed now may have begun a while ago. Then turning down since then came too late.
+        val expected = aheadSinceMs.let { it != null && nowMs - it >= SpikeDetector.WINDOW_MS }
         val before = loud ?: LoudMoment(now.atMs, tv.app, isAd, now.peakDb, controller.leftDb, 0, expected = expected)
         val moment = before.copy(isAd = before.isAd || isAd, loudDb = now.peakDb, leftDb = maxOf(before.leftDb, controller.leftDb), durationMs = now.durationMs)
         loud = moment.takeIf { finished == null }
@@ -729,6 +728,7 @@ class GuardEngine(
         const val OUTPUT_CHECK_TRIES = 5
         const val LOUDEST_TONE_DB = -12.0
         const val SMALL_RISE_DB = 3.0
+        const val NOTICEABLE_DB = 1.0
 
         /** After this long, a new volume has reached the sound for certain. */
         const val CHANGED_MS = 500L

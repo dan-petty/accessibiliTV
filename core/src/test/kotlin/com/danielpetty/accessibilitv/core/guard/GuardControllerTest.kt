@@ -99,7 +99,7 @@ class GuardControllerTest {
         fun trim(expectedDb: Double?, soften: Double = 0.0, strength: Strength = Strength.STANDARD) =
             GuardController().run(3.0) { Moment(it, protection(strength, softenDb = soften), rmsDb = speechDb, expectedDb = expectedDb) }.trimDb
         assertEquals(-4.8, trim(18.0), 0.3)
-        assertTrue(trim(18.0, strength = Strength.GENTLE) < trim(18.0) - 2, "a gentle limiter leaves more to do")
+        assertEquals(-4.8, trim(18.0, strength = Strength.GENTLE), 0.8, "a gentle limiter leaves 3 dB more, and so it should be")
         assertEquals(trim(18.0) - 8, trim(18.0, soften = 8.0), 1e-9)
         for (nothing in listOf(null, 0.0, -20.0, Double.NEGATIVE_INFINITY, Double.NaN)) assertEquals(0.0, trim(nothing), 1e-9)
         assertTrue(trim(Double.POSITIVE_INFINITY) in -15.0..0.0)
