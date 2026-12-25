@@ -15,7 +15,12 @@ fun Context.homeAddress(): InetAddress? {
     val connectivity = getSystemService(ConnectivityManager::class.java)
     return connectivity.allNetworks
         .filter { network ->
-            val can = connectivity.getNetworkCapabilities(network) ?: return@filter false
+            val can = try {
+                connectivity.getNetworkCapabilities(network) ?: return@filter false
+            } catch (e: SecurityException) {
+                // Android 11 sometimes mistakes this app for another one, until it starts again.
+                return@filter connectivity.getLinkProperties(network)?.interfaceName.orEmpty().let { it.startsWith("wlan") || it.startsWith("eth") }
+            }
             val isAtHome = can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             isAtHome && can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         }
