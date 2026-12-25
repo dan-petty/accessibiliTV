@@ -159,13 +159,12 @@ class Recorder:
     """Collects the log while something plays, because it only goes back a few seconds."""
 
     def __init__(self):
+        self.began = time.monotonic()
         self.last = seconds_of(tv(DATE).strip())
         self.report = ""
         self.steps = []
-        self.seconds = 0
 
     def run(self, seconds):
-        self.seconds += seconds
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             time.sleep(min(2.0, max(0.0, end - time.monotonic())))
@@ -178,8 +177,8 @@ class Recorder:
 
     def take(self, name):
         steps = self.steps
-        # Now and then a TV puts its clock right. More time seems to have gone by then than there was.
-        if steps and steps[-1][0] - steps[0][0] > self.seconds + 1:
+        # Now and then a TV puts its clock right. More time seems to have gone by then than really has.
+        if steps and steps[-1][0] - steps[0][0] > time.monotonic() - self.began + 1:
             gap, jump = max((after[0] - before[0], i + 1) for i, (before, after) in enumerate(zip(steps, steps[1:])))
             say(f"  the clock of the TV went ahead by {gap:.1f} seconds during \"{name}\"")
             steps = steps[:jump] + [(at - gap + STEP, level) for at, level in steps[jump:]]
