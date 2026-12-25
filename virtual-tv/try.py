@@ -8,10 +8,10 @@ hands on to the speakers, after all sound effects: one level for every 50 ms. Th
 without the protection and compares the two logs.
 
 HUB is the folder of a home server that runs on this computer. With it, the script connects the TV the way a person does,
-and tries what the server does for the TV instead. It reads the screen with tesseract, and CLASSPATH has to lead to the tests
-of :connect. .github/workflows/home-server.yml shows how.
+and tries what the server does for the TV instead. CLASSPATH has to lead to the tests of :connect then.
+.github/workflows/home-server.yml shows how.
 
-Dumps, levels and pictures of the screen end up in build/virtual-tv.
+The script reads the screen with tesseract. Dumps, levels and pictures of the screen end up in build/virtual-tv.
 """
 
 import datetime
@@ -273,6 +273,42 @@ def set_up(app):
     picture("protection")
     known = outputs()
     check(known and all(output["heard"] for output in known.values()), "the guard knows how this TV handles sound")
+    press(*["DPAD_DOWN"] * 6)
+    steps = read("set-up")
+    check(steps.count("Done") >= 4 and "To do" not in steps, "the page \"Set-up\" says that everything is done")
+    press(*["DPAD_UP"] * 6)
+
+
+def set_up_by_hand(app):
+    """Not everybody has a computer that runs the script. Then some things stay forbidden, and what a person can allow has to do."""
+    adb("uninstall", APP)
+    adb("install", app)
+    tv("settings put global encoded_surround_output 0")
+    tv(f"am start -n {MAIN}")
+    time.sleep(6)
+    press(*["DPAD_DOWN"] * 6, "DPAD_RIGHT")
+    # What the TV shows for each step differs from one version of Android to the next.
+    for step in ("accessibility", "loudness", "notifications", "surround"):
+        picture(f"by-hand-{step}")
+        press("DPAD_CENTER")
+        time.sleep(4)
+        picture(f"by-hand-{step}-opened")
+        # Android itself asks about the second one, and its first answer is "Allow" or "While using the app".
+        press("DPAD_CENTER" if step == "loudness" else "BACK")
+        time.sleep(2)
+        press("DPAD_DOWN")
+    check("RECORD_AUDIO: granted=true" in tv(f"dumpsys package {APP}"), "the TV lets a person allow the app to see how loud it is")
+    # The other three take many steps through settings that every TV arranges in its own way.
+    switch_guard(on=True)
+    tv(f"cmd notification allow_listener {APP}/com.danielpetty.accessibilitv.guard.SessionListener")
+    tv("settings put global encoded_surround_output 1")
+    time.sleep(25)
+    check(rises(bang("set up by hand", begin=1)) < 8, "a loud sound is held down without the help of a computer")
+    say(tv(f"dumpsys activity service {APP}"))
+    tv(f"am start -n {MAIN}")
+    time.sleep(4)
+    press(*["DPAD_UP"] * 5)
+    check(read("by-hand-done").count("Done") >= 4, "the page \"Set-up\" says that the first four steps are done")
 
 
 def guard_says(what):
@@ -575,8 +611,11 @@ def keep_log(name):
     ours = re.compile(rf"^\S+ \S+ +(?:{'|'.join(pids) or 'none'}) ")
     words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
     noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
-    lines = (line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line))
+    lines = [line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line)]
     save_text(name, "\n".join(lines))
+    # The rows below such a line begin with a tab, and say where it happened.
+    wrong = [line for line in lines if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| E AndroidRuntime: Process: com\.danielpetty", line)]
+    check(not wrong, "\n    ".join(["nothing goes wrong inside the app", *wrong[:6]]))
 
 
 def with_computer(app, hub):
@@ -608,6 +647,9 @@ def by_itself(app, highest):
     keep_log("log-past-the-guard")
     trial("After a restart", restart)
     keep_log("log-restarted")
+    tv("logcat -c")
+    trial("Set up by hand", set_up_by_hand, app)
+    keep_log("log-by-hand")
     save_text("takes", json.dumps(takes))
 
 

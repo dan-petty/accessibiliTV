@@ -7,8 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.danielpetty.accessibilitv.guard.AndroidPathReport
@@ -39,8 +37,7 @@ data class SetupState(
 
 /** Finds out what is still missing, and opens the right page in the settings of the TV. */
 class Setup(private val context: Context) {
-    private val audio = context.getSystemService(AudioManager::class.java)
-    private val outputs = Outputs(audio, context.contentResolver)
+    private val outputs = Outputs(context.getSystemService(AudioManager::class.java), context.contentResolver)
     private val switch = GuardSwitch(context)
 
     fun look() = SetupState(
@@ -60,35 +57,17 @@ class Setup(private val context: Context) {
 
     fun openSessions() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 
-    /** The person has let this app change the settings of the TV. */
-    private val mayChangeSettings: Boolean get() = Settings.System.canWrite(context) || switch.canBeMoved
-
-    /** False when the TV does not let this app do that. */
-    private fun turnSurroundOff(): Boolean {
-        if (!mayChangeSettings) return false
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
-                audio.setEncodedSurroundMode(AudioManager.ENCODED_SURROUND_OUTPUT_NEVER)
-            } else {
-                Settings.Global.putInt(context.contentResolver, Outputs.SURROUND_SETTING, Outputs.SURROUND_NEVER)
-            }
-            outputs.isSurroundOff()
-        } catch (e: SecurityException) {
-            Log.i("Setup", "The TV does not let this app turn surround sound off: ${e.message}")
-            false
-        }
-    }
-
-    /** Turns surround sound off, or opens the page on which the person can do that or allow it. */
-    fun changeSurround() = when {
-        turnSurroundOff() -> Unit
-        mayChangeSettings -> open(Intent(Settings.ACTION_SOUND_SETTINGS))
-        else -> open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+    /** Turns surround sound off if a computer has allowed that before, or opens the page on which the person can do it. */
+    fun changeSurround() {
+        if (switch.canBeMoved) Settings.Global.putInt(context.contentResolver, Outputs.SURROUND_SETTING, Outputs.SURROUND_NEVER)
+        if (!outputs.isSurroundOff()) open(Intent(Settings.ACTION_SOUND_SETTINGS))
     }
 
     /** Not every TV has every page. The settings themselves are always there. */
     private fun open(page: Intent) {
         for (intent in listOf(page, Intent(Settings.ACTION_SETTINGS))) {
+            // In place of a page that is missing, some TVs only have a note that nothing can open it.
+            if (intent.resolveActivity(context.packageManager)?.packageName.orEmpty().endsWith("frameworkpackagestubs")) continue
             try {
                 return context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: ActivityNotFoundException) {

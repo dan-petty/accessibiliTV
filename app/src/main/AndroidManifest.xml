@@ -17,9 +17,7 @@
     <!-- Subtitles are made from the sound of other apps, which Android only hands out after asking. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <!-- Switches surround sound off, on versions of Android that let an app do that. -->
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
-    <!-- Lets the app switch its own guard back on. Can only be granted with adb. -->
+    <!-- Lets the app switch its own guard back on, and surround sound off. Can only be granted with adb. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Lets the app read where Android sends the sound of other apps, and nothing else. Can only be granted with adb. -->
     <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions" />
@@ -38,6 +36,10 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
+        </intent>
+        <!-- To see whether the settings of this TV have such a page. -->
+        <intent>
+            <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
     </queries>
 
@@ -77,7 +79,7 @@
                 android:resource="@xml/guard_service" />
         </service>
 
-        <!-- Android shows media sessions only to apps with this kind of service. It turns every notification away. -->
+        <!-- Android shows media sessions only to apps with this kind of service. From Android 12 on, it turns every notification away. -->
         <service
             android:name=".guard.SessionListener"
             android:exported="true"

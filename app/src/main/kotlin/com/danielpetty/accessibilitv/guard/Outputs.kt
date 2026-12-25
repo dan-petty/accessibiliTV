@@ -19,7 +19,11 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
     var last = Output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "TV")
         private set
 
-    fun inUse(): Output = describe(device() ?: return last).also { last = it }
+    /** Keeps to the last answer when Android gives none. The guard asks at every step, and has to go on in any case. */
+    fun inUse(): Output {
+        orNull("Asking where sound goes") { device()?.let { last = describe(it) } }
+        return last
+    }
 
     private fun describe(device: AudioDeviceInfo): Output {
         val kind = KINDS[device.type] ?: "Other output"
@@ -32,9 +36,10 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
     /** Apps are told to send plain stereo. Otherwise they may send sound that only the TV or soundbar can unpack. */
     fun isSurroundOff(): Boolean = surroundMode() == SURROUND_NEVER
 
-    private fun surroundMode() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+    private fun surroundMode() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         audio.encodedSurroundMode
     } else {
+        // Android 12L and 13 have that function as well, but it only answers apps that belong to the system.
         Settings.Global.getInt(resolver, SURROUND_SETTING, 0)
     }
 

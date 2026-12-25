@@ -30,7 +30,14 @@ fun SetupPage(state: SetupState, setup: Setup, onChange: () -> Unit, onCheckApps
 fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, onSessions: () -> Unit, onSurround: () -> Unit, onCheckApps: () -> Unit) {
     Page("Set-up") {
         item { Remark("A computer can do all of this except step 5: run scripts/setup-tv.sh from the project page. Or go through it here.") }
-        item { Step("1. Switch the protection on", "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on.", state.guard, onGuard) }
+        item {
+            Step(
+                "1. Switch the protection on",
+                "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on. If only the first page of the settings opens, look for them under \"System\" or \"Device Preferences\".",
+                state.guard,
+                onGuard,
+            )
+        }
         item {
             Step(
                 "2. Let it see how loud the TV is",
@@ -43,7 +50,8 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
         item {
             Step(
                 "3. Let it recognise advertisements",
-                "Allow access to notifications. Only then does Android show what other apps say about the thing that they are playing. The notifications themselves are turned away.",
+                "Allow access to notifications. On older TVs, this is under \"Apps\", \"Special app access\", \"Notification access\". Only then does Android show what other apps say about the thing that they are playing. " +
+                    "The app does not look at the notifications themselves.",
                 state.sessions,
                 onSessions,
             )
