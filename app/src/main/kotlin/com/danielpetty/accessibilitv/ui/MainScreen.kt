@@ -144,7 +144,7 @@ fun MainScreen(home: Home) {
                         Place.SUBTITLES -> SubtitlesPlace(home)
                         Place.ASSISTANT -> AssistantPlace(home, ::make, ::open)
                         Place.COMPUTER -> ComputerPlace(home, ::open)
-                        Place.SETUP -> SetupPage(setup, home.setup, onChange = home::look, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
+                        Place.SETUP -> SetupPage(setup, home, onCheckApps = { chosen.requestFocus(); place = Place.APPS })
                         Place.ABOUT -> AboutPage(home.version, onNotices = { open(Extra.NOTICES) })
                     }
                     Extra.NOTICES -> NoticesPage()

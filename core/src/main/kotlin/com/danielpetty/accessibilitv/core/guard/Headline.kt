@@ -15,7 +15,7 @@ data class Headline(val mood: Mood, val title: String, val detail: String)
  */
 fun headline(status: GuardStatus?, switchedOn: Boolean, app: String, isSaved: Boolean = true): Headline {
     if (!switchedOn) return Headline(Mood.BAD, "The protection is not switched on", "Open \"Set-up\" to switch it on.")
-    if (status == null) return Headline(Mood.CARE, "The protection is starting", "If it does not start within a minute, switch it off and on again in the accessibility settings of the TV.")
+    if (status == null) return Headline(Mood.CARE, "The protection is starting", "If it does not start within a minute, switch it off and on again in the accessibility settings of the TV, or restart the TV.")
     if (!isSaved && status.coverage != Coverage.NOT_WORKING) {
         return Headline(Mood.CARE, "Your last change does not count yet", "This TV cannot save it right now, perhaps because its storage is full. Removing an app that you do not need helps. This app keeps trying.")
     }

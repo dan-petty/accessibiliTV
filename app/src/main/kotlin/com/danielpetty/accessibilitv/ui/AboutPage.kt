@@ -64,6 +64,10 @@ private val PARTS = listOf(
     "Some sound goes past it" to
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
+    "It does not always run" to
+        "Some TVs end the protection in standby, after a restart or after an update. About once a minute, the app looks whether it still runs. It can only bring it back for sure if step 6 on the page \"Set-up\" is done. " +
+            "Otherwise it often can only turn the TV down a little, so look in here when the TV is quieter than usual. " +
+            "It also only works in the profile in which it was set up. When somebody changes to another profile of the TV, for example one for a child, nothing is held down there, and nothing warns you.",
     "On some TVs the volume is not Android's business" to
         "When the remote control changes the volume of a soundbar or receiver directly, many of them take no orders from an app. Where sound goes past the protection, this app asks them once to turn down, and says so if it cannot tell whether that helped. " +
             "The first film with new wireless headphones can start out too quiet, until the app knows who sets their volume. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same.",

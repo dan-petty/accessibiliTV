@@ -17,7 +17,6 @@ object Guard {
 
     /** What the guard says about itself. Null when it is not running. */
     val status: StateFlow<GuardStatus?> = latest.asStateFlow()
-    val isRunning: Boolean get() = line != null
 
     /** What the guard said when something played last. The app in front may be the home screen by now, or this one. */
     @Volatile

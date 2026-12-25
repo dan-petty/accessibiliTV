@@ -318,6 +318,22 @@ class Home(private val context: Context) {
         }
     }
 
+    /** Somebody has opened the app. Some TVs end an app so thoroughly that Android leaves it alone until then. */
+    fun opened() {
+        look()
+        scope.launch {
+            GuardWatch(context).look()
+            allowed.value = setup.look()
+        }
+    }
+
+    fun switchGuardOn() {
+        scope.launch {
+            setup.switchGuardOn()
+            look()
+        }
+    }
+
     fun changeSurround() {
         setup.changeSurround()
         look()

@@ -98,6 +98,21 @@
             android:name=".home.KeeperService"
             android:exported="false" />
 
+        <!-- These two look after the guard when nothing else of the app is left. -->
+        <service
+            android:name=".home.GuardJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".home.StartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Asks on behalf of the service below, and has nothing to show itself. -->
         <activity
             android:name=".listening.AskActivity"
@@ -112,14 +127,5 @@
             android:name=".listening.ListeningService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-
-        <receiver
-            android:name=".home.StartReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>

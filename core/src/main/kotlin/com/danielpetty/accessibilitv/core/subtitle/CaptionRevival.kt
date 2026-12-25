@@ -63,7 +63,9 @@ class CaptionRevival(asked: Asked = Asked()) {
 
     private companion object {
         const val CERTAIN_MS = 4_000L
-        const val REST_MS = 60_000L
+
+        /** When an app ends twice within two minutes, some versions of Android do not start it again for half an hour. */
+        const val REST_MS = 150_000L
         const val LONG_REST_MS = 6 * 3_600_000L
         const val LASTED_MS = 10 * 60_000L
         const val MOST_ATTEMPTS = 3

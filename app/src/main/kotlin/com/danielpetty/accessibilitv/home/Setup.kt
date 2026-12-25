@@ -50,10 +50,12 @@ class Setup(private val context: Context) {
         sound = Listening.isAllowedForGood(context),
     )
 
-    /** Switches the guard on without leaving the app, if a computer has allowed that before. */
-    fun switchGuardOn(): Boolean = switch.canBeMoved.also { if (it) switch.turnOn() }
-
-    fun openAccessibility() = open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    /** Starts the guard if a computer has allowed that before, or opens the page on which the person can do it. */
+    suspend fun switchGuardOn() {
+        if (!switch.canBeMoved) return open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        // A guard that runs says something several times a second.
+        if (Guard.status.value == null) switch.turnOn()
+    }
 
     fun openSessions() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 

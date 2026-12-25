@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // The person may come back from the settings of the TV.
-        home.look()
+        // The person may also come back from the settings of the TV.
+        home.opened()
     }
 }

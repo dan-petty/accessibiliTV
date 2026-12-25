@@ -1,10 +1,8 @@
 package com.danielpetty.accessibilitv.home
 
 import android.app.Service
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Handler
@@ -12,6 +10,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
 import android.provider.Settings
@@ -23,12 +22,12 @@ import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.subtitle.CaptionRevival
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.guard.AndroidVolume
-import com.danielpetty.accessibilitv.guard.GuardService
 import com.danielpetty.accessibilitv.guard.Outputs
 import com.danielpetty.accessibilitv.link.text
 import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
+import kotlinx.coroutines.launch
 import java.io.IOException
 
 /**
@@ -77,7 +76,9 @@ class KeeperService : Service() {
             }
             is FromGuard.Loud -> home.noteLoud(said.moment)
             is FromGuard.Goodbye -> {
-                keep(note.copy(guardWanted = false))
+                // Some TVs switch the guard off by themselves, while they start or in standby. [GuardWatch] undoes that.
+                val byItself = SystemClock.elapsedRealtime() < JUST_STARTED_MS || !getSystemService(PowerManager::class.java).isInteractive
+                keep(note.copy(guardWanted = byItself))
                 disconnect()
             }
             null -> Unit
@@ -121,6 +122,7 @@ class KeeperService : Service() {
         }
         if (note.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(note.turnedDown))
         keep(note.copy(guardWanted = true, turnedDown = emptyMap()))
+        GuardWatch(applicationContext).start()
     }
 
     private val guardSilent = Runnable { Guard.heard(null) }
@@ -134,36 +136,8 @@ class KeeperService : Service() {
     private fun guardLost() {
         Log.w("Keeper", "The guard is gone")
         disconnect()
-        val protection = files.settings.read().sane().protection
-        if (protection.enabled) {
-            val audio = getSystemService(AudioManager::class.java)
-            val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
-            val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
-            turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read())?.let {
-                keep(note.copy(turnedDown = note.turnedDown + (volume.output to it)))
-            }
-        }
-        REVIVE_AFTER_MS.forEachIndexed { attempt, ms -> handler.postDelayed({ revive(attempt) }, REVIVAL, ms) }
-    }
-
-    /** Android starts the guard again by itself, but after a second accident in a short time it waits for half an hour. */
-    private fun revive(attempt: Int) {
-        Log.w("Keeper", "The guard has not come back, attempt $attempt to revive it")
-        val switch = GuardSwitch(this)
-        if (attempt == 0 || !switch.canBeMoved) {
-            // Asking for the service makes Android start it now. What it answers does not matter.
-            if (bindService(Intent(this, GuardService::class.java), nudge, Context.BIND_AUTO_CREATE)) {
-                handler.postDelayed({ unbindService(nudge) }, NUDGE_MS)
-            }
-        } else {
-            switch.turnOff()
-            handler.postDelayed(switch::turnOn, SWITCH_PAUSE_MS)
-        }
-    }
-
-    private val nudge = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) = Unit
-        override fun onServiceDisconnected(name: ComponentName) = Unit
+        keep(turnDown(note))
+        handler.postDelayed({ home.scope.launch { GuardWatch(applicationContext).look() } }, REVIVAL, PATIENCE_MS)
     }
 
     private fun keep(changed: KeeperNote) {
@@ -182,12 +156,8 @@ class KeeperService : Service() {
         /** The guard says something several times a second, or once a second while the TV sleeps. */
         const val SILENT_MS = 3_000L
 
-        /** Android itself takes a second or so. It stops this service about a minute after the guard is gone. */
-        val REVIVE_AFTER_MS = longArrayOf(4_000, 12_000, 30_000)
-        const val NUDGE_MS = 3_000L
-
-        /** With a shorter pause some TVs do not notice that anything has changed. */
-        const val SWITCH_PAUSE_MS = 2_000L
+        /** Android itself brings the guard back within a second or so, if at all. */
+        const val PATIENCE_MS = 4_000L
 
         /** Slow TVs need more than a minute until they are ready. */
         const val JUST_STARTED_MS = 180_000L
@@ -195,4 +165,16 @@ class KeeperService : Service() {
         /** On some TVs, part of the home screen belongs to this app. */
         const val RECOMMENDATIONS = "com.google.android.tvrecommendations"
     }
+}
+
+/** The best that is left while nothing holds loud sounds down. The guard needs the changed [note] to undo it. */
+internal fun Context.turnDown(note: KeeperNote): KeeperNote {
+    val files = AppFiles(this)
+    val protection = files.settings.read().sane().protection
+    if (!protection.enabled) return note
+    val audio = getSystemService(AudioManager::class.java)
+    val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
+    val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
+    val change = turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read()) ?: return note
+    return note.copy(turnedDown = note.turnedDown + (volume.output to change))
 }

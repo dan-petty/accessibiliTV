@@ -1,27 +1,25 @@
 package com.danielpetty.accessibilitv.ui
 
 import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import com.danielpetty.accessibilitv.home.Setup
+import com.danielpetty.accessibilitv.home.Home
 import com.danielpetty.accessibilitv.home.SetupState
 
 @Composable
-fun SetupPage(state: SetupState, setup: Setup, onChange: () -> Unit, onCheckApps: () -> Unit) {
-    val askForLoudness = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onChange() }
+fun SetupPage(state: SetupState, home: Home, onCheckApps: () -> Unit) {
+    val askForLoudness = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { home.look() }
     SetupSteps(
         state = state,
-        onGuard = { if (setup.switchGuardOn()) onChange() else setup.openAccessibility() },
+        onGuard = home::switchGuardOn,
         onLoudness = { askForLoudness.launch(Manifest.permission.RECORD_AUDIO) },
-        onSessions = setup::openSessions,
-        onSurround = {
-            setup.changeSurround()
-            onChange()
-        },
+        onSessions = home.setup::openSessions,
+        onSurround = home::changeSurround,
         onCheckApps = onCheckApps,
     )
 }
@@ -33,7 +31,8 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
         item {
             Step(
                 "1. Switch the protection on",
-                "In the accessibility settings of the TV, choose \"accessibiliTV sound protection\" and switch it on. If only the first page of the settings opens, look for them under \"System\" or \"Device Preferences\".",
+                "In the accessibility settings of the TV, go down to \"Services\", choose \"accessibiliTV sound protection\" and switch it on. If it is on already, switch it off and on again. " +
+                    "If only the first page of the settings opens, look for \"Accessibility\" under \"System\" or \"Device Preferences\"." + if (state.guard) "" else refusal(),
                 state.guard,
                 onGuard,
             )
@@ -56,12 +55,12 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
                 onSessions,
             )
         }
-        item { Step("4. Turn surround sound off", "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\".", state.surroundOff, onSurround) }
+        item { Step("4. Turn surround sound off", "Surround sound goes past the protection. In the sound settings of the TV, set surround sound to \"None\" or \"Never\". If you do not see it, open \"Advanced sound settings\" first.", state.surroundOff, onSurround) }
         item { ActionRow("5. Check your apps", "Finds out which apps the protection reaches on this TV.", onClick = onCheckApps) }
         item {
             Step(
                 "6. Let it switch itself back on",
-                "Some TVs drop the protection after a restart or an update. Only a computer can allow this. The script does it, and so does\n" +
+                "Some TVs end the protection in standby, after a restart or after an update. Only a computer can allow this. The script does it, and so does\n" +
                     "adb shell pm grant ${LocalContext.current.packageName} android.permission.WRITE_SECURE_SETTINGS",
                 state.revival,
             ) {}
@@ -85,13 +84,21 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
     }
 }
 
+/** Android 14 refuses the guard if the app was first installed from a file on the TV, and does not say so. */
+@Composable
+private fun refusal() = if (Build.VERSION.SDK_INT != Build.VERSION_CODES.UPSIDE_DOWN_CAKE) "" else {
+    "\nIf the TV switches it off again at once, only a computer can allow it. The script does it, and so does\n" +
+        "adb shell appops set ${LocalContext.current.packageName} ACCESS_RESTRICTED_SETTINGS allow"
+}
+
 /** Step 4, for the pages of whatever takes the sound of other apps. */
 @Composable
 fun SurroundRow(onClick: () -> Unit) {
     val focus = LocalFocusManager.current
     ActionRow(
         "Turn surround sound off",
-        "While this app takes the sound of the others, Android refuses Dolby and DTS sound from them. A film that has it may then not start.",
+        "While this app takes the sound of the others, Android refuses Dolby and DTS sound from them. A film that has it may then not start. " +
+            "If the sound settings of the TV open, set it to \"None\" or \"Never\" there, maybe under \"Advanced sound settings\".",
         "To do",
     ) {
         // This row is about to go away.
