@@ -43,14 +43,14 @@ class OutputCheckTest {
                 timesLowered++
                 if (volumeBefore) level -= dropDb!!
             }
-            level = if (heard) maxOf(level, -96.0) else -96.0
+            if (!heard) level = Double.NEGATIVE_INFINITY
             powers += dbToPower(level) + clicksMs.count { ms - it in 0 until 100 } * dbToPower(clickDb)
-            peaks += maxOf(level + 3, if (clicksMs.any { ms - it in 0 until 50 }) clickDb + 21 else -96.0)
+            peaks += shownPeakDb(if (clicksMs.any { ms - it in 0 until 50 }) maxOf(level + 3, clickDb + 21) else level + 3)
             if (powers.size > 10) {
                 powers.removeFirst()
                 peaks.removeFirst()
             }
-            check.add(ms, powerToDb(powers.average()), peaks.max())
+            check.add(ms, shownDb(powers.average()), peaks.max())
         }
         return check
     }
@@ -141,6 +141,8 @@ class OutputCheckTest {
         val faint = check(meterAfter = true, offDb = -10.0)
         assertNull(faint.result())
         assertTrue(faint.isFaint)
+        // Here and there, the average shows more than the peak.
+        for (offDb in listOf(-15.0, -20.0, -25.0, -40.0)) assertTrue(check(offDb = offDb).isFaint, "$offDb dB")
     }
 
     @Test

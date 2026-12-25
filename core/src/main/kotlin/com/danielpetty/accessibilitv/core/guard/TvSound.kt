@@ -25,12 +25,12 @@ interface Meter {
     fun build(): Boolean
 
     /**
-     * Root mean square level of about the last half second, over all channels, in dB relative to full scale. Null when
-     * there is no reading.
+     * Root mean square level of about the last half second, over all channels, in dB relative to full scale. Exactly
+     * [PathWatch.ZERO_DB] when nothing arrives at all, and null when there is no reading.
      */
     fun levelDb(): Double?
 
-    /** The highest peak in the half second of the last [levelDb], on the same scale. */
+    /** The highest peak in the half second of the last [levelDb], on the same scale. [PathWatch.ZERO_DB] when it is too faint for 16 bits. */
     val peakDb: Double
 
     /**

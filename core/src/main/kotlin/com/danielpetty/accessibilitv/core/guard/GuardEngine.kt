@@ -305,7 +305,7 @@ class GuardEngine(
         aheadOfMeterDb = aheadDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
         val passedCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)]
-        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), path, passedCheck == false, hearsOnlyClicks()), nowMs)
+        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), volume.step == 0, path, passedCheck == false, hearsOnlyClicks()), nowMs)
         // Sound may have moved to another output in a moment of silence, so the volume waits for the next step.
         if (!silenced) keepVolume(coverage, protection, traits, tv, nowMs)
         saveGains(nowMs)
@@ -415,7 +415,7 @@ class GuardEngine(
         }
         if (!buildNeeded || nowMs < buildAtMs) return false
         // While an effect is being replaced, nothing holds sound down. So there is no sound for that moment.
-        val silence = wasGuarded && tv.playing && (!hearsNothing() || isFaint())
+        val silence = wasGuarded && tv.playing && level != PathWatch.ZERO_DB
         // There is none while the volume is just changing. An effect that works can wait for that.
         if (silence) return volume.quietly(canWait = effectWorks) { build(setting, nowMs) }
         build(setting, nowMs)
@@ -480,9 +480,9 @@ class GuardEngine(
     /** Somebody hears what the guard makes of the sound, as far as it can tell. */
     private fun isHeard(tv: TvState) = effectWorks && tv.playing && !hearsNothing()
 
-    private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb - it > CLICK_DB }
+    private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb > PathWatch.ZERO_DB && meter.peakDb - it > CLICK_DB }
 
-    /** The volume is so low that quiet sound disappears on its way to the meter, or the TV is muted. */
+    /** The volume is so low that quiet sound may disappear on its way to the meter, or the TV is muted. */
     private fun isFaint() = volume.step == 0 || aheadOfMeterDb <= FAINT_DB
 
     // ---- The way that sound takes
@@ -528,7 +528,7 @@ class GuardEngine(
      * where the sound will go.
      */
     private fun looksForSound(path: SoundPath?, tv: TvState, nowMs: Long): Boolean {
-        nothingSinceMs = if (hearsNothing() && tv.playing && effectWorks) nothingSinceMs ?: nowMs else null
+        nothingSinceMs = if (level == PathWatch.ZERO_DB && tv.playing && effectWorks) nothingSinceMs ?: nowMs else null
         if (!tv.playing || !effectWorks || path == SoundPath.GUARDED || path == SoundPath.PAST) return false
         val key = GuardMemory.checkKey(tv.app, tv.output)
         val missing = nothingSinceMs.let { it != null && nowMs - it >= SUSPICIOUS_MS } && (lookedFor != key || nowMs - lookedAtMs >= LOOK_AGAIN_MS)

@@ -1,9 +1,12 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.audio.amplitudeToDb
+import com.danielpetty.accessibilitv.core.audio.dbToAmplitude
 import com.danielpetty.accessibilitv.core.audio.dbToPower
 import com.danielpetty.accessibilitv.core.audio.powerToDb
 import com.danielpetty.accessibilitv.core.settings.Settings
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sign
@@ -18,6 +21,12 @@ fun mediaDb(percent: Double): Double {
     val (low, high) = points.zipWithNext().first { (_, high) -> at <= high.first }
     return low.second + (at - low.first) * (high.second - low.second) / (high.first - low.first)
 }
+
+/** The average that Android's meter shows for this power. */
+fun shownDb(power: Double) = if (power == 0.0) PathWatch.ZERO_DB else powerToDb(power)
+
+/** What it shows for a peak of this level. It counts peaks in 16 bits, but not the average. */
+fun shownPeakDb(db: Double) = floor(dbToAmplitude(db) * 32_768).let { if (it < 1) PathWatch.ZERO_DB else amplitudeToDb(it / 32_768) }
 
 /** What becomes of a new volume that an app sets for a soundbar which only knows the keys of a remote control. */
 enum class Soundbar {
@@ -229,7 +238,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     private var meterDead = false
 
     /** The last level that the meter showed. */
-    private var shown = NOTHING_DB
+    private var shown = PathWatch.ZERO_DB
 
     private val mixedDownDb get() = if (isHalved) -6.0 else 0.0
     val effectInPlace get() = effectOn == mixer && !effectDead
@@ -237,8 +246,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     private val effect = object : Effect {
         override fun build(setting: EffectSetting): Boolean {
-            // While the meter hears nothing, the guard cannot know that sound passes through the effect.
-            if (effectInPlace && soundDb != null && step > 0 && shown > PathWatch.NOTHING_DB) assertTrue(muted || endedSilence, "replaced a working effect while sound was playing")
+            // While the meter hears nothing at all, the guard cannot know that sound passes through the effect.
+            if (effectInPlace && soundDb != null && step > 0 && shown != PathWatch.ZERO_DB) assertTrue(muted || endedSilence, "replaced a working effect while sound was playing")
             release()
             builds++
             if (diesWhileBuilding) throw GuardDied()
@@ -265,7 +274,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     }
 
     private val meter = object : Meter {
-        override var peakDb = NOTHING_DB
+        override var peakDb = PathWatch.ZERO_DB
             private set
 
         /** What has reached the meter in each step of the last half second: its power, and its peak in dB. */
@@ -279,7 +288,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             return meterOn != null
         }
 
-        override fun levelDb(): Double? = read().also { shown = it ?: NOTHING_DB }.also { asked() }
+        override fun levelDb(): Double? = read().also { shown = it ?: PathWatch.ZERO_DB }.also { asked() }
 
         override fun snapshot(samples: ByteArray): Double {
             snapshotsTaken++
@@ -288,27 +297,27 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         }
 
         private fun read(): Double? {
-            peakDb = NOTHING_DB
+            peakDb = PathWatch.ZERO_DB
             if (meterDead || meterOn == null) return null
             // No peak goes beyond full scale.
-            val sound = soundDb?.takeUnless { bypasses || tunnelled }?.let { it + mixedDownDb to min(14.0, -it) }
+            val sound = soundDb?.takeUnless { bypasses || tunnelled || it <= NOTHING_DB }?.let { it + mixedDownDb to min(14.0, -it) }
             heard.addLast(atMeter(listOfNotNull(sound, toneDb?.let { it to 3.0 }, alarmDb?.let { it - aheadDb(step) to 10.0 })))
             if (heard.size > AVERAGED_STEPS) heard.removeFirst()
             // The level of a click is that of the half second around it, which is far longer than the click.
             val click = atMeter(clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb })
             peakDb = max(click.second, heard.maxOf { it.second })
-            return max(NOTHING_DB, powerToDb(click.first + heard.map { it.first }.average()))
+            return shownDb(click.first + heard.map { it.first }.average())
         }
 
         /** Power and peak of these sounds at the meter. Each comes with its level and with how far its peak lies above that. */
         private fun atMeter(sounds: List<Pair<Double, Double>>): Pair<Double, Double> {
             // Android mutes in its mixer, also where the volume is applied later.
-            if (sounds.isEmpty() || meterOn != mixer || muted && volumePlace != VolumePlace.ELSEWHERE) return 0.0 to NOTHING_DB
+            if (sounds.isEmpty() || meterOn != mixer || muted && volumePlace != VolumePlace.ELSEWHERE) return 0.0 to PathWatch.ZERO_DB
             val average = powerToDb(sounds.sumOf { dbToPower(it.first) })
             var level = arrivesDb(average, this@FakeTv.step)
             val held = setting
             if (meterAfterEffect && effectInPlace && held != null) level = min(level + held.inputGainDb, held.limiterThresholdDb) + held.trimDb
-            return dbToPower(level) to level + sounds.maxOf { (db, peak) -> db + peak } - average
+            return dbToPower(level) to shownPeakDb(level + sounds.maxOf { (db, peak) -> db + peak } - average)
         }
 
         override fun release() {
@@ -543,6 +552,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         /** The longest piece of sound that a TV mixes at once. */
         const val MIXED_AT_ONCE_MS = 50L
         const val LOUDEST_STEP = 20
+
+        /** Stands for a film that is completely silent for a moment. */
         const val NOTHING_DB = -96.0
 
         /** Android's meter shows the average of the last half second. */

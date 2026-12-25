@@ -30,8 +30,10 @@ data class PathSigns(
     val meterWorks: Boolean,
     /** Level at the effect in dB relative to full scale. Null when the meter does not work or has just been built. */
     val levelDb: Double?,
-    /** The volume is so low that quiet sound disappears on its way to the meter. */
+    /** The volume is so low that quiet sound may disappear on its way to the meter. */
     val faint: Boolean = false,
+    /** The TV is muted, so nothing can arrive. */
+    val muted: Boolean = false,
     /** Where the sound goes according to Android, or null when that is not certain. */
     val path: SoundPath? = null,
     /** The result of the sound check for this app on this output: true when the person still heard sound that was switched off. */
@@ -86,13 +88,15 @@ class PathWatch {
         if (sounds) hasSounded = true
         soundSinceMs = if (sounds) soundSinceMs ?: nowMs else null
         val silent = nothing || signs.onlyClicks && !hasSounded
-        if (!isNew) silentSinceMs = if (signs.playing && silent && !signs.faint) silentSinceMs ?: nowMs else null
+        // Quiet scenes look like silence when the volume is low. But then the meter still shows that there is something.
+        val missing = signs.levelDb == ZERO_DB || signs.onlyClicks && !hasSounded && !signs.faint
+        if (!isNew) silentSinceMs = if (signs.playing && missing && !signs.muted) silentSinceMs ?: nowMs else null
         if (signs.playing && signs.effectWorks) goesPast = when {
             // The ears of a person count more than what Android says.
             signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER -> true.also { proofMs = 0 }
             signs.path == SoundPath.GUARDED -> false
             goesPast -> !isProven(soundSinceMs.let { it != null && nowMs - it >= SHORT_MS }, nowMs - updatedMs)
-            else -> silentSinceMs.let { it != null && nowMs - it >= patienceMs }.also { proofMs = 0 }
+            else -> silentSinceMs.let { it != null && nowMs - it >= if (signs.faint) MOST_PATIENCE_MS else patienceMs }.also { proofMs = 0 }
         }
         updatedMs = nowMs
         return when {
@@ -116,7 +120,10 @@ class PathWatch {
     }
 
     companion object {
-        /** Android's meter shows this when not a single sample differs from zero. */
+        /** Android's meter shows exactly this when not a single sample differs from zero. Faint sound is any other number, also below this. */
+        const val ZERO_DB = -96.0
+
+        /** What the meter shows up to here is as good as silence. */
         const val NOTHING_DB = -95.0
 
         /** Films do go silent, but rarely to exact zero for this long. */

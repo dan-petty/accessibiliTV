@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.core.guard
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PathWatchTest {
@@ -19,6 +20,16 @@ class PathWatchTest {
         assertEquals(Coverage.READY, watch.update(nothing, 0))
         assertEquals(Coverage.READY, watch.update(nothing, PathWatch.MISSING_MS - 1))
         assertEquals(Coverage.BYPASSED, watch.update(nothing, PathWatch.MISSING_MS))
+    }
+
+    @Test
+    fun `at a very low volume, quiet scenes are no silence, and silence takes longer to count`() {
+        fun firstBypassed(signs: PathSigns) = PathWatch().let { watch -> (0L..600_000L step 50).firstOrNull { watch.update(signs, it) == Coverage.BYPASSED } }
+        assertNull(firstBypassed(fine.copy(levelDb = -103.0, faint = true)), "there is sound, although nobody can hear it")
+        assertNull(firstBypassed(fine.copy(levelDb = -103.0)))
+        assertNull(firstBypassed(fine.copy(levelDb = -70.0, faint = true, onlyClicks = true)), "it may be too quiet for everything else")
+        assertEquals(PathWatch.MOST_PATIENCE_MS, firstBypassed(nothing.copy(faint = true)))
+        assertNull(firstBypassed(nothing.copy(faint = true, muted = true)))
     }
 
     /** After an app has sent its sound past the guard, until 10 seconds. */

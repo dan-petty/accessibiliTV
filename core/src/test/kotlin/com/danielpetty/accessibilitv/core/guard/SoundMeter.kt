@@ -1,7 +1,6 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.audio.amplitudeToDb
-import com.danielpetty.accessibilitv.core.audio.powerToDb
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -16,10 +15,10 @@ class SoundMeter(private val sound: Sound, private val sampleRate: Int = RATE) :
     /** The last half second. */
     override fun levelDb(): Double {
         val power = (max(0, heard - RATE / 2) until heard).sumOf { sound.left[it] * sound.left[it] + sound.right[it] * sound.right[it] } / RATE
-        return max(FakeTv.NOTHING_DB, powerToDb(power))
+        return shownDb(power)
     }
 
-    override val peakDb get() = amplitudeToDb((max(0, heard - RATE / 2) until heard).maxOfOrNull { max(abs(sound.left[it]), abs(sound.right[it])) } ?: 0.0)
+    override val peakDb get() = shownPeakDb(amplitudeToDb((max(0, heard - RATE / 2) until heard).maxOfOrNull { max(abs(sound.left[it]), abs(sound.right[it])) } ?: 0.0))
 
     override fun snapshot(samples: ByteArray): Double {
         val latest = DoubleArray(samples.size) {

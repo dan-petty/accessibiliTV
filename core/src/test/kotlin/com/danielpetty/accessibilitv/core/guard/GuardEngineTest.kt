@@ -5,6 +5,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -209,6 +210,40 @@ class GuardEngineTest {
         tv.run(20.0)
         assertEquals(Coverage.READY, tv.status.coverage)
         assertEquals(8, tv.step)
+    }
+
+    /** A film on a TV that has 100 steps and turns the sound down the way Android does. */
+    private fun atStep(step: Int, change: FakeTv.() -> Unit = {}) = FakeTv(GuardMemory(outputs = known), chosenStep = step, loudestStep = 100).apply {
+        soundDb = speechDb
+        dbOfStep = { mediaDb(it.toDouble()) }
+        change()
+    }
+
+    @Test
+    fun `an app that goes its own way is found at a low volume too, and keeps its sound`() {
+        for (step in listOf(5, 8, 14, 20, 25, 31, 40)) {
+            val tv = atStep(step) { bypasses = true }
+            tv.run(PathWatch.MOST_PATIENCE_MS / 1000.0 + 1)
+            assertEquals(Coverage.BYPASSED, tv.status.coverage, "at step $step")
+            tv.run(1_800.0)
+            assertEquals(Coverage.BYPASSED, tv.status.coverage, "at step $step")
+            assertEquals(0, tv.timesMuted, "at step $step")
+        }
+    }
+
+    @Test
+    fun `quiet scenes at a low volume cost no sound and raise no alarm`() {
+        for (step in listOf(2, 5, 8, 14, 20, 25, 40)) for (quietDb in listOf(-45.0, -60.0, -85.0)) {
+            val tv = atStep(step) { soundDb = quietDb }
+            tv.run(1.0)
+            tv.run(900.0) {
+                tv.soundDb = if (tv.nowMs / 60_000 % 3 == 1L) speechDb else quietDb
+                assertNotEquals(Coverage.BYPASSED, tv.status.coverage, "at step $step after ${tv.nowMs} ms")
+            }
+            assertEquals(0, tv.timesMuted, "at step $step")
+            assertEquals(1, tv.builds, "at step $step")
+            assertEquals(step, tv.step)
+        }
     }
 
     @Test

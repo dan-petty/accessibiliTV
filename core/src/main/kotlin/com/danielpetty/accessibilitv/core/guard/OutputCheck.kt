@@ -71,7 +71,9 @@ class OutputCheck(
      */
     fun add(elapsedMs: Long, rmsDb: Double, peakDb: Double) {
         if (elapsedMs % STEP_MS < SETTLE_MS) return
-        step(elapsedMs)?.let { readings.getValue(it) += rmsDb.takeIf { peakDb - rmsDb <= MOST_PEAK_DB } }
+        // The meter knows the average of far fainter sound than its peak.
+        val isTone = peakDb == PathWatch.ZERO_DB || peakDb - rmsDb <= MOST_PEAK_DB
+        step(elapsedMs)?.let { readings.getValue(it) += rmsDb.takeIf { isTone } }
     }
 
     /** What the readings say so far, or null when they do not fit together. */
