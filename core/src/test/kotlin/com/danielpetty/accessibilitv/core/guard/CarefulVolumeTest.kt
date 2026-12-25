@@ -18,6 +18,7 @@ class CarefulVolumeTest {
         override val step get() = if (muted) 0 else steps.getValue(inUse)
         override fun dbOf(step: Int) = (step - 15) * 2.0
         override fun dbAnyway(step: Int) = 0.0
+        override fun othersDb() = 0.0
         override fun set(step: Int) {
             if (muted && staysMuted) return
             steps[inUse] = step

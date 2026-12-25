@@ -74,8 +74,11 @@ private val PARTS = listOf(
     "It only works in one profile of the TV" to
         "That is the one in which it was set up. When somebody changes to another one, for example one for a child, nothing is held down there, and nothing warns you.",
     "On some TVs the volume is not Android's business" to
-        "When the remote control changes the volume of a soundbar or receiver directly, many of them take no orders from an app. Where sound goes past the protection, this app asks them once to turn down, and says so if it cannot tell whether that helped. " +
-            "The first film with new wireless headphones can start out too quiet, until the app knows who sets their volume. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same.",
+        "When the remote control changes the volume of a soundbar or receiver directly, many of them take no orders from an app. Where sound goes past the protection, this app asks them once to turn down, and says so if it cannot tell whether that helped.",
+    "Wireless headphones can start out too quiet" to
+        "The app first has to find out who sets their volume, the TV or the headphones themselves. With new ones, that usually takes seconds. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same. " +
+            "A few headphones do it one way today and the other way tomorrow. The first time that happens, a film that starts right after they have connected is not protected until nothing has played for about 20 seconds. From then on, they can start out too quiet each time. " +
+            "If step 6 on the page \"Set-up\" is done, the app is usually sure within two seconds.",
     "Advertisements are recognised by a sign" to
         "Some apps do not let you wind forward during advertisements, and that is what gives them away. Netflix, Pluto TV and Tubi show no such sign.",
     "It gets to know what comes again" to

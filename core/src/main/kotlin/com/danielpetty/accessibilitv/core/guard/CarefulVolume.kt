@@ -22,6 +22,12 @@ interface MediaVolume {
     fun dbAnyway(step: Int): Double
 
     /**
+     * How far Android turns down the loudest of everything that is no media, at the step in use. Alarms and voices that read
+     * out the screen have curves of their own.
+     */
+    fun othersDb(): Double
+
+    /**
      * Sets the step on the output in use. 0 also mutes all other outputs, and any other step ends that. Where the device
      * at the other end of the cable holds the volume, muting is all that works.
      */
@@ -80,6 +86,8 @@ class CarefulVolume(
     override fun dbOf(step: Int) = media.dbOf(step)
 
     override fun dbAnyway(step: Int) = media.dbAnyway(step)
+
+    override fun othersDb() = media.othersDb()
 
     override fun look(output: String, nowMs: Long): Int {
         this.nowMs = nowMs

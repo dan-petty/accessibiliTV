@@ -115,6 +115,14 @@ class ExpectedSoundTest {
         assertNull(guessing.status.learned)
     }
 
+    /** They have to show again each time what they do with the volume. Until then, it counts what they did the last time. */
+    @Test
+    fun `with headphones that the guard knows, it is ready in time from the first minute on`() {
+        val tv = FakeTv(GuardMemory(outputs = mapOf("Bluetooth" to OutputTraits(heard = true))), chosenStep = 12).apply { output = "Bluetooth" }
+        val settings = tv.play(oneThatKnows())
+        for (loud in Broadcasts.loud) assertTrue(settings.at(loud.start - 0.1).trimDb < -4, "${settings.at(loud.start - 0.1).trimDb} dB")
+    }
+
     @Test
     fun `the guard does not learn from the tone that it plays itself`() {
         val tv = FakeTv().apply { engine.learned = oneThatKnows() }

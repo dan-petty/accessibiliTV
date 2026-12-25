@@ -67,6 +67,9 @@ interface Volume {
     /** How far Android turns the sound down at [step] although the headphones set the volume themselves, see [MediaVolume.dbAnyway]. */
     fun dbAnyway(step: Int): Double
 
+    /** The level that what is no media can have right now, in dB, see [MediaVolume.othersDb]. */
+    fun othersDb(): Double
+
     /**
      * Asks for another step. On some connections Android ignores that, so look at [step] afterwards. Does nothing and
      * returns false when the volume has changed since the last [look], or when that was not certain.
@@ -117,7 +120,7 @@ data class TvState(
     val minuteOfDay: Int = 12 * 60,
     /** False in standby. Not even a tone that nobody hears may play then, because it could wake a soundbar. */
     val awake: Boolean = true,
-    /** Something plays that is no media, such as an alarm. The volume of those can be far higher than that of media. */
+    /** Something plays that is no media, such as an alarm or a voice that reads out the screen. The [Tone] does not count. */
     val others: Boolean = false,
     /** The sound goes over the air, to headphones or a speaker. Most of them set the volume themselves. */
     val wireless: Boolean = false,

@@ -102,8 +102,11 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** The level of clicks at each step of the volume. They have a curve of their own. */
     var clickDbOfStep: (Int) -> Double = { dbOfStep(it) }
 
-    /** The level of an alarm. It has a volume of its own. */
-    var alarmDb: Double? = null
+    /** Level at full volume of something that is no media, such as an alarm or a voice that reads out the screen. */
+    var otherDb: Double? = null
+
+    /** How far Android turns that down at each step, where it does so at all. */
+    var othersDbOfStep: (Int) -> Double = { dbOfStep(it) }
 
     // How this TV behaves.
     var refusesEffect = false
@@ -318,7 +321,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (meterDead || meterOn == null) return null
             // No peak goes beyond full scale.
             val sound = soundDb?.takeUnless { bypasses || tunnelled || it <= NOTHING_DB }?.let { it + mixedDownDb to min(14.0, -it) }
-            heard.addLast(atMeter(listOfNotNull(sound, toneDb?.let { it to 3.0 }, alarmDb?.let { it - aheadDb(step) to 10.0 })))
+            val other = otherDb?.takeIf { step > 0 }?.let { it + (if (volumePlace == VolumePlace.BEFORE_EFFECT) othersDbOfStep(step) - dbOfStep(step) else 0.0) to min(10.0, -it) }
+            heard.addLast(atMeter(listOfNotNull(sound, toneDb?.let { it to 3.0 }, other)))
             if (heard.size > AVERAGED_STEPS) heard.removeFirst()
             // The level of a click is that of the half second around it, which is far longer than the click.
             val click = atMeter(clicksMs.filter { nowMs - it in 0 until 500 + clickLastsMs }.map { clickDb + clickDbOfStep(step) - dbOfStep(step) to clickPeakDb })
@@ -350,6 +354,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         override val step get() = if (muted) 0 else steps.getValue(deviceForVolume)
         override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep)).also { asked() }
         override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step).also { asked() }
+        override fun othersDb() = othersDbOfStep(step).also { asked() }
         override fun set(step: Int) {
             if (!alive) return
             if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")
@@ -457,7 +462,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             each()
             val tv = TvState(
                 soundDb != null, tunnelled || wantsTunnel, app, name, name.removeSuffix(SURROUND),
-                awake = awake, others = alarmDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
+                awake = awake, others = otherDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
             )
             try {
                 status = engine.tick(nowMs, tv, settings)

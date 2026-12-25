@@ -35,12 +35,27 @@ class AndroidVolume(private val audio: AudioManager, private val outputs: Output
         return if (outputs.last.type in HELPED) dbOf((highest * 10 * share).toInt() / 10) else 0.0
     }
 
+    /** On a TV, they all follow the step of media, each on a scale of its own. */
+    override fun othersDb(): Double {
+        val type = outputs.last.type
+        return OTHERS.maxOf { stream ->
+            // Android shows 0 for what is muted, and does not know a level for that where some sound always has to be left.
+            val step = maxOf(audio.getStreamVolume(stream), audio.getStreamMinVolume(stream))
+            orNull("Asking for the level of other sounds") { audio.getStreamVolumeDb(stream, step, type).toDouble() }?.takeUnless { it.isNaN() } ?: 0.0
+        }
+    }
+
     override fun set(step: Int) {
         if (step == 0) mutedAtMs = SystemClock.elapsedRealtime()
         orNull("Setting the volume") { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
     }
 
     private companion object {
+        val OTHERS = listOf(
+            AudioManager.STREAM_ACCESSIBILITY, AudioManager.STREAM_ALARM, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_RING,
+            AudioManager.STREAM_SYSTEM, AudioManager.STREAM_VOICE_CALL,
+        )
+
         /** The devices that can set the volume themselves and get such help. From Android 15 on, they are given a lower volume instead. */
         val HELPED = when (Build.VERSION.SDK_INT) {
             in 0..Build.VERSION_CODES.S_V2 -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)

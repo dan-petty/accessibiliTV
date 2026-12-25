@@ -18,7 +18,7 @@ class Players(
     /** A film, a song or a game is running, as far as Android tells. */
     val isPlaying: Boolean get() = media.isNotEmpty()
 
-    /** Something else can be heard, such as an alarm or a voice that reads out what is on the screen. */
+    /** Something that has a volume of its own can be heard, such as an alarm or a voice that reads out the screen. Not the [QuietTone]. */
     var hasOthers = false
         private set
 
@@ -45,7 +45,7 @@ class Players(
 
     private fun look(all: List<AudioPlaybackConfiguration>) {
         media = all.filter(::isMedia)
-        hasOthers = all.size > media.size
+        hasOthers = all.any { it.audioAttributes.usage !in MEDIA }
     }
 
     private fun isMedia(player: AudioPlaybackConfiguration) =

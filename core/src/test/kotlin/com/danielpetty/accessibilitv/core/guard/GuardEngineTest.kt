@@ -1020,14 +1020,16 @@ class GuardEngineTest {
      */
     @Test
     fun `headphones that were at full volume are checked again once they are not`() {
-        for (place in listOf(VolumePlace.BEFORE_EFFECT, headphones)) for (after in listOf(false, true)) {
-            val tv = FakeTv(chosenStep = FakeTv.LOUDEST_STEP).apply {
+        for (place in listOf(VolumePlace.BEFORE_EFFECT, headphones)) for (after in listOf(false, true)) for (known in listOf(null, VolumePlace.BEFORE_EFFECT, headphones)) {
+            // Even if it was clear another time, it is not now.
+            val before = known?.let { OutputTraits(it, after, heard = true) }
+            val tv = FakeTv(GuardMemory(outputs = before?.let { mapOf("Bluetooth" to it) }.orEmpty()), chosenStep = FakeTv.LOUDEST_STEP).apply {
                 output = "Bluetooth"
                 volumePlace = place
                 meterAfterEffect = after
             }
             tv.run(120.0)
-            assertEquals(OutputTraits(meterAfterEffect = after), tv.saved.outputs["Bluetooth"])
+            assertEquals(before ?: OutputTraits(meterAfterEffect = after), tv.saved.outputs["Bluetooth"])
             tv.run(120.0) { assertNull(tv.toneDb, "that is enough for now") }
             tv.choose(10)
             tv.run(60.0)

@@ -10,6 +10,8 @@ data class GuardMemory(
     val gains: Map<String, Double> = emptyMap(),
     /** How each output behaves, by [TvState.output]. */
     val outputs: Map<String, OutputTraits> = emptyMap(),
+    /** Outputs that have set their volume themselves at one time, and left it to Android at another. They may do either next time. */
+    val changing: Set<String> = emptySet(),
     /** Results of the sound check: true when the sound of an app went off on an output. See [checkKey]. */
     val soundChecks: Map<String, Boolean> = emptyMap(),
     /** What Android says about the same: false when sound of the app went past the guard. */
