@@ -85,9 +85,9 @@ class SubtitleMaker(
     /** No sound follows for a while, so what was said up to now is complete. */
     fun pause() = session.pause()
 
-    /** Shows for a moment what a sound was, if the person wants to know. */
-    fun describe(sound: String) {
-        if (style.describeSounds) synchronized(composer) { composer.sound(sound, nowMs()) }
+    /** Shows for a moment what a sound was, if the person wants to know. That can wait for a pause in what is said for [canWaitMs]. */
+    fun describe(sound: String, canWaitMs: Long = 0) {
+        if (style.describeSounds) synchronized(composer) { composer.sound(sound, nowMs(), showBy = nowMs() + canWaitMs) }
     }
 
     /** What belongs on the screen now. Whoever draws it asks several times a second. */

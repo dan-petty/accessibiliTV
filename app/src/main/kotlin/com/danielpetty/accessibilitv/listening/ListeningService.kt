@@ -167,7 +167,7 @@ class ListeningService : Service() {
             SoundNamer(analyst, recent) { moment, what ->
                 home.nameLoud(moment.at, what)
                 val overForMs = System.currentTimeMillis() - moment.at - moment.durationMs
-                if (what != VOICE && overForMs < STILL_FRESH_MS) maker?.describe(what)
+                if (what != VOICE && overForMs < STILL_FRESH_MS) maker?.describe(what, canWaitMs = STILL_FRESH_MS - overForMs)
             }.name(home.loudMoments)
         }
         if (settings.subtitles.enabled) showSubtitles(settings, helpers)

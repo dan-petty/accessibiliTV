@@ -54,6 +54,7 @@ class CaptionComposer(
 ) {
     private class Phrase(val id: Long, var text: String, val showBy: Long, var ready: Boolean)
     private class Block(val lines: List<String>, val planned: Long)
+    private class Sound(val text: String, val showBy: Long, var shownSince: Long? = null)
 
     private val breaker = PhraseBreaker(rules.maxChars, rules.maxLines)
 
@@ -73,8 +74,7 @@ class CaptionComposer(
     private var onScreen: Block? = null
     private var since = 0L
 
-    private var sound: String? = null
-    private var soundUntil = 0L
+    private var sound: Sound? = null
 
     /** The phrase so far. Each call replaces the one before. */
     fun heard(text: String, nowMs: Long) {
@@ -111,26 +111,36 @@ class CaptionComposer(
         }
     }
 
-    /** Describes a sound for a moment, for example "explosion, softened". */
-    fun sound(description: String, nowMs: Long) {
+    /** Describes a sound for a moment, for example "explosion, softened". If speech needs all lines, it waits for a pause until [showBy]. */
+    fun sound(description: String, nowMs: Long, showBy: Long = nowMs) {
         val text = description.trim().lowercase().take(rules.maxChars - 2)
-        if (text.isEmpty() || nowMs < soundUntil) return
-        sound = "[$text]"
-        soundUntil = nowMs + SOUND_MS
+        if (text.isEmpty() || nowMs < (sound?.shownSince ?: NEVER) + SOUND_MS) return
+        sound = Sound("[$text]", showBy)
     }
 
     fun clear() {
         firm.clear(); lines.clear(); waiting.clear(); blocks.clear()
         lastHeard = emptyList(); tentative = emptyList()
-        onScreen = null; sound = null; soundUntil = 0; lastChange = NEVER
+        onScreen = null; sound = null; lastChange = NEVER
     }
 
     fun frame(nowMs: Long): CaptionFrame {
         val speech = if (pace == CaptionPace.LIVE) liveLines(nowMs) else calmLines(nowMs)
-        val description = sound?.takeIf { nowMs < soundUntil } ?: return CaptionFrame(speech)
-        // Speech comes first. A description only uses a line that speech leaves free.
-        return CaptionFrame(if (speech.size < rules.maxLines) speech + CaptionLine(description, isSound = true) else speech)
+        val sound = sound ?: return CaptionFrame(speech)
+        // Speech comes first. A description takes a line that speech leaves free, or the older one once there was time to read it.
+        if (speech.size == rules.maxLines && !isRead(nowMs)) {
+            sound.shownSince = null
+        } else if (sound.shownSince == null && nowMs <= sound.showBy) {
+            sound.shownSince = nowMs
+        }
+        val endsAt = sound.shownSince?.plus(SOUND_MS)
+        if (endsAt != null && nowMs < endsAt) return CaptionFrame(speech.takeLast(rules.maxLines - 1) + CaptionLine(sound.text, isSound = true))
+        if (endsAt != null || nowMs > sound.showBy) this.sound = null
+        return CaptionFrame(speech)
     }
+
+    /** Whether there was time to read what is on the screen, and nothing else waits for its place. */
+    private fun isRead(nowMs: Long) = if (pace == CaptionPace.LIVE) nowMs - lastChange >= rules.newLinePauseMs else nowMs - since >= (onScreen?.planned ?: 0)
 
     private fun advance(fresh: List<String>, uncertain: List<String>, nowMs: Long) {
         if (pace == CaptionPace.LIVE) {

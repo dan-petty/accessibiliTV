@@ -145,4 +145,37 @@ class CaptionComposerTest {
         assertTrue(composer.frame(200).lines.none { it.isSound })
         assertTrue(composer.frame(2_600).lines.none { it.isSound }, "a description goes away by itself")
     }
+
+    @Test
+    fun `a description waits for a pause, and then takes the place of the older line`() {
+        val composer = CaptionComposer(LIVE, CaptionRules(maxChars = 20), engineRevises = false)
+        val words = listOf("Somebody has to go", "out there and look")
+        composer.heard(words.joinToString(" "), 0)
+        composer.sound("siren", 500, showBy = 3_000)
+        for (now in 500L until 1_500 step 100) assertEquals(words, composer.frame(now).shown(), "after $now ms")
+        for (now in 1_500L until 4_000 step 100) assertEquals(listOf(words[1], "[siren]"), composer.frame(now).shown(), "after $now ms")
+        assertEquals(words, composer.frame(4_000).shown())
+        assertEquals(emptyList(), composer.frame(4_100).shown())
+    }
+
+    @Test
+    fun `a description that comes too late for its sound is not shown`() {
+        val composer = CaptionComposer(LIVE, CaptionRules(maxChars = 20), engineRevises = false)
+        composer.heard("Somebody has to go out there and look", 0)
+        composer.sound("siren", 100, showBy = 1_400)
+        for (now in 100L..10_000 step 100) assertTrue(composer.frame(now).lines.none { it.isSound }, "after $now ms")
+        composer.sound("applause", 10_100)
+        assertEquals(listOf("[applause]"), composer.frame(10_100).shown())
+    }
+
+    @Test
+    fun `calm subtitles can be read before a description takes a line of theirs`() {
+        val composer = CaptionComposer(CALM, CaptionRules(maxChars = 20))
+        // At fifteen characters a second, this takes 2.4 seconds.
+        composer.finished("Somebody has to go out there and look", 0)
+        composer.sound("siren", 0, showBy = 4_000)
+        val sees = (0L..3_000 step 100).associateWith { composer.frame(it).shown() }
+        assertEquals(listOf("Somebody has to go", "out there and look"), sees[2_300])
+        assertEquals(listOf("out there and look", "[siren]"), sees[2_400])
+    }
 }

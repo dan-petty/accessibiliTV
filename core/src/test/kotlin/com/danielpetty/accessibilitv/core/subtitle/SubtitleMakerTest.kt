@@ -182,6 +182,16 @@ class SubtitleMakerTest {
     }
 
     @Test
+    fun `the name of a sound can wait for a pause`() = runTest {
+        val maker = maker(Subtitles(describeSounds = true))
+        engine.speak("Somebody has to go out there and look after the others.")
+        maker.describe("siren", canWaitMs = 2_000)
+        assertTrue("[siren]" !in maker.shown(), "${maker.shown()}")
+        advanceTimeBy(1_600)
+        assertEquals("[siren]", maker.shown().last())
+    }
+
+    @Test
     fun `large text and wide writing make shorter lines`() = runTest {
         assertEquals(listOf(37, 37, 32, 28), listOf(1.0, 1.5, 1.75, 2.0).map { Subtitles(textScale = it).charsPerLine() })
         assertEquals(18, Subtitles(translateTo = "zh-Hans").charsPerLine())
