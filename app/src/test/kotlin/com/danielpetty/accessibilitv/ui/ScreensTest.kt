@@ -34,7 +34,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreensTest : RemoteControl() {
-    private val working = GuardStatus(coverage = Coverage.PROTECTED, playing = true, app = "tv.example.films", output = "HDMI ARC", loudnessDb = 7.0, gainDb = -5.0)
+    private val working = GuardStatus(
+        coverage = Coverage.PROTECTED,
+        playing = true,
+        app = "tv.example.films",
+        output = "HDMI ARC",
+        loudnessDb = 7.0,
+        gainDb = -5.0,
+        learned = Learned(sounds = 12, expected = 20, came = 18, acts = true),
+    )
 
     @Test
     fun `the arrow keys lead through the list and into a page, and Back leads out again`() {
@@ -102,9 +110,8 @@ class ScreensTest : RemoteControl() {
 
     @Test
     fun `the page says how well the guard knows what comes again, and nothing of it once that is switched off`() {
-        val status = working.copy(learned = Learned(sounds = 12, expected = 20, came = 18, acts = true))
         var settings by mutableStateOf(Settings())
-        show { ProtectionPage(status, switchedOn = true, app = "Films", settings = settings) { settings = it(settings) } }
+        show { ProtectionPage(working, switchedOn = true, app = "Films", settings = settings) { settings = it(settings) } }
         focus("Be ready for sounds that come again")
         focused().assertTextContains("It knows 12 so far", substring = true)
         picture("protection-learned")
