@@ -57,6 +57,9 @@ class PhraseCareTest {
             "明日は飴が降るでしょう。" to "明日は雨が降るでしょう。",
             "I do knot no where they went, I didn’t sea them." to "I do not know where they went, I didn't see them.",
             "I don't no where he is." to "I don't know where he is.",
+            "Il y a trois personne." to "Il y a trois personnes.",
+            "Il a perdu beaucoup de sans." to "Il a perdu beaucoup de sang.",
+            "We had fish n' chips." to "We had fish and chips.",
             "He tied a not in the rope." to "He tied a knot in the rope.",
             "Quel est votre non ?" to "Quel est votre nom ?",
         )) {
@@ -92,6 +95,7 @@ class PhraseCareTest {
             "Neither of them did it." to line("Either of them did it."),
             "Ich habe nicht auf ihn geschossen." to line("Ich habe noch auf ihn geschossen."),
             "Niemand war da." to line("Jemand war da."),
+            "Ich habe niemanden gesehen." to line("Ich habe jemanden gesehen."),
             "Je n’ai rien vu." to line("J'ai bien vu."),
             "Tampoco me gusta." to line("También me gusta."),
             "The train leaves at 15 past the hour." to line("The train leaves at 50 past the hour."),

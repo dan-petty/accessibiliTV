@@ -114,9 +114,10 @@ class PhraseCare(
             heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && negations(better) >= negations(phrase)
     }
 
-    private fun negations(text: String) = WORD.findAll(text.lowercase().replace('’', '\''))
-        .count { it.value in NEGATIONS || it.value.endsWith("n't") || it.value.startsWith("n'") || it.value.startsWith("kein") } +
-        text.count { it in "不没" }
+    private fun negations(text: String) =
+        WORD.findAll(text.lowercase().replace('’', '\'')).count { isNegation(it.value) } + text.count { it in "不没" }
+
+    private fun isNegation(word: String) = word in NEGATIONS || word.endsWith("n't") || word.length > 2 && BEGINNINGS.any(word::startsWith)
 
     private fun lettersOf(text: String) = text.filter(Char::isLetterOrDigit).toList()
 
@@ -131,13 +132,16 @@ class PhraseCare(
         val WORD = Regex("[\\p{L}\\p{N}']+")
         val NEGATIONS = setOf(
             "no", "not", "nor", "none", "nobody", "nothing", "nowhere", "never", "neither", "cannot",
-            "nicht", "nichts", "nie", "niemals", "niemand", "weder", "ohne",
-            "ne", "pas", "non", "rien", "jamais", "personne", "sans", "aucun", "aucune",
-            "ni", "nada", "nadie", "nunca", "jamás", "tampoco", "ningún", "ninguno", "ninguna",
+            "nicht", "nichts", "nie", "niemals", "weder",
+            "ne", "pas", "non", "rien", "jamais",
+            "nada", "nadie", "nunca", "jamás", "tampoco",
             "não", "nem", "не", "нет", "ни",
             // These sound like "no", "not" and "non", so it is no loss when one takes the place of the other.
             "know", "knot", "nom",
         )
+
+        /** Of "keine", "niemanden", "n'ai", "aucune" and "ninguna". "Personne" is often heard where it was "personnes". */
+        val BEGINNINGS = listOf("kein", "niemand", "n'", "aucun", "personne", "ningun", "ningún")
 
         val REPAIRED = strictObject { field("text", "string", "The line as it was said and nothing else") }
         val TRANSLATED = strictObject { field("text", "string", "The translated line and nothing else") }
