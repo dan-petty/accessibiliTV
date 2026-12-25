@@ -1,5 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.settings.Protection
+import com.danielpetty.accessibilitv.core.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -59,6 +61,29 @@ class HeadphonesTest {
             tv.run(15.0)
             assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace, "step $step of $steps, $share")
             assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "step $step of $steps, $share, says $says")
+        }
+    }
+
+    /** Without the protection, nothing of what they hear is turned down for nothing. */
+    @Test
+    fun `whoever listens without the protection keeps the volume`() = each { steps, share, says ->
+        for (step in 1..steps step 2) for (restarts in listOf(false, true)) for (switchedOn in listOf(false, true)) {
+            val tv = tv(steps, share, step, says = says)
+            tv.run(60.0) { tv.soundDb = speechDb }
+            // Louder than it seems, because so far the guard thinks that the volume comes first.
+            tv.settings = Settings(protection = Protection(enabled = false))
+            tv.run(60.0)
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 0.5)
+            tv.soundDb = null
+            if (restarts) tv.restartGuard()
+            if (switchedOn) tv.settings = Settings()
+            // Now the guard finds out.
+            tv.run(60.0)
+            tv.soundDb = speechDb
+            tv.run(1.0)
+            val case = "step $step of $steps, $share, says $says, restarts $restarts, switched on $switchedOn"
+            assertEquals(step, tv.step, case)
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.5, case)
         }
     }
 

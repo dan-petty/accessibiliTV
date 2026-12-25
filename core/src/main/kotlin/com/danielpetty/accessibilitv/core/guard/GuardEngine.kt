@@ -112,8 +112,14 @@ class GuardEngine(
     private var needlessDb = 0.0
     private var needlessFadeDb = NEEDLESS_FADE_DB
 
-    /** For how many steps somebody has listened since it was last certain that the guard judges this output rightly. */
+    /**
+     * For how many steps somebody has listened since it was last certain that the guard judges this output rightly, and since
+     * the protection was switched on or off.
+     */
     private var listenedSteps = 0
+
+    /** Whether the protection was on when something was heard here last. Otherwise nothing of that was turned down for nothing. */
+    private var wasHeldDown = true
 
     /** Outputs on which Android has no say in the volume, as far as a quick look can tell. */
     private val volumeTaken = mutableMapOf<String, Boolean>()
@@ -267,9 +273,15 @@ class GuardEngine(
         val aheadDb = volumeDb + if (finder.isHalved) HALF_DB else 0.0
         val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
         val isVolumeCertain = isVolumeCertain(tv.output, traits, volumeDb)
-        if (isHeard(tv)) listenedSteps++
+        if (isHeard(tv)) {
+            if (protection.enabled != wasHeldDown) listenedSteps = 0
+            wasHeldDown = protection.enabled
+            listenedSteps++
+        }
         // The guard may have to start again before it knows better.
-        if (!isVolumeCertain && listenedSteps >= LISTENED_STEPS && tv.output !in memory.chosenByEar) keep { it.copy(chosenByEar = it.chosenByEar + tv.output) }
+        if (!isVolumeCertain && listenedSteps >= LISTENED_STEPS && (tv.output in memory.chosenByEar) != wasHeldDown) {
+            keep { it.copy(chosenByEar = if (wasHeldDown) it.chosenByEar + tv.output else it.chosenByEar - tv.output) }
+        }
         // A meter behind the effect would hear what the guard does with a sound that it knows, and answer to that. And there
         // is nothing to learn while it is only a guess how loud everything is.
         val learned = learned.takeIf { isVolumeCertain && !traits.meterAfterEffect }
@@ -370,6 +382,7 @@ class GuardEngine(
             shownStep = null
             passingStep = null
             listenedSteps = 0
+            wasHeldDown = true
             needlessDb = memory.comesBack[tv.output] ?: 0.0
             needlessFadeDb = SLOW_FADE_DB
             // Android keeps a volume for each device, so one that was left turned down is still turned down.
@@ -603,7 +616,7 @@ class GuardEngine(
         val isSettled = listenedSteps >= LISTENED_STEPS || output in memory.chosenByEar
         keep { it.copy(outputs = it.outputs + (output to traits)) }
         if (isVolumeCertain(output, traits, volumeAheadDb(step, traits))) forgetListener(output)
-        if (louderDb <= 0) return
+        if (louderDb <= 0 || !wasHeldDown) return
         needlessDb -= louderDb
         needlessFadeDb = NEEDLESS_FADE_DB
         if (isSettled) keepAsHeard(step)
