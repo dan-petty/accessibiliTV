@@ -114,5 +114,9 @@ class KeeperServiceTest {
             Thread.sleep(200)
             assertEquals(lowered, volume())
         }
+        // Now nobody looks after the guard, so that no other test has to wait for that.
+        note.update { it.copy(guardWanted = false) }
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
+        assertEquals("the next guard has to know as well", 10, note.read().turnedDown.values.single().from)
     }
 }

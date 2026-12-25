@@ -171,7 +171,8 @@ class GuardWatchTest {
         assertEquals(0, currentTime)
 
         val switching = launch { watch.switchOn() }
-        advanceTimeBy(500)
+        advanceTimeBy(1_000)
+        assertEquals("it may just be starting", switchedOn, list)
         guardAnswers()
         advanceTimeBy(1_500)
         assertEquals("it is on the list, but does not run", OTHER, list)
