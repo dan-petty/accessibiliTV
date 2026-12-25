@@ -105,6 +105,9 @@ class KeeperServiceTest {
         assertEquals("another profile has its own wishes", 10, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
 
         shadowOf(context.getSystemService(UserManager::class.java)).setUserForeground(true)
+        // The next guard is there before anybody misses it.
+        say(FromGuard.Status(GuardStatus()))
+        shadowOf(service.handler.looper).idle()
         ShadowSystemClock.advanceBy(Duration.ofMinutes(4))
         guardStops(isWanted = false, "somebody has switched it off")
         assertEquals("then it stays off without further consequences", 10, audio.getStreamVolume(AudioManager.STREAM_MUSIC))

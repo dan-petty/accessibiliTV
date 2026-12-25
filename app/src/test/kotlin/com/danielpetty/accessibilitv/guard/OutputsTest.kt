@@ -30,6 +30,12 @@ class OutputsTest {
 
     private fun device(type: Int) = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
 
+    /** Android counts up with every output that connects. */
+    private fun device(type: Int, number: Int) = device(type).also {
+        val port = ReflectionHelpers.getField<Any>(it, "mPort")
+        ReflectionHelpers.setField(ReflectionHelpers.getField<Any>(port, "mHandle"), "mId", number)
+    }
+
     /** The list that Android gives to apps. */
     private fun list(vararg types: Int) = shadowOf(audio).setOutputDevices(types.map(::device))
 
@@ -58,6 +64,35 @@ class OutputsTest {
                 list(AudioDeviceInfo.TYPE_HDMI)
                 assertFalse(outputs.isMoving())
             }
+        }
+    }
+
+    /** Android 10 has a fixed order, and from 13 on, Android says where sound goes. */
+    @Test
+    fun `Android 11 and 12 send sound to whatever was connected last`() {
+        val bluetooth = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+        val hearingAid = AudioDeviceInfo.TYPE_HEARING_AID
+        fun inUse(version: Int, vararg connected: Int): String {
+            pretend(version)
+            // The first one is what the TV has started with.
+            shadowOf(audio).setOutputDevices(connected.mapIndexed { index, type -> device(type, 7 + index) }.reversed())
+            return outputs.inUse().device
+        }
+        val headphones = mapOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES to "Headphones", AudioDeviceInfo.TYPE_WIRED_HEADSET to "Headphones",
+            AudioDeviceInfo.TYPE_USB_HEADSET to "USB", AudioDeviceInfo.TYPE_USB_DEVICE to "USB", AudioDeviceInfo.TYPE_LINE_ANALOG to "Line out",
+        )
+        for ((type, name) in headphones) {
+            for (version in listOf(30, 31, 32)) {
+                assertEquals(name, inUse(version, AudioDeviceInfo.TYPE_HDMI, bluetooth, type))
+                assertEquals("Bluetooth", inUse(version, AudioDeviceInfo.TYPE_HDMI, type, bluetooth))
+                assertEquals("a cable to the TV does not count", name, inUse(version, type, AudioDeviceInfo.TYPE_HDMI))
+                assertEquals(name, inUse(version, type, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+                assertEquals("Hearing aid", inUse(version, type, hearingAid))
+                assertEquals(if (version == 30) "Hearing aid" else name, inUse(version, hearingAid, type))
+            }
+            assertEquals("Bluetooth", inUse(29, AudioDeviceInfo.TYPE_HDMI, bluetooth, type))
+            assertEquals(name, inUse(29, type, AudioDeviceInfo.TYPE_HDMI))
         }
     }
 

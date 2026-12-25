@@ -78,7 +78,18 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
             if (hasAnswered && isMoving()) return null
         }
         // Older versions only say what is connected. Sound goes to whatever a person has put on, then to the cable.
-        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in KINDS }.minByOrNull { rank(it.type, ROUTING_ORDER) }
+        val connected = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in KINDS }
+        val first = connected.minByOrNull { rank(it.type, ROUTING_ORDER) }
+        // Of several, Android 11 and 12 use the latest one, and every one that connects gets a higher number than the last.
+        val equals = latestFirst()
+        return if (first?.type in equals) connected.filter { it.type in equals }.maxByOrNull { it.id } else first
+    }
+
+    /** Between these, it only counts which one was connected last. That is LastRemovableMediaDevices in the sources of Android. */
+    private fun latestFirst(): Set<Int> = when (Build.VERSION.SDK_INT) {
+        Build.VERSION_CODES.R -> PLUGGED + AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+        Build.VERSION_CODES.S, Build.VERSION_CODES.S_V2 -> PLUGGED + BLUETOOTH + AudioDeviceInfo.TYPE_HEARING_AID
+        else -> emptySet()
     }
 
     private fun rank(type: Int, order: List<Int>) = order.indexOf(type).let { if (it < 0) order.size else it }
@@ -101,6 +112,7 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
 
         private const val LONGEST_MOVE_MS = 1_000L
         private val WIRED = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+        private val PLUGGED = WIRED + AudioDeviceInfo.TYPE_USB_DEVICE + AudioDeviceInfo.TYPE_LINE_ANALOG
         private val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
         private val KINDS = mapOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER to "TV speakers",
@@ -124,9 +136,10 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
         )
         private val ROUTING_ORDER = listOf(
             AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_SPEAKER,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
             AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC, AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_AUX_LINE,
-            AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
         )
     }
 }
