@@ -17,6 +17,8 @@
     <!-- Subtitles are made from the sound of other apps, which Android only hands out after asking. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- For the short message that the protection has stopped. From Android 13 on, an app that is not in front needs it for that. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Lets the app switch its own guard back on, and surround sound off. Can only be granted with adb. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <!-- Lets the app read where Android sends the sound of other apps, and nothing else. Can only be granted with adb. -->

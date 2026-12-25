@@ -14,16 +14,22 @@ import com.danielpetty.accessibilitv.home.SetupState
 
 @Composable
 fun SetupPage(state: SetupState, home: Home, onCheckApps: () -> Unit) {
-    val askForLoudness = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { home.look() }
+    val askForLoudness = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { home.look() }
     SetupSteps(
         state = state,
         onGuard = home::switchGuardOn,
-        onLoudness = { askForLoudness.launch(Manifest.permission.RECORD_AUDIO) },
+        onLoudness = { askForLoudness.launch(LOUDNESS) },
         onSessions = home.setup::openSessions,
         onSurround = home::changeSurround,
         onCheckApps = onCheckApps,
     )
 }
+
+/** The second one lets the app say on the screen that the protection has stopped. Before Android 13, nobody had to allow that. */
+private val LOUDNESS = listOfNotNull(
+    Manifest.permission.RECORD_AUDIO,
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null,
+).toTypedArray()
 
 @Composable
 fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, onSessions: () -> Unit, onSurround: () -> Unit, onCheckApps: () -> Unit) {
@@ -42,7 +48,8 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
             Step(
                 "2. Let it see how loud the TV is",
                 "Android calls this \"record audio\", but the app never listens to the room. Without it, the app may not notice when sound goes past the protection. If the TV gives you a choice, take \"While using the app\", " +
-                    "because \"Only this time\" does not last. If it no longer asks, allow it in the settings of the TV, under Apps.",
+                    "because \"Only this time\" does not last. Some TVs also ask about notifications. The app uses them to say that the protection has stopped. " +
+                    "If the TV no longer asks, allow it in its settings, under Apps.",
                 state.loudness,
                 onLoudness,
             )

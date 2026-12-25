@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.storage
 
 import android.content.Context
+import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
@@ -40,6 +41,7 @@ data class KeeperNote(
     val guardWanted: Boolean = false,
     /** Outputs that were turned down while the guard was gone. */
     val turnedDown: Map<String, LoweredVolume> = emptyMap(),
+    val loss: GuardLoss = GuardLoss(),
     /** How often it has asked Android for the sound of other apps lately, and which start of the TV that belongs to. */
     val askedForSound: CaptionRevival.Asked = CaptionRevival.Asked(),
     val start: Int = 0,

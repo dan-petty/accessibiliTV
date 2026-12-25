@@ -15,6 +15,7 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
 import com.danielpetty.accessibilitv.core.link.FromGuard
@@ -117,7 +118,7 @@ class KeeperService : Service() {
         }
         home.note.update {
             if (it.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(it.turnedDown))
-            it.copy(guardWanted = true)
+            it.copy(guardWanted = true, loss = GuardLoss())
         }
         // If the guard dies before it has noted that itself, nobody else would know how loud the TV was.
         handler.postDelayed({ home.note.update { it.copy(turnedDown = emptyMap()) } }, PENDING, TAKING_OVER_MS)
@@ -171,6 +172,6 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
     val before = volume.step
     val change = turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read())
-    Log.i("Keeper", "${volume.output}: the volume was $before and is ${volume.step} now. Turned down before: $lowered")
+    if (volume.step != before) Log.i("Keeper", "Nothing holds loud sounds down, so the volume of ${volume.output} went from $before to ${volume.step}")
     return if (change == null) note else note.copy(turnedDown = note.turnedDown + (volume.output to change))
 }

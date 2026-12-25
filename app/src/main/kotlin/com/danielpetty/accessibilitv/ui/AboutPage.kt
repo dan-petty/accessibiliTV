@@ -67,7 +67,7 @@ private val PARTS = listOf(
     "It does not always run" to
         "Some TVs end the protection in standby, after a restart or after an update. About once a minute, sometimes only every quarter of an hour, the app looks whether it still runs. " +
             "If step 6 on the page \"Set-up\" is done, it then usually brings it back. With Android 10, that may take another restart of the TV. " +
-            "Without step 6, it often can only turn the TV down a little, so look in here when the TV is quieter than usual. " +
+            "Without step 6, it often cannot. Then it turns the TV down a little, and a short message on the screen says that the protection has stopped. " +
             "After \"Force stop\" in the settings of the TV, the app cannot even look, and nothing is held down until you open it once. Some apps that clean up do the same to others.",
     "It only works in one profile of the TV" to
         "That is the one in which it was set up. When somebody changes to another one, for example one for a child, nothing is held down there, and nothing warns you.",

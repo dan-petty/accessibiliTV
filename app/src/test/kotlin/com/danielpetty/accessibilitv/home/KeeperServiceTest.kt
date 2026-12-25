@@ -7,6 +7,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
 import android.os.PowerManager
+import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.link.FromGuard
@@ -85,12 +86,13 @@ class KeeperServiceTest {
     fun `a volume that the watch has turned down goes to the guard, which brings it back`() {
         guardStops(isWanted = true, "a TV that has just started did that by itself")
         val lowered = mapOf("TV speakers" to LoweredVolume(from = 10, to = 6))
-        note.update { it.copy(turnedDown = lowered) }
+        note.update { it.copy(turnedDown = lowered, loss = GuardLoss(tries = 2, timesTold = 1)) }
         say(FromGuard.Status(GuardStatus()))
         waitUntil { guard.told.isNotEmpty() }
         assertEquals(listOf(ToGuard.TakeOver(lowered)), guard.told)
         shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
         assertEquals("the guard has noted that by now", emptyMap<String, LoweredVolume>(), note.read().turnedDown)
+        assertEquals("the next time, everything is tried at once again", GuardLoss(), note.read().loss)
     }
 
     @Test

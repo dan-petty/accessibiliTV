@@ -10,6 +10,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Binder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.UserManager
 import android.provider.Settings.Secure
 import android.view.accessibility.AccessibilityManager
@@ -36,9 +37,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowPendingIntent
+import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -74,6 +78,17 @@ class GuardWatchTest {
         shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabledAccessibilityServiceList(if (runs) listOf(info) else emptyList())
     }
 
+    /** Whether anybody has the TV on. */
+    private fun awake(isAwake: Boolean) = shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(isAwake)
+
+    private fun minutesLater(minutes: Long) = ShadowSystemClock.advanceBy(Duration.ofMinutes(minutes))
+
+    /** What short messages have said so far. */
+    private fun messages(): Pair<Int, String?> {
+        shadowOf(Looper.getMainLooper()).idle()
+        return ShadowToast.shownToastCount() to ShadowToast.getTextOfLatestToast()
+    }
+
     /** The guard has started, and Android tells those who asked for it. */
     private fun guardAnswers() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -102,7 +117,7 @@ class GuardWatchTest {
         look.join()
         assertEquals("and lets go of it", 0, asking)
         assertEquals(switchedOn, list)
-        assertEquals(6, volume)
+        assertEquals("the guard brings the volume back when it has started", 6, note.read().turnedDown.values.single().from)
     }
 
     @Test
@@ -111,15 +126,36 @@ class GuardWatchTest {
         val look = launch { watch.look() }
         advanceTimeBy(500)
         guardAnswers()
-        advanceTimeBy(1_500)
+        advanceTimeBy(900)
+        assertEquals("Android may not have told everybody yet", switchedOn, list)
+        advanceTimeBy(600)
         assertEquals("the services of other apps stay on", OTHER, list)
         advanceTimeBy(2_000)
         assertEquals(switchedOn, list)
         assertEquals(1, Secure.getInt(context.contentResolver, Secure.ACCESSIBILITY_ENABLED))
-        guardRuns(true)
         look.join()
-        assertEquals(6, volume)
-        assertEquals("if that does not last, the next time is further away", 120_000L, alarm?.intervalMs)
+
+        // Android 10 does not start it again all the same.
+        minutesLater(1)
+        val before = currentTime
+        watch.look()
+        assertEquals("the app does not write into the settings of the TV every minute", before, currentTime)
+        assertEquals(60_000L, alarm?.intervalMs)
+        minutesLater(1)
+        watch.look()
+        assertTrue("but it does not give up", currentTime > before)
+    }
+
+    @Test
+    fun `nobody waits for ever for a guard that does not start`() = runTest {
+        allowSwitching()
+        val look = launch { watch.look() }
+        advanceTimeBy(14_900)
+        assertEquals(switchedOn, list)
+        advanceTimeBy(200)
+        assertEquals(OTHER, list)
+        look.join()
+        assertEquals(switchedOn, list)
     }
 
     @Test
@@ -139,6 +175,68 @@ class GuardWatchTest {
         volume = 6
         watch.look()
         assertEquals("whoever turns the TV up again means it", 6, volume)
+    }
+
+    @Test
+    fun `a TV that is silent in standby is turned down when it wakes up`() = runTest {
+        awake(false)
+        volume = 0
+        for (minute in 1..240) {
+            watch.look()
+            assertEquals(0, volume)
+            minutesLater(1)
+        }
+        awake(true)
+        volume = 6
+        watch.look()
+        assertTrue("from 6 to $volume", volume in 1..5)
+        assertEquals(6, note.read().turnedDown.values.single().from)
+    }
+
+    @Test
+    fun `a TV that can only be heard while the app tries is turned down as well`() = runTest {
+        volume = 0
+        val look = launch { watch.look() }
+        advanceTimeBy(1_000)
+        volume = 6
+        look.join()
+        assertTrue("from 6 to $volume", volume in 1..5)
+    }
+
+    @Test
+    fun `the screen says that the protection has stopped, but only to somebody who can see it`() = runTest {
+        awake(false)
+        watch.look()
+        minutesLater(1)
+        watch.look()
+        awake(true)
+        watch.look()
+        assertEquals("nobody saw the TV sleep, and the first try since then has to work first", 0, messages().first)
+        minutesLater(1)
+        watch.look()
+        assertEquals(1 to "Sound protection has stopped. Open accessibiliTV to switch it on.", messages())
+        allowSwitching()
+        repeat(60) {
+            minutesLater(1)
+            watch.look()
+        }
+        assertEquals(3 to "Sound protection has stopped. Restart the TV to get it back.", messages())
+    }
+
+    @Test
+    fun `nobody hears that the protection has stopped who has switched it off or looks at the app`() = runTest {
+        context.home.isInView = true
+        repeat(3) {
+            watch.look()
+            minutesLater(1)
+        }
+        context.home.isInView = false
+        context.home.change { it.copy(protection = it.protection.copy(enabled = false)) }
+        repeat(3) {
+            watch.look()
+            minutesLater(1)
+        }
+        assertEquals(0, messages().first)
     }
 
     @Test

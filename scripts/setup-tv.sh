@@ -159,6 +159,8 @@ allow() {
     # Android 11 and 12 only let an app look after its protection once an hour if nobody has opened it for some days.
     quietly "dumpsys deviceidle whitelist +$app"
     quietly "pm grant --user $user $app android.permission.RECORD_AUDIO"
+    # From Android 13 on, an app needs this to say on the screen that the protection has stopped. Older versions do not know it.
+    quietly "pm grant --user $user $app android.permission.POST_NOTIFICATIONS"
     quietly "pm grant --user $user $app android.permission.WRITE_SECURE_SETTINGS"
     # Lets it read where Android sends the sound of each app. Without this, every app has to be checked by hand.
     quietly "pm grant --user $user $app android.permission.DUMP"

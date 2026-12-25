@@ -143,7 +143,7 @@ run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "All set."
 says "It has the number 10."
-for permission in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do holds granted/10/android.permission.$permission yes; done
+for permission in RECORD_AUDIO POST_NOTIFICATIONS WRITE_SECURE_SETTINGS DUMP; do holds granted/10/android.permission.$permission yes; done
 
 begin "a TV with the profile of a child in front, which only the first one was set up for"
 run 192.168.1.50 "$work/app.apk"

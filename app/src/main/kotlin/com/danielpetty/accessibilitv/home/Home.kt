@@ -327,7 +327,7 @@ class Home(private val context: Context) {
         setup.cameBack()
         look()
         scope.launch {
-            GuardWatch(context).look()
+            GuardWatch(context).look(atOnce = true)
             allowed.value = setup.look()
         }
     }

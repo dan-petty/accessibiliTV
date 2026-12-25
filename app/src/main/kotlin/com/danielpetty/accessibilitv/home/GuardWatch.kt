@@ -11,9 +11,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
+import android.widget.Toast
+import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -27,14 +30,16 @@ class GuardWatch(private val context: Context) {
     private val switch = GuardSwitch(context)
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val jobs = context.getSystemService(JobScheduler::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val note = context.home.note
 
     /**
-     * From now on, Android has the app [look] every [everyMs], and for the first time in [firstMs]. That does not wake a TV
+     * From now on, Android has the app [look] every minute, and for the first time in [firstMs]. That does not wake a TV
      * that sleeps. But if the time has come while it slept, the app looks as soon as it wakes up.
      */
-    fun start(everyMs: Long = EVERY_MS, firstMs: Long = everyMs) {
-        val alarm = alarm(PendingIntent.FLAG_UPDATE_CURRENT, everyMs) ?: return
-        alarms.setRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + firstMs, everyMs, alarm)
+    fun start(firstMs: Long = EVERY_MS) {
+        val alarm = alarm(PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        alarms.setRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + firstMs, EVERY_MS, alarm)
         if (jobs.getPendingJob(JOB) != null) return
         val job = JobInfo.Builder(JOB, ComponentName(context, GuardJob::class.java)).setPeriodic(JobInfo.getMinPeriodMillis()).setPersisted(true)
         jobs.schedule(job.build())
@@ -54,37 +59,64 @@ class GuardWatch(private val context: Context) {
     }
 
     /**
-     * Brings the guard back if it is gone, or turns the TV down if that does not work. If the guard does not start at once, the
-     * alarm from now on goes off half as often as every [everyMs]. Null leaves it as it is.
+     * If the guard is gone, this turns the TV down and tries to bring the guard back. If that was tried before without
+     * success, it may wait with the next try, but not when a person is there who has asked for it [atOnce].
      */
-    suspend fun look(everyMs: Long? = EVERY_MS) {
+    suspend fun look(atOnce: Boolean = false) {
         // It can take almost half a minute, and Android does not wait for two in a row.
         if (!looking.tryLock()) return
         try {
-            bringBack(everyMs)
+            if (!switch.guardRuns && !note.read().guardWanted) return stop()
+            startIfForgotten()
+            if (switch.guardRuns || !isInFront) return
+            turnDown()
+            if (!isTimeToTry(atOnce)) return
+            bringBack()
+            turnDown()
         } finally {
             looking.unlock()
         }
     }
 
-    private suspend fun bringBack(everyMs: Long?) {
-        if (!switch.guardRuns && !context.home.note.read().guardWanted) return stop()
-        startIfForgotten()
-        if (switch.guardRuns || !isInFront) return
+    /**
+     * Only once, because somebody who turns the TV up again means it. While the TV is silent, as some are in standby, this
+     * does nothing, and the next look has to do it.
+     */
+    private fun turnDown() = note.update { if (switch.guardRuns || it.turnedDown.isNotEmpty()) it else context.turnDown(it) }
+
+    private fun isTimeToTry(atOnce: Boolean): Boolean {
+        val nowMs = SystemClock.elapsedRealtime()
+        val awake = power.isInteractive
+        var isTime = false
+        note.update { note ->
+            // The clock starts over with the TV.
+            var loss = note.loss.takeIf { it.triedAtMs <= nowMs } ?: GuardLoss()
+            if (loss.isTimeToTell(nowMs, awake) && tell()) loss = loss.told(nowMs)
+            isTime = atOnce || loss.isTimeToTry(nowMs, awake)
+            note.copy(loss = if (isTime) loss.tried(nowMs, awake) else loss)
+        }
+        return isTime
+    }
+
+    /** Nobody should have to find out by a loud sound. Returns false when there is no need for it. */
+    private fun tell(): Boolean {
+        val home = context.home
+        if (home.isInView || !home.settings.value.protection.enabled) return false
+        // Android 10 does not start a guard again that it has given up. Newer versions do when it was switched off and on.
+        val help = if (switch.canBeMoved || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) "Restart the TV to get it back." else "Open accessibiliTV to switch it on."
+        Log.i("Watch", "Saying on the screen that the protection has stopped")
+        // Android shows two short lines at most.
+        context.mainExecutor.execute { Toast.makeText(context, "Sound protection has stopped. $help", Toast.LENGTH_LONG).show() }
+        return true
+    }
+
+    private suspend fun bringBack() {
         Log.w("Watch", "The guard is gone")
         switch.startNow()
         if (switch.guardRuns) return
         Log.w("Watch", if (switch.canBeMoved) "Android has given it up. Switching it off and on" else "Android has given it up, and only a person can switch it on")
-        // On a TV where nothing helps, it would otherwise write into the settings every minute.
-        if (everyMs != null) start(everyMs = (2 * everyMs).coerceAtMost(LONGEST_MS))
         if (switch.canBeMoved) switch.turnOn()
         delay(PATIENCE_MS)
-        context.home.note.update { note ->
-            // Only once, because somebody who turns the TV up again means it.
-            if (switch.guardRuns || note.turnedDown.isNotEmpty()) return@update note
-            Log.w("Watch", "Nothing helps, so the TV is turned down")
-            context.turnDown(note)
-        }
     }
 
     /** For a person who switches the guard on in the app. A guard that runs but says nothing starts anew. */
@@ -101,20 +133,18 @@ class GuardWatch(private val context: Context) {
     /** Android ends the guard while another profile of the TV is in use. Only since Android 12 an app may ask for that. */
     private val isInFront get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(UserManager::class.java).isUserForeground
 
-    private fun alarm(flag: Int, everyMs: Long = EVERY_MS): PendingIntent? =
-        PendingIntent.getBroadcast(context, 0, Intent(context, StartReceiver::class.java).putExtra(EVERY, everyMs), flag or PendingIntent.FLAG_IMMUTABLE)
+    private fun alarm(flag: Int): PendingIntent? =
+        PendingIntent.getBroadcast(context, 0, Intent(context, StartReceiver::class.java), flag or PendingIntent.FLAG_IMMUTABLE)
 
-    companion object {
-        internal const val EVERY = "every"
-        private const val JOB = 1
+    private companion object {
+        const val JOB = 1
 
         /** Android does not take anything shorter. */
-        private const val EVERY_MS = 60_000L
-        private const val LONGEST_MS = 30 * 60_000L
+        const val EVERY_MS = 60_000L
 
         /** What Android needs to start the guard. */
-        private const val PATIENCE_MS = 5_000L
-        private val looking = Mutex()
+        const val PATIENCE_MS = 5_000L
+        val looking = Mutex()
     }
 }
 
@@ -122,8 +152,8 @@ class GuardWatch(private val context: Context) {
 class StartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val watch = GuardWatch(context.applicationContext)
-        val everyMs = intent.getLongExtra(GuardWatch.EVERY, 0)
-        if (everyMs == 0L) {
+        // Only the alarm has none.
+        if (intent.action != null) {
             // Android usually has the guard running by then. But some TVs drop it at such moments.
             if (context.home.note.read().guardWanted) watch.start(firstMs = PATIENCE_MS)
             return
@@ -131,7 +161,7 @@ class StartReceiver : BroadcastReceiver() {
         val pending = goAsync()
         context.home.scope.launch {
             try {
-                watch.look(everyMs)
+                watch.look()
             } finally {
                 pending.finish()
             }
@@ -151,7 +181,7 @@ class GuardJob : JobService() {
     override fun onStartJob(parameters: JobParameters): Boolean {
         home.scope.launch {
             try {
-                GuardWatch(applicationContext).look(everyMs = null)
+                GuardWatch(applicationContext).look()
             } finally {
                 jobFinished(parameters, false)
             }
