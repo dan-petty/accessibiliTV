@@ -80,7 +80,7 @@ class SentenceCutterTest {
             }
             cutter.finished(said.joinToString(" "))
             val shown = notes.finished.flatMap(::wordsOf)
-            assertTrue(wordEdits(shown, said) <= 1 + said.size / 10, "seed $seed: $said became $shown")
+            assertTrue(edits(shown, said, ::sameWord) <= 1 + said.size / 10, "seed $seed: $said became $shown")
         }
     }
 }

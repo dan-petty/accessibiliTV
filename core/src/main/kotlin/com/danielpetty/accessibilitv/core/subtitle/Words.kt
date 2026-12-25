@@ -20,22 +20,22 @@ internal fun sharedStart(a: List<String>, b: List<String>): Int {
  */
 internal fun endOfShown(shown: List<String>, heard: List<String>): Int {
     if (sharedStart(shown, heard) == shown.size) return shown.size
-    val last = editDistances(shown, heard)
+    val last = editDistances(shown, heard, ::sameWord)
     val best = last.min()
     return last.indexOfLast { it == best }
 }
 
-/** Number of word edits between the two lists. */
-internal fun wordEdits(a: List<String>, b: List<String>): Int = editDistances(a, b).last()
+/** How many words or letters have to be changed, added or left out to turn [a] into [b]. */
+internal fun <T> edits(a: List<T>, b: List<T>, same: (T, T) -> Boolean = { x, y -> x == y }): Int = editDistances(a, b, same).last()
 
-/** Edits needed to turn [a] into the first j words of [b], for every j. */
-private fun editDistances(a: List<String>, b: List<String>): IntArray {
+/** Edits needed to turn [a] into the first j of [b], for every j. */
+private fun <T> editDistances(a: List<T>, b: List<T>, same: (T, T) -> Boolean): IntArray {
     var row = IntArray(b.size + 1) { it }
     for (i in 1..a.size) {
         val next = IntArray(b.size + 1)
         next[0] = i
         for (j in 1..b.size) {
-            val change = row[j - 1] + if (sameWord(a[i - 1], b[j - 1])) 0 else 1
+            val change = row[j - 1] + if (same(a[i - 1], b[j - 1])) 0 else 1
             next[j] = minOf(change, row[j] + 1, next[j - 1] + 1)
         }
         row = next

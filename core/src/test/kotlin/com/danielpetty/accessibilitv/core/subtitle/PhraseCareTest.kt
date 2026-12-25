@@ -30,8 +30,8 @@ class PhraseCareTest {
         }
     }
 
-    private val model = FakeModel { """{"replacements":[]}""" }
-    private val unhurried = FakeModel { """{"replacements":[]}""" }
+    private val model = FakeModel { null }
+    private val unhurried = FakeModel { null }
     private val troubles = mutableListOf<Trouble?>()
 
     private fun TestScope.care(translateTo: String? = null, isReady: Boolean = true): PhraseCare {
@@ -43,40 +43,49 @@ class PhraseCareTest {
         return care
     }
 
-    private fun replace(vararg pairs: Pair<String, String>) =
-        pairs.joinToString(",", """{"replacements":[""", "]}") { (wrong, right) -> """{"wrong":"$wrong","right":"$right"}""" }
+    private fun line(text: String) = """{"text":"$text"}"""
 
     @Test
-    fun `a misheard name is put right and everything else stays`() = runTest {
+    fun `misheard words are put right`() = runTest {
         val care = care()
-        model.answer = { replace("pick card" to "Picard") }
-        assertEquals("Captain Picard, you ain't seen nothing yet.", care.improve("Captain pick card, you ain't seen nothing yet."))
+        for ((heard, said) in listOf(
+            "Captain pick card, you ain't seen nothing yet." to "Captain Picard, you ain't seen nothing yet.",
+            "Pick card!" to "Picard!",
+            "Add two table spoons of flower and stir well." to "Add two tablespoons of flour and stir well.",
+            "and so my fellow americans ask knot" to "And so, my fellow Americans, ask not",
+            "Frees!" to "Freeze!",
+            "明日は飴が降るでしょう。" to "明日は雨が降るでしょう。",
+        )) {
+            model.answer = { line(said) }
+            assertEquals(said, care.improve(heard))
+        }
     }
 
     @Test
     fun `most lines stay as they are`() = runTest {
-        assertNull(care().improve("Where were you last night?"))
+        val care = care()
+        model.answer = { line("Where were you last night?") }
+        assertNull(care.improve("Where were you last night?"))
     }
 
     @Test
-    fun `a model cannot rewrite a line`() = runTest {
+    fun `a model cannot make another line out of it`() = runTest {
         val care = care()
-        val line = "I will never go back to that house again, I swear it."
-        for (answer in listOf(
-            replace(line to "I will gladly return to that house whenever you want me to."),
-            replace("never" to "always", "back to that" to "home to my", "again I swear" to "tomorrow I promise"),
-            replace("words that are not there" to "something else"),
-            replace("never" to ""),
-            replace("never" to "really never ever go"),
-            """{"replacements":"never"}""",
-            """{"replacements":["never"]}""",
-            """{}""",
+        for ((heard, answer) in listOf(
+            "I will never go back to that house again, I swear it." to line("I will gladly return to that house whenever you want me to."),
+            "I will never go back." to line("Where were you last night? I will never go back."),
+            "I will never go back." to line("I will."),
+            "I will never go back." to line("I WILL NEVER GO BACK."),
+            "Yes." to line("No."),
+            "明日は雨が降るでしょう。" to line("今夜は家にいてください。"),
+            "I will never go back." to line(""),
+            "I will never go back." to """{"text":["I will never go home."]}""",
+            "I will never go back." to """{}""",
+            "I will never go back." to null,
         )) {
             model.answer = { answer }
-            assertNull(care.improve(line), answer)
+            assertNull(care.improve(heard), answer)
         }
-        model.answer = { null }
-        assertNull(care.improve(line))
     }
 
     @Test
@@ -99,7 +108,7 @@ class PhraseCareTest {
 
     @Test
     fun `lines do not wait before the model is ready`() = runTest {
-        unhurried.answer = { delay(40_000); """{"replacements":[]}""" }
+        unhurried.answer = { delay(40_000); null }
         val care = care()
         assertNull(care.improve("Good morning."))
         assertEquals(0, currentTime)
@@ -113,7 +122,7 @@ class PhraseCareTest {
     @Test
     fun `a line waits for its deadline and no longer, and slow answers end the waiting for all`() = runTest {
         val care = care()
-        model.answer = { delay(5_000); replace("a" to "b") }
+        model.answer = { delay(5_000); line("This is b line.") }
         repeat(3) {
             val start = currentTime
             assertNull(care.improve("This is a line."))
@@ -124,7 +133,7 @@ class PhraseCareTest {
         assertNull(care.improve("This is a line."))
         assertEquals(start, currentTime)
 
-        model.answer = { replace("a" to "b") }
+        model.answer = { line("This is b line.") }
         advanceTimeBy(60_001)
         assertEquals("This is b line.", care.improve("This is a line."))
         assertEquals(listOf(null, Trouble.TOO_SLOW, null), troubles)
@@ -142,7 +151,7 @@ class PhraseCareTest {
         advanceTimeBy(200_000)
         assertEquals(1 + 3, unhurried.questions.size)
         unhurried.answer = { "{}" }
-        model.answer = { replace("Three." to "Free.") }
+        model.answer = { line("Free.") }
         advanceTimeBy(60_000)
         assertEquals("Free.", care.improve("Three."))
     }
