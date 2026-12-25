@@ -210,5 +210,5 @@ programs it only means that their next build takes longer.
 
 The subtitles come from [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache 2.0) with a Nemotron model (NVIDIA
 Open Model License) and the voice detector Silero (MIT). The names of sounds come from
-[LocalAI](https://github.com/mudler/LocalAI) (MIT) with
-[a bundle of five models](https://huggingface.co/mudler/parakeet-cpp-gguf), each under a licence of its own.
+[LocalAI](https://github.com/mudler/LocalAI) (MIT) with [CED](https://huggingface.co/mudler/ced-gguf) from Xiaomi (Apache 2.0),
+which was trained on Google's AudioSet.

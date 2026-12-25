@@ -10,6 +10,7 @@ import com.danielpetty.accessibilitv.core.assistant.Supervisor
 import com.danielpetty.accessibilitv.core.assistant.Trouble
 import com.danielpetty.accessibilitv.core.assistant.WishContext
 import com.danielpetty.accessibilitv.core.guard.Mood
+import com.danielpetty.accessibilitv.core.learn.inAWord
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.Assistant
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
@@ -144,9 +145,9 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         val analyst = Helpers(Settings(hub = Hub(address, analysisPort = port)), Keys(listening = pair(port))).soundAnalyst()!!
         for ((name, sound) in listOf("speech" to speech.copyOf(10 * RATE), "a siren" to siren())) {
             repeat(2) {
-                val (report, took) = measureTimedValue { analyst.listen(sound) }
-                val best = report.sounds.take(4).joinToString { "${it.label} ${(it.score * 100).roundToInt()} %" }
-                check("It names $name after ${took.toString(DurationUnit.SECONDS, 1)}", report.inAWord() != null, "$best. Words: ${report.words}")
+                val (heard, took) = measureTimedValue { analyst.listen(sound) }
+                val best = heard.take(4).joinToString { "${it.label} ${(it.score * 100).roundToInt()} %" }
+                check("It names $name after ${took.toString(DurationUnit.SECONDS, 1)}", heard.inAWord() != null, best)
             }
         }
     }

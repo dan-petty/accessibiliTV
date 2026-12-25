@@ -26,8 +26,8 @@ set_once SUBTITLES_RIGHT_CONTEXT 1
 echo "Preparing the subtitles. The model is about 0.7 GB."
 docker compose build
 docker compose run --rm subtitles pull "$SUBTITLES_MODEL"
-echo "Preparing the names of sounds. The model is about 1.1 GB."
-docker compose run --rm localai models install parakeet-cpp-bundle-standard
+echo "Preparing the names of sounds. The model is about 45 MB."
+docker compose run --rm localai models install ced-small-f16
 echo "Starting both. This can take a few minutes."
 docker compose up --detach --wait
 

@@ -91,6 +91,10 @@ def picture(name):
 def read(name):
     """Takes a picture of the screen and returns the words in it."""
     picture(name)
+    return words_in(name)
+
+
+def words_in(name):
     return subprocess.run(["tesseract", OUT / f"{name}.png", "-", "--psm", "11"], text=True, capture_output=True, check=True).stdout
 
 
@@ -481,8 +485,12 @@ def subtitles_from_computer():
 def name_of_a_sound():
     # Words come first on the screen, so nobody says anything after the siren.
     start_player(f"speech:8:{SPEECH},siren:5:{LOUD},speech:15:-90")
-    time.sleep(8)
-    check_within(30, lambda: shows("[siren]", "computer-siren"), "the name of the sound is on the screen for a moment")
+    time.sleep(13)
+    # The name does not stay for long, and reading a picture takes longer than taking one.
+    pictures = [f"computer-siren-{number}" for number in range(15)]
+    for name in pictures:
+        picture(name)
+    check(any("[siren]" in words_in(name) for name in pictures), "the name of the sound is on the screen for a moment")
     names = [moment.get("what") for moment in json.loads(tv(f"run-as {APP} cat files/loud.json"))["moments"]]
     check("siren" in names, f"the list of loud moments says that it was a siren: {names}")
 

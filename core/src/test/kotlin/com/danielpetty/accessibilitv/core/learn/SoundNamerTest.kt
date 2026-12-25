@@ -22,11 +22,11 @@ class SoundNamerTest {
     /** Names each sound by its level, and remembers how long the recordings were. */
     private class Ears(val takesMs: Long = 0, val fails: (Int) -> Boolean = { false }) : SoundAnalyst {
         val lengths = mutableListOf<Int>()
-        override suspend fun listen(samples: ShortArray): SoundReport {
+        override suspend fun listen(samples: ShortArray): List<HeardSound> {
             lengths += samples.size
             delay(takesMs)
             if (fails(lengths.size)) throw AssistantUnavailable(Trouble.NOT_REACHABLE, "gone")
-            return SoundReport(listOf(HeardSound("Sound ${samples.max()}", 0.9)), "")
+            return listOf(HeardSound("Sound ${samples.max()}", 0.9))
         }
     }
 

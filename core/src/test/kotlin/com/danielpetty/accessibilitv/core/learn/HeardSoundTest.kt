@@ -4,8 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class SoundReportTest {
-    private fun name(vararg sounds: Pair<String, Double>) = SoundReport(sounds.map { HeardSound(it.first, it.second) }, "").inAWord()
+class HeardSoundTest {
+    private fun name(vararg sounds: Pair<String, Double>) = sounds.map { HeardSound(it.first, it.second) }.inAWord()
 
     @Test
     fun `the special sound says more than speech and music`() {
