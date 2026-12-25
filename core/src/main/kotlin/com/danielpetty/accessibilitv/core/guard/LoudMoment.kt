@@ -21,6 +21,8 @@ data class LoudMoment(
     val what: String? = null,
     /** Somebody turned the TV down during it or right after it. Nothing tells more clearly that it was too loud. */
     val turnedDown: Boolean = false,
+    /** The guard knew the sound from earlier and turned it down before it was loud. */
+    val expected: Boolean = false,
 ) {
     /** The guard reports a moment again when there is more to say about it. Its clocks may differ a little by then. */
     fun isSameAs(other: LoudMoment) = abs(at - other.at) < SAME_MS
@@ -35,7 +37,8 @@ data class LoudMoment(
             leftDb < 1 -> "held down to the level of speech"
             else -> "about ${leftDb.roundToInt()} dB left"
         }
-        return listOfNotNull("${loudDb.roundToInt()} dB louder than speech", left, what, REACTION.takeIf { turnedDown }).joinToString()
+        val ahead = "turned down ahead of time".takeIf { expected }
+        return listOfNotNull("${loudDb.roundToInt()} dB louder than speech", left, ahead, what, REACTION.takeIf { turnedDown }).joinToString()
     }
 }
 

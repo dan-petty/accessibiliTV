@@ -33,7 +33,18 @@ interface Meter {
     /** The highest peak in the half second of the last [levelDb], on the same scale. */
     val peakDb: Double
 
+    /**
+     * Copies the latest [SNAPSHOT] samples of the sound into [samples], as unsigned bytes with 128 as zero and with all
+     * channels in one. They are scaled up so that quiet sound keeps its detail. Returns the sample rate in Hz, or null
+     * when there is nothing to copy.
+     */
+    fun snapshot(samples: ByteArray): Double?
+
     fun release()
+
+    companion object {
+        const val SNAPSHOT = 1024
+    }
 }
 
 /** The volume of the TV, in its own steps. Android keeps one for each output. */

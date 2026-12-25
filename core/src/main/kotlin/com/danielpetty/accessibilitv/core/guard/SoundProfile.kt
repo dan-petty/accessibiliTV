@@ -103,9 +103,9 @@ data class EffectSetting(
         return limiterThresholdDb - 0.75 - 3.5 * ln(expm1(room / 3.5)) - inputGainDb
     }
 
-    /** The other way round: about what is left behind the effect of a level ahead of it. */
-    fun levelBehind(levelAhead: Double): Double {
+    /** The other way round: about what the limiter leaves of a level ahead of the effect. The trim comes after that. */
+    fun levelBehindLimiter(levelAhead: Double): Double {
         val room = 3.5 * ln1p(exp((limiterThresholdDb - 0.75 - inputGainDb - levelAhead) / 3.5))
-        return limiterThresholdDb - 0.7 - room + trimDb
+        return limiterThresholdDb - 0.7 - room
     }
 }

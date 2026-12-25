@@ -79,6 +79,18 @@ fun GuardStatus.warning(app: String): String {
     return "$what $then"
 }
 
+/** How well the guard knows the sounds that come again. It says nothing about them while it cannot learn. */
+fun Learned?.inWords(): String {
+    if (this == null) return "Right now it cannot learn any."
+    if (sounds == 0) return "It knows none so far."
+    val known = "It knows $sounds so far"
+    return when {
+        acts -> "$known, and was right $came of the last $expected times."
+        expected == 0 -> "$known, and does nothing before it has been right a few times."
+        else -> "$known, and was right $came of $expected times. It does nothing before it is right most of the time."
+    }
+}
+
 /** What the protection makes of the sound right now, or null when it does not get hold of it. */
 fun GuardStatus.loudnessInWords(): String? {
     val loudness = loudnessDb ?: return null

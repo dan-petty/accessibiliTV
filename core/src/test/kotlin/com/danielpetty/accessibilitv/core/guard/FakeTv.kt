@@ -46,6 +46,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var refusesEffect = false
     var refusesMeter = false
 
+    /** The latest snapshot of the sound that the meter has. */
+    var snapshot = ByteArray(Meter.SNAPSHOT) { 128.toByte() }
+
     /** The effect accepts changes after it has died, as it does on Android. */
     var diesQuietly = false
     var volumePlace = VolumePlace.BEFORE_EFFECT
@@ -97,6 +100,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
     var builds = 0
         private set
     var meterBuilds = 0
+        private set
+    var snapshotsTaken = 0
         private set
     var saved = memory
         private set
@@ -163,6 +168,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15) {
         }
 
         override fun levelDb(): Double? = read().also { shown = it ?: NOTHING_DB }
+
+        override fun snapshot(samples: ByteArray): Double {
+            snapshotsTaken++
+            snapshot.copyInto(samples)
+            return RATE.toDouble()
+        }
 
         private fun read(): Double? {
             peakDb = NOTHING_DB

@@ -24,6 +24,9 @@ class AppFiles(context: Context) {
     /** What the guard has found out. Written by the guard. */
     val guardMemory = JsonFile(File(folder, "guard.json"), GuardMemory.serializer()) { GuardMemory() }
 
+    /** A folder for the sounds that have come again. Written by the guard. */
+    val knownSounds = File(folder, "sounds")
+
     /** What the guard has silenced and not brought back yet. Written by the guard. */
     val owedSound = JsonFile(File(folder, "owed.json"), OwedSound.serializer()) { OwedSound() }
 

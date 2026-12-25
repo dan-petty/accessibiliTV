@@ -14,6 +14,7 @@ import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.Learned
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.AdHandling
@@ -97,6 +98,20 @@ class ScreensTest : RemoteControl() {
 
         press(Key.DirectionDown, times = 12)
         picture("protection-end")
+    }
+
+    @Test
+    fun `the page says how well the guard knows what comes again, and nothing of it once that is switched off`() {
+        val status = working.copy(learned = Learned(sounds = 12, expected = 20, came = 18, acts = true))
+        var settings by mutableStateOf(Settings())
+        show { ProtectionPage(status, switchedOn = true, app = "Films", settings = settings) { settings = it(settings) } }
+        focus("Be ready for sounds that come again")
+        focused().assertTextContains("It knows 12 so far", substring = true)
+        picture("protection-learned")
+        press(Key.DirectionCenter)
+        assertFalse(settings.learning.enabled)
+        focused().assertTextContains("Be ready for sounds that come again")
+        assertFalse(isThere(hasText("It knows", substring = true)))
     }
 
     @Test

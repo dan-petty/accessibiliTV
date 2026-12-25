@@ -19,6 +19,7 @@ import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.guard.OutputTraits
 import com.danielpetty.accessibilitv.core.guard.OwedSound
 import com.danielpetty.accessibilitv.core.guard.TvState
+import com.danielpetty.accessibilitv.core.learn.LearnedResponse
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.storage.JsonFile
 import com.danielpetty.accessibilitv.storage.AppFiles
@@ -44,6 +45,10 @@ class GuardLoop(
     private val thread = HandlerThread("guard", Process.THREAD_PRIORITY_AUDIO).apply { start() }
     private val handler = Handler(thread.looper)
     private val writer = Executors.newSingleThreadExecutor()
+
+    /** Learning only gets the time that everything else leaves over. */
+    private val learning = Handler(HandlerThread("learning", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }.looper)
+    private var learn = Runnable {}
     private val audio = context.getSystemService(AudioManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
 
@@ -105,7 +110,7 @@ class GuardLoop(
                 // Whatever went wrong, the guard starts over with what it knows and takes the effect back first.
                 Log.e("Guard", "The guard stumbled and starts over", e)
                 tone.stop()
-                engine = engineWith(engine.memory)
+                engine = engineWith(engine.memory).also { it.learned = engine.learned }
                 GuardController.TICK_MS
             }
             handler.postDelayed(this, pause)
@@ -116,6 +121,7 @@ class GuardLoop(
         handler.post {
             players.start()
             audio.registerAudioDeviceCallback(deviceCallback, handler)
+            startLearning()
             ticker.run()
         }
     }
@@ -128,6 +134,7 @@ class GuardLoop(
             players.stop()
             sessions.stop()
             engine.stop()
+            learning.looper.quit()
             thread.quit()
         }
         thread.join(LAST_WORDS_MS)
@@ -160,7 +167,9 @@ class GuardLoop(
         if (nowMs - lookedAroundMs >= LOOK_AROUND_MS) lookAround(nowMs)
         if (files.settings.stamp != settingsStamp) {
             settingsStamp = files.settings.stamp
+            val learnt = settings.learning.enabled
             settings = files.settings.read().sane()
+            if (settings.learning.enabled != learnt) startLearning()
         }
         // While the test tone plays, Android would count it as music.
         val playing = players.isPlaying || !tone.isPlaying && audio.isMusicActive
@@ -177,6 +186,7 @@ class GuardLoop(
         )
         volume.startTick(tv.device)
         val status = engine.tick(nowMs, tv, settings)
+        if (!learning.hasCallbacks(learn)) learning.post(learn)
         if (playing || status.check != null) busyUntilMs = nowMs + BUSY_MS
         onStatus(status)
         return when {
@@ -184,6 +194,14 @@ class GuardLoop(
             tv.awake -> IDLE_PAUSE_MS
             else -> ASLEEP_PAUSE_MS
         }
+    }
+
+    /** Goes on with the sounds that are known by now. Whoever does not want any to be known does not want to keep them either. */
+    private fun startLearning() {
+        val learned = if (settings.learning.enabled) LearnedResponse(files.knownSounds, settings.learning.keepDays) { what, e -> Log.w("Guard", what, e) } else null
+        engine.learned = learned
+        learn = Runnable { learned?.work() }
+        if (learned == null) learning.post { files.knownSounds.deleteRecursively() }
     }
 
     private fun lookAround(nowMs: Long) {

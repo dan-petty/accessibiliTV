@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.core.link
 import com.danielpetty.accessibilitv.core.guard.CheckStep
 import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.Learned
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.OutputTraits
@@ -24,8 +25,8 @@ class MessagesTest {
             ToGuard.TakeOver(mapOf("HDMI" to LoweredVolume(15, 12))),
         )
         assertEquals(toGuard, toGuard.map { ToGuard.decode(it.encode()) })
-        val status = GuardStatus(coverage = Coverage.PROTECTED, app = "com.example", traits = OutputTraits(heard = true), loudnessDb = -3.5, check = CheckStep.ASK)
-        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Loud(LoudMoment(12, "com.example", true, 14.0, 2.5, 800, "siren")), FromGuard.Goodbye)
+        val status = GuardStatus(coverage = Coverage.PROTECTED, app = "com.example", traits = OutputTraits(heard = true), loudnessDb = -3.5, check = CheckStep.ASK, learned = Learned(7, 5, 4, true))
+        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Loud(LoudMoment(12, "com.example", true, 14.0, 2.5, 800, "siren", expected = true)), FromGuard.Goodbye)
         assertEquals(fromGuard, fromGuard.map { FromGuard.decode(it.encode()) })
     }
 }

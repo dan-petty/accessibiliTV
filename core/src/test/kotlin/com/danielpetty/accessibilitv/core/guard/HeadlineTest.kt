@@ -86,6 +86,15 @@ class HeadlineTest {
     }
 
     @Test
+    fun `what the guard has learned is told without a promise that it does not keep`() {
+        assertEquals("Right now it cannot learn any.", (null as Learned?).inWords())
+        assertEquals("It knows none so far.", Learned(expected = 3, came = 1).inWords())
+        for (watching in listOf(Learned(sounds = 4), Learned(sounds = 4, expected = 3, came = 2))) assertContains(watching.inWords(), "It knows 4 so far, and")
+        assertContains(Learned(sounds = 4, expected = 3, came = 2).inWords(), "right 2 of 3 times. It does nothing before")
+        assertEquals("It knows 12 so far, and was right 18 of the last 20 times.", Learned(sounds = 12, expected = 20, came = 18, acts = true).inWords())
+    }
+
+    @Test
     fun `loudness is told in words`() {
         assertEquals("6 dB louder than normal speech, turned down by 5 dB", playing.loudnessInWords())
         assertEquals("As loud as normal speech", playing.copy(loudnessDb = 0.4, gainDb = -0.4).loudnessInWords())

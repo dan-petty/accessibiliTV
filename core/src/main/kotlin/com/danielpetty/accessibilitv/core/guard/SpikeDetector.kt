@@ -15,7 +15,7 @@ data class LoudEvent(
 )
 
 /**
- * Notices sudden loud sounds, for the log and for learning. It has no part in holding them down.
+ * Notices sudden loud sounds, for the log. It has no part in holding them down.
  *
  * It takes the readings of Android's meter, each of which covers the last half second. A sound counts when it stands
  * 10 dB above what came before and also 10 dB above normal speech. Below that, the start of a sentence after a pause
@@ -75,8 +75,10 @@ class SpikeDetector {
     companion object {
         /** Syllables of normal speech stand up to about 8 dB above its average, so this leaves them out. */
         const val JUMP_DB = 10.0
+
+        /** What the meter shows at once. So a sound may have begun this long before it is noticed. */
+        const val WINDOW_MS = 500L
         private const val AVERAGE_MS = 1_500.0
-        private const val WINDOW_MS = 500L
         private const val SHORTEST_MS = 100L
         private const val END_MS = 300L
         private const val LONGEST_MS = 15_000L

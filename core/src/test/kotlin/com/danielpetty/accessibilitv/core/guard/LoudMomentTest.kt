@@ -110,6 +110,8 @@ class LoudMomentTest {
         assertEquals("14 dB louder than speech, not held down, siren", words(14.0))
         val reaction = LoudMoment(0, "film", loudDb = 14.0, leftDb = 3.0, durationMs = 100, turnedDown = true).inWords()
         assertEquals("14 dB louder than speech, about 3 dB left, then somebody turned the TV down", reaction)
+        val expected = LoudMoment(0, "film", loudDb = 14.0, leftDb = 0.0, durationMs = 100, what = "siren", expected = true)
+        assertEquals("14 dB louder than speech, held down to the level of speech, turned down ahead of time, siren", expected.inWords())
     }
 
     @Test

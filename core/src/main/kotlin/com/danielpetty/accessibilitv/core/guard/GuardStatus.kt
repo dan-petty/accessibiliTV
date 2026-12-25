@@ -27,7 +27,22 @@ data class GuardStatus(
     /** Nothing is heard from an app whose sound came through before. It may go past the guard, or just be silent. */
     val isDoubtful: Boolean = false,
     val check: CheckStep? = null,
+    /** Null while the guard does not learn: the person does not want it, its meter sits behind the effect, or it has failed. */
+    val learned: Learned? = null,
 ) {
     /** Something plays that the guard cannot hold down. */
     val isUnprotected get() = enabled && playing && check == null && (coverage == Coverage.BYPASSED || coverage == Coverage.NOT_WORKING)
 }
+
+/** What the guard has learned about sounds that come again, such as advertisements. */
+@Serializable
+data class Learned(
+    /** How many of them it knows. */
+    val sounds: Int = 0,
+    /** How often a loud moment was expected lately. Only the latest twenty count. */
+    val expected: Int = 0,
+    /** How often it came, and was about as loud as expected. */
+    val came: Int = 0,
+    /** Enough of them came, so the guard turns the sound down before the next one. Until then it only watches. */
+    val acts: Boolean = false,
+)

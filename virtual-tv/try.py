@@ -20,6 +20,7 @@ import math
 import os
 import pathlib
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -223,9 +224,9 @@ def processor_time(pid):
     return (int(fields[11]) + int(fields[12])) / 100 if len(fields) > 12 else 0
 
 
-def bang(name, kind="tone"):
-    """Eight seconds of speech, two of something loud, and speech again."""
-    take = play(f"{name}, {kind}", f"speech:8:{SPEECH},{kind}:2:{LOUD},speech:6:{SPEECH}")
+def bang(name, kind="tone", begin=0):
+    """Eight seconds of speech, two of something loud, and speech again. The guard learns what it hears twice, so [begin] makes it new."""
+    take = play(f"{name}, {kind}", f"speech:8:{SPEECH}:{begin},{kind}:2:{LOUD},speech:6:{SPEECH}")
     speech = take.level(4, 7.8)
     say(
         f"  {name}, {kind}: speech {speech:.1f} dB, loudest moment {take.loudest(4, 7.8) - speech:+.1f}. "
@@ -291,7 +292,7 @@ def with_protection(plain):
 
 def lower_volume(step):
     set_volume(step)
-    check(rises(bang("at a lower volume")) < 8, "a loud sound is held down at a lower volume as well")
+    check(rises(bang("at a lower volume", begin=3)) < 8, "a loud sound is held down at a lower volume as well")
 
 
 def advertisement():
@@ -300,6 +301,26 @@ def advertisement():
     parts = ", ".join(f"{take.level(8 + at, 10 + at) - speech:+.1f}" for at in range(0, 14, 2))
     say(f"  an advertisement that is 10 dB louder than the film, every two seconds: {parts}. Speech afterwards {take.level(25, 29) - speech:+.1f}")
     check(take.level(12, 22) - speech < 4, "an advertisement comes down to the level of the film")
+
+
+def comes_again():
+    """The same tune eight times, each time after other words. It gets loud after four seconds, and in the end the guard is ready for that."""
+    first = []
+    for i in range(8):
+        begin = 3 * i % 11
+        take = play(f"airing {i + 1}", f"speech:6:{SPEECH}:{begin},tune:4:{SPEECH},tune:5:{LOUD}:4,speech:4:{SPEECH}:{begin + 6}")
+        quiet = take.level(6.5, 9)
+        first.append(take.loudest(9.9, 10.3) - quiet)
+        say(f"  airing {i + 1}: first moment of the loud part {first[-1]:+.1f} dB, its first second {take.level(10, 11) - quiet:+.1f}, the rest {take.level(11, 14.8) - quiet:+.1f}")
+    learned = re.search(r"learned=(null|Learned\(.*?\))", tv(f"dumpsys activity service {APP}"))
+    say(f"  the guard says {learned and learned[1]}")
+    say(f"  files: {tv(f'run-as {APP} ls -l files/sounds').strip()}")
+    if learned and learned[1] == "null":
+        say("  on this TV, the guard cannot tell how loud a sound was before the protection, so it learns nothing")
+    else:
+        check(learned and "acts=true" in learned[1], "the guard gets to know what comes again")
+        # It hears the tune twice before it knows it, and has to be right three times before it does anything.
+        check(first[-1] < statistics.median(first[:5]) - 2, "a loud sound that came before is turned down ahead of time")
 
 
 def past_the_guard():
@@ -438,7 +459,7 @@ def restart():
     say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
     say(tv(f"dumpsys activity service {APP}"))
     check("accessibilitv" in tv("dumpsys media_projection"), "subtitles are back by themselves")
-    check(rises(bang("after a restart")) < 8, "a loud sound is held down after a restart")
+    check(rises(bang("after a restart", begin=5)) < 8, "a loud sound is held down after a restart")
     start_player(f"speech:30:{SPEECH}")
     time.sleep(15)
     picture("restarted")
@@ -547,6 +568,7 @@ def by_itself(app, highest):
         trial("With protection", with_protection, plain)
     trial("Questions to Android", questions)
     trial("Advertisement", advertisement)
+    trial("A sound that comes again", comes_again)
     trial("An accident", guard_dies)
     trial("At a lower volume", lower_volume, round(highest * 0.4))
     trial("Subtitles", subtitles)

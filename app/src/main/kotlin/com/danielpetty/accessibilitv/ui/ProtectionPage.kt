@@ -26,6 +26,7 @@ import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.Headline
 import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.guard.headline
+import com.danielpetty.accessibilitv.core.guard.inWords
 import com.danielpetty.accessibilitv.core.guard.loudnessInWords
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
@@ -66,6 +67,13 @@ fun ProtectionPage(
         item {
             StepRow("Extra care", "Holds loud sounds down further still.", protection.extraCareDb.roundToInt(), 0..Protection.MAX_EXTRA_CARE_DB.toInt(), 1, ::decibels) { db ->
                 protect { it.copy(extraCareDb = db.toDouble()) }
+            }
+        }
+        item {
+            val learned = status?.takeIf { switchedOn && settings.learning.enabled }?.run { learned.inWords() }
+            val detail = "Turns down before the loud parts of advertisements and jingles that it has heard before. Switching this off forgets them all."
+            SwitchRow("Be ready for sounds that come again", listOfNotNull(detail, learned).joinToString(" "), settings.learning.enabled) { on ->
+                change { it.copy(learning = it.learning.copy(enabled = on)) }
             }
         }
         item {

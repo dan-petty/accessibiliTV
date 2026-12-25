@@ -9,7 +9,7 @@ fun protection(strength: Strength = Strength.STANDARD, extraCareDb: Double = 0.0
     ActiveProtection(enabled, strength, extraCareDb, softenDb, liftDb, mute)
 
 /** What is going on at one moment of a test, apart from the sound itself. */
-data class Scene(val protection: ActiveProtection, val app: String? = "app", val isAd: Boolean = false, val speech: Boolean = false, val volumeDb: Double = 0.0, val learnedDuckDb: Double = 0.0)
+data class Scene(val protection: ActiveProtection, val app: String? = "app", val isAd: Boolean = false, val speech: Boolean = false, val volumeDb: Double = 0.0, val expectedDb: Double? = null)
 
 class GuardRun(val before: LoudnessTrack, val after: LoudnessTrack, val settings: List<EffectSetting>)
 
@@ -68,7 +68,7 @@ fun runGuard(
             if (controller != null) {
                 onTick(controller, nextTick)
                 val setting = controller.tick(
-                    Moment(nextTick, at.protection, at.app, at.isAd, powerToDb(meter.average()), meterAfterEffect, 2, at.volumeDb, at.speech, at.learnedDuckDb),
+                    Moment(nextTick, at.protection, at.app, at.isAd, powerToDb(meter.average()), meterAfterEffect, 2, at.volumeDb, at.speech, at.expectedDb),
                 )
                 settings += setting
                 onTheWay += nextTick + ANSWER_DELAY_MS to setting

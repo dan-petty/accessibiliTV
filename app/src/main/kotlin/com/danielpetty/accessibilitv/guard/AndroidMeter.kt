@@ -5,7 +5,7 @@ import com.danielpetty.accessibilitv.core.guard.Meter
 
 /**
  * Android's level meter on everything that the TV mixes. It needs permission to record sound, although it cannot hear
- * the room and gives only numbers.
+ * the room. It gives numbers, and snapshots of a fiftieth of a second.
  */
 class AndroidMeter : Meter {
     private var visualizer: Visualizer? = null
@@ -18,8 +18,9 @@ class AndroidMeter : Meter {
             visualizer = fresh
             // Most of this is only accepted while it is switched off.
             fresh.enabled = false
-            fresh.captureSize = CAPTURE_SIZE
-            fresh.scalingMode = Visualizer.SCALING_MODE_AS_PLAYED
+            fresh.captureSize = Meter.SNAPSHOT
+            // This is only about the snapshots. Android measures the level before it scales anything.
+            fresh.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
             fresh.measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS
             fresh.setEnabled(true) == Visualizer.SUCCESS
         } == true
@@ -36,12 +37,16 @@ class AndroidMeter : Meter {
 
     override val peakDb get() = reading.mPeak / 100.0
 
+    override fun snapshot(samples: ByteArray): Double? {
+        val visualizer = visualizer ?: return null
+        return orNull("Taking a snapshot") {
+            // Android gives the sample rate in thousandths of a hertz.
+            if (visualizer.getWaveForm(samples) == Visualizer.SUCCESS) visualizer.samplingRate / 1000.0 else null
+        }
+    }
+
     override fun release() {
         orNull("Releasing the meter") { visualizer?.release() }
         visualizer = null
-    }
-
-    private companion object {
-        const val CAPTURE_SIZE = 1024
     }
 }

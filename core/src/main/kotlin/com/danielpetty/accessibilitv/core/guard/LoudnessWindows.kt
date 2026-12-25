@@ -19,9 +19,7 @@ class LoudnessWindows(tickMs: Long) {
 
     /** Adds one reading: the root mean square level of all channels in dB relative to full scale. */
     fun add(rmsDb: Double, channels: Int = 2): Loudness {
-        // Loudness counts the power of all channels, the meter their average. The rest is the usual difference between
-        // plain and K-weighted level for speech.
-        val loudness = if (rmsDb <= SILENCE_DB) SILENCE_DB else rmsDb + powerToDb(channels.toDouble()) + SPEECH_WEIGHTING_DB
+        val loudness = if (rmsDb <= SILENCE_DB) SILENCE_DB else rmsDb + aboveMeterDb(channels)
         powers[next] = if (loudness <= SILENCE_DB) 0.0 else dbToPower(loudness)
         next = (next + 1) % powers.size
         if (filled < powers.size) filled++
@@ -45,10 +43,16 @@ class LoudnessWindows(tickMs: Long) {
         return powerToDb(sum / count)
     }
 
-    private companion object {
-        const val READING_MS = 500L
-        const val SHORT_READINGS = 2
-        const val LONG_READINGS = 6
-        const val SPEECH_WEIGHTING_DB = -0.5
+    companion object {
+        private const val READING_MS = 500L
+        private const val SHORT_READINGS = 2
+        private const val LONG_READINGS = 6
+        private const val SPEECH_WEIGHTING_DB = -0.5
+
+        /**
+         * How far loudness lies above what the meter shows. Loudness counts the power of all channels, the meter their
+         * average. The rest is the usual difference between plain and K-weighted level for speech.
+         */
+        fun aboveMeterDb(channels: Int): Double = powerToDb(channels.toDouble()) + SPEECH_WEIGHTING_DB
     }
 }

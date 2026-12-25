@@ -95,13 +95,84 @@ class GuardControllerTest {
     }
 
     @Test
-    fun `a learned sound is turned down on top of what is asked for, up to a limit`() {
-        fun trim(soften: Double, learned: Double) =
-            GuardController().run(3.0) { Moment(it, protection(softenDb = soften), rmsDb = speechDb, learnedDuckDb = learned) }.trimDb
-        assertEquals(-12.0, trim(4.0, 8.0), 1e-9)
-        assertEquals(-30.0, trim(20.0, 100.0), 1e-9)
-        assertEquals(-4.0, trim(4.0, Double.NaN), 1e-9)
-        assertEquals(-4.0, trim(4.0, -20.0), 1e-9)
+    fun `before a sound that is known, the TV is turned down by what the limiter would leave of it`() {
+        fun trim(expectedDb: Double?, soften: Double = 0.0, strength: Strength = Strength.STANDARD) =
+            GuardController().run(3.0) { Moment(it, protection(strength, softenDb = soften), rmsDb = speechDb, expectedDb = expectedDb) }.trimDb
+        assertEquals(-4.8, trim(18.0), 0.3)
+        assertTrue(trim(18.0, strength = Strength.GENTLE) < trim(18.0) - 2, "a gentle limiter leaves more to do")
+        assertEquals(trim(18.0) - 8, trim(18.0, soften = 8.0), 1e-9)
+        for (nothing in listOf(null, 0.0, -20.0, Double.NEGATIVE_INFINITY, Double.NaN)) assertEquals(0.0, trim(nothing), 1e-9)
+        assertTrue(trim(Double.POSITIVE_INFINITY) in -15.0..0.0)
+    }
+
+    @Test
+    fun `before a sound that is known, the TV is turned down fast, and it comes back gently`() {
+        val controller = GuardController()
+        fun trimAfter(ms: Long, expectedDb: Double?) = controller.tick(Moment(ms, protection(), rmsDb = speechDb, expectedDb = expectedDb)).trimDb
+        for (ms in 0L..1_000L step 50) trimAfter(ms, null)
+        for (ms in 1_050L..1_150L step 50) trimAfter(ms, 18.0)
+        assertTrue(trimAfter(1_200, 18.0) < -4.5, "ready within 150 ms")
+        assertTrue(trimAfter(1_250, null) < -4, "no jump back")
+        for (ms in 1_300L..2_200L step 50) trimAfter(ms, null)
+        assertEquals(0.0, trimAfter(2_250, null), 1e-9)
+    }
+
+    @Test
+    fun `a new sound that is known is not turned down twice`() {
+        val controller = GuardController()
+        controller.newSound(0)
+        assertEquals(-6.0, controller.run(1.0) { Moment(it, protection(), rmsDb = speechDb, expectedDb = 18.0) }.trimDb, 1e-9)
+    }
+
+    /** Two guards get the same random situations, and only one of them believes to know what is about to come. */
+    @Test
+    fun `whatever a guard expects, it is never louder than one that expects nothing`() {
+        var quieter = 0
+        for (seed in 0 until 150) {
+            val random = Random(seed)
+            val knowing = GuardController()
+            val other = GuardController()
+            var now = 0L
+            var protection = protection()
+            var expectedDb: Double? = null
+            var rmsDb = speechDb
+            var volumeDb = 0.0
+            repeat(1_500) {
+                now += random.nextLong(20, 120)
+                if (random.nextInt(60) == 0) {
+                    protection = protection(
+                        Strength.entries.random(random),
+                        extraCareDb = random.nextDouble(0.0, 12.0),
+                        softenDb = random.nextDouble(0.0, 30.0),
+                        liftDb = random.nextDouble(0.0, 8.0),
+                        enabled = random.nextInt(9) > 0,
+                        mute = random.nextInt(9) == 0,
+                    )
+                }
+                if (random.nextInt(20) == 0) {
+                    expectedDb = listOf(null, null, random.nextDouble(-40.0, 60.0), Double.NaN, Double.POSITIVE_INFINITY, -100.0).random(random)
+                }
+                if (random.nextInt(30) == 0) rmsDb = speechDb + random.nextDouble(-30.0, 25.0)
+                if (random.nextInt(200) == 0) volumeDb = random.nextDouble(-40.0, 0.0)
+                val moment = Moment(
+                    now,
+                    protection,
+                    app = listOf("a", "b").random(random),
+                    isAd = random.nextInt(5) == 0,
+                    rmsDb = (rmsDb + volumeDb).takeIf { random.nextInt(20) > 0 },
+                    channels = listOf(1, 2, 6).random(random),
+                    volumeDb = volumeDb,
+                    speech = random.nextBoolean(),
+                )
+                if (random.nextInt(100) == 0) listOf(knowing, other).forEach { it.newSound(now) }
+                val expected = knowing.tick(moment.copy(expectedDb = expectedDb))
+                val alone = other.tick(moment)
+                assertTrue(expected.trimDb <= alone.trimDb + 1e-9, "seed $seed: ${expected.trimDb} instead of ${alone.trimDb} dB")
+                assertEquals(alone, expected.copy(trimDb = alone.trimDb), "seed $seed")
+                if (expected.trimDb < alone.trimDb) quieter++
+            }
+        }
+        assertTrue(quieter > 5_000, "the expectation made a difference only $quieter times")
     }
 
     @Test

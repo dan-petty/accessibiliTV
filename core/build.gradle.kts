@@ -26,4 +26,6 @@ tasks.test {
     // The simulations take a while and do not depend on each other.
     systemProperty("junit.jupiter.execution.parallel.enabled", "true")
     systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+    // Some play minutes of sound, and several of them run at once.
+    maxHeapSize = "2g"
 }

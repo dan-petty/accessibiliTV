@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.ads.AdHintTracker
+import com.danielpetty.accessibilitv.core.learn.LearnedResponse
 import com.danielpetty.accessibilitv.core.settings.ActiveProtection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Situation
@@ -27,6 +28,9 @@ class GuardEngine(
 ) {
     var memory = memory
         private set
+
+    /** Knows sounds that come again. Null when the person does not want that. */
+    var learned: LearnedResponse? = null
 
     /** Tell this what the media sessions show. */
     val ads = AdHintTracker(memory.adPatterns) { app, pattern -> keep { it.copy(adPatterns = it.adPatterns + (app to pattern)) } }
@@ -104,6 +108,9 @@ class GuardEngine(
     // Loud moments.
     private val spikes = SpikeDetector()
     private var loud: LoudMoment? = null
+
+    /** Since when a known sound has been about to be loud, or has been loud as expected. */
+    private var expectedSinceMs: Long? = null
     private var lastLoud: LoudMoment? = null
 
     // The checks.
@@ -188,6 +195,12 @@ class GuardEngine(
         val volumeDb = if (traits.volumePlace == VolumePlace.BEFORE_EFFECT) volume.dbOf(step) else 0.0
         readMeter(nowMs)
         val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
+        val isVolumeCertain = isVolumeCertain(tv.output, volumeDb)
+        // A meter behind the effect would hear what the guard does with a sound that it knows, and answer to that. And there
+        // is nothing to learn while it is only a guess how loud everything is.
+        val learned = learned.takeIf { isVolumeCertain && !traits.meterAfterEffect }
+        val expectedDb = if (protection.enabled) learned?.expectedDb(nowMs) else null
+        expectedSinceMs = if (expectedDb == null) null else expectedSinceMs ?: nowMs
 
         val wanted = controller.tick(
             Moment(
@@ -199,11 +212,12 @@ class GuardEngine(
                 meterAfterEffect = traits.meterAfterEffect,
                 volumeDb = volumeDb,
                 speech = tv.speech,
+                expectedDb = expectedDb,
                 output = tv.output,
-                isVolumeCertain = isVolumeCertain(tv.output, volumeDb),
+                isVolumeCertain = isVolumeCertain,
             ),
         )
-        noticeLoudness(tv, isAd, nowMs)
+        noticeLoudness(tv, isAd, learned, nowMs)
         fadeCushion()
         val extraTrim = cushion + runSoundCheck(tv, nowMs) + runOutputCheck(step, tv, nowMs)
         val setting = if (extraTrim == 0.0) wanted else wanted.copy(trimDb = maxOf(GuardController.MUTE_DB, wanted.trimDb + extraTrim))
@@ -232,6 +246,7 @@ class GuardEngine(
             // Only the silence speaks for it, and an app that came through before may just be silent.
             isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && cameThrough(tv),
             check = checkStep,
+            learned = learned?.status,
         )
     }
 
@@ -422,12 +437,15 @@ class GuardEngine(
 
     // ---- Loud moments
 
-    private fun noticeLoudness(tv: TvState, isAd: Boolean, nowMs: Long) {
+    private fun noticeLoudness(tv: TvState, isAd: Boolean, learned: LearnedResponse?, nowMs: Long) {
         // The test tone and the silence of the checks are no part of any programme.
         val level = controller.momentDb.takeIf { tv.playing && checkTrim == 0.0 } ?: return spikes.reset().also { loud = null }
+        learned?.hear(nowMs, level, meter)
         val finished = spikes.add(nowMs, level)
         val now = finished ?: spikes.current ?: return
-        val before = loud ?: LoudMoment(now.atMs, tv.app, isAd, now.peakDb, controller.leftDb, 0)
+        // What is only noticed now may have begun a while ago. Then something that is expected since then came too late.
+        val expected = expectedSinceMs.let { it != null && nowMs - it >= SpikeDetector.WINDOW_MS }
+        val before = loud ?: LoudMoment(now.atMs, tv.app, isAd, now.peakDb, controller.leftDb, 0, expected = expected)
         val moment = before.copy(isAd = before.isAd || isAd, loudDb = now.peakDb, leftDb = maxOf(before.leftDb, controller.leftDb), durationMs = now.durationMs)
         loud = moment.takeIf { finished == null }
         if (finished != null) lastLoud = moment.also(loudMoment)

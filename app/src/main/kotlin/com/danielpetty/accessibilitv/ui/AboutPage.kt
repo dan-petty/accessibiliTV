@@ -63,8 +63,12 @@ private val PARTS = listOf(
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
     "On some TVs the volume is not Android's business" to
         "When the remote control changes the volume of a soundbar or receiver directly, this app cannot turn that down.",
-    "Advertisements are recognised by a sign, not by listening" to
+    "Advertisements are recognised by a sign" to
         "Some apps do not let you wind forward during advertisements, and that is what gives them away. Netflix, Pluto TV and Tubi show no such sign.",
+    "It gets to know what comes again" to
+        "When a loud moment comes a second time, the app remembers what the sound before it is like. From then on it turns the TV down shortly before that moment, once it has been right about this a few times. " +
+            "It takes about two seconds of listening, so a sound that is loud from its start still comes as a surprise. " +
+            "What it keeps is a rough outline of pitch and loudness, and no recording. This stays on the TV.",
     "Subtitles are not for every app" to
         "Many paid streaming services keep their sound to themselves. Android hands out silence then, and the app says so. What the TV understands by itself gives the gist, and many words are wrong. " +
             "While subtitles are on, surround sound has to be off. Otherwise films with Dolby or DTS sound may not start. " +
