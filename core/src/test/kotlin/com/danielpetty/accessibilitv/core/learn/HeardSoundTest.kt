@@ -17,7 +17,16 @@ class HeardSoundTest {
     @Test
     fun `without one it was speech or music`() {
         assertEquals("music", name("Music" to 0.7, "Speech" to 0.5, "Siren" to 0.05))
-        assertEquals("male speech", name("Male speech, man speaking" to 0.6))
+        assertEquals(VOICE, name("Male speech, man speaking" to 0.6))
+        assertEquals(VOICE, name("Speech" to 0.7, "Narration, monologue" to 0.4, "Music" to 0.2))
+    }
+
+    @Test
+    fun `a wide word is only good for a sound without a name of its own`() {
+        assertEquals("aircraft", name("Vehicle" to 0.8, "Aircraft" to 0.7, "Fixed-wing aircraft, airplane" to 0.6))
+        assertEquals("dog", name("Animal" to 0.9, "Domestic animals, pets" to 0.8, "Dog" to 0.3, "Bark" to 0.2, "Speech" to 0.9))
+        assertEquals("vehicle", name("Engine" to 0.3, "Vehicle" to 0.7, "Truck" to 0.1))
+        assertEquals("siren", name("Emergency vehicle" to 0.8, "Police car (siren)" to 0.6, "Siren" to 0.5))
     }
 
     @Test

@@ -22,6 +22,7 @@ import com.danielpetty.accessibilitv.R
 import com.danielpetty.accessibilitv.connect.Helpers
 import com.danielpetty.accessibilitv.core.learn.RecentSound
 import com.danielpetty.accessibilitv.core.learn.SoundNamer
+import com.danielpetty.accessibilitv.core.learn.VOICE
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.subtitle.BackupSpeech
@@ -166,7 +167,7 @@ class ListeningService : Service() {
             SoundNamer(analyst, recent) { moment, what ->
                 home.nameLoud(moment.at, what)
                 val overForMs = System.currentTimeMillis() - moment.at - moment.durationMs
-                if (overForMs < STILL_FRESH_MS) maker?.describe(what)
+                if (what != VOICE && overForMs < STILL_FRESH_MS) maker?.describe(what)
             }.name(home.loudMoments)
         }
         if (settings.subtitles.enabled) showSubtitles(settings, helpers)
