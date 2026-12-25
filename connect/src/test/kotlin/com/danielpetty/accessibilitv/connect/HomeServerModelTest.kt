@@ -185,7 +185,9 @@ class HomeServerModelTest {
         val quick = HomeServerModel(HomeNetwork("127.0.0.1"), server.port, "", "small-model", Care.QUICK)
         server.enqueue(says("""{"soften_db": 6}"""))
         quick.answerAsJson("", "?", softenAds.inputSchema)
-        assertEquals("none", nextRequest().text("reasoning_effort"))
+        val request = nextRequest()
+        assertEquals("none", request.text("reasoning_effort"))
+        assertEquals("0", request.getValue("temperature").jsonPrimitive.content)
 
         fun effort() = (nextRequest()["reasoning_effort"] as? JsonPrimitive)?.content
         repeat(2) { server.enqueue(MockResponse(code = 500)) }
@@ -198,7 +200,7 @@ class HomeServerModelTest {
 
         server.enqueue(says("Hello."))
         homeModel().hear()
-        assertNull(nextRequest()["reasoning_effort"], "a wish may take a moment")
+        assertEquals(setOf("model", "messages"), nextRequest().keys, "a wish may take a moment")
     }
 
     @Test
@@ -511,7 +513,7 @@ class HomeServerModelTest {
 
     @Test
     fun `everything on the server can be chosen`() = runTest {
-        val all = """{"object": "list", "data": [{"id": "whisper"}, {"object": "model"}, {"id": "parakeet-cpp-bundle-standard"}, {"id": "gemma"}]}"""
+        val all = """{"object": "list", "data": [{"id": "whisper"}, {"object": "model"}, {"id": "ced-small-f16"}, {"id": "gemma"}]}"""
         server.enqueue(MockResponse(body = all))
         assertEquals(listOf("gemma", "whisper"), homeModel(token = "secret").offered().map { it.id }, "but not what the hub installs for sounds")
         val request = server.takeRequest()

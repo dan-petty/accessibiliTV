@@ -121,7 +121,7 @@ class PhraseCare(
         val REPAIR = """
             You put right live subtitles that a speech recogniser wrote. Each message is a JSON object with one finished line and the lines before it.
 
-            Write down "line" as it was said. Only change words that the recogniser clearly misheard: words that sound alike and make no sense here, or a name that earlier lines spell differently. Leave everything else as it is, also bad grammar, dialect, swearing and unfinished sentences, because people really talk like that. When you are not sure, change nothing. Most lines need no change.
+            Write down "line" as it was said, and nothing of the earlier lines. Only change words that the recogniser clearly misheard: words that sound alike and make no sense here, or a name that earlier lines spell differently. Leave everything else as it is, also bad grammar, dialect, swearing and unfinished sentences, because people really talk like that. When you are not sure, change nothing. Most lines need no change.
 
             For example, "They sale at dawn." becomes "They sail at dawn.", and "We was robbed." stays "We was robbed."
 

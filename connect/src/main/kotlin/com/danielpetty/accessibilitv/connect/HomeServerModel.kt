@@ -37,8 +37,9 @@ import kotlin.coroutines.resumeWithException
  * A language model on a computer in the home, through the chat format that Ollama, llama.cpp, LM Studio, LocalAI and
  * vLLM share. The token may be blank. Without a model name, the first model that the server offers is asked.
  *
- * Without [Care.NORMAL], the model is told not to think first. With [Care.QUICK], nobody waits for long either. The server must
- * have loaded it by then, because Ollama stops loading when the question is given up.
+ * Without [Care.NORMAL], the model is told not to think first, and always to take the likeliest word, so that no line is changed by
+ * chance. With [Care.QUICK], nobody waits for long either. The server must have loaded the model by then, because Ollama stops
+ * loading when the question is given up.
  *
  * Small models need some help with functions:
  * - Now and then they write a call with arguments that are not valid JSON. Such a call is not handed out, so nothing can
@@ -52,7 +53,7 @@ class HomeServerModel(
     private val port: Int,
     token: String,
     model: String,
-    care: Care = Care.NORMAL,
+    private val care: Care = Care.NORMAL,
     patience: Duration = Duration.ofSeconds(if (care == Care.QUICK) 6 else 120),
 ) : AssistantModel {
     private val token = token.trim()
@@ -116,15 +117,15 @@ class HomeServerModel(
     }
 
     /**
-     * What the server has. The model for speech and sounds that hub/setup.sh installs is left out. Some of the rest may be no
-     * language model either.
+     * What the server has, without the model for sounds that hub/setup.sh installs. Some of the rest may be no language model
+     * either.
      */
     suspend fun offered(): List<OfferedModel> {
         val answer = exchange("/v1/models")
         if ("data" !in answer) throw notAnAnswer(answer.toString())
         // Ollama says null when it has none.
         val models = (answer["data"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-        val names = models.mapNotNull { it.string("id") } - LocalAiListener.DEFAULT_MODEL
+        val names = models.mapNotNull { it.string("id") } - LocalAiListener.MODEL
         // Ollama names the newest one first and says when it was made. LocalAI knows no order, and gives another one each time.
         return (if (models.any { "created" in it }) names else names.sorted()).map { OfferedModel(it, it) }
     }
@@ -134,6 +135,7 @@ class HomeServerModel(
         val question = buildJsonObject {
             put("model", model)
             put("messages", JsonArray(messages))
+            if (care != Care.NORMAL) put("temperature", 0)
             details()
         }
         suspend fun ask(question: JsonObject) = exchange("/v1/chat/completions", question.toString().toRequestBody(JSON)).toAnswer(messages.size)
