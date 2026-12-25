@@ -235,7 +235,7 @@ def switch_guard(on):
 
 def outputs():
     """What the guard has found out about the speakers of this TV."""
-    return json.loads(tv(f"run-as {APP} cat files/guard.json") or "{}").get("outputs")
+    return json.loads(tv(f"run-as {APP} cat files/guard.json") or "{}").get("outputs") or {}
 
 
 def processor_time(pid):
@@ -271,7 +271,8 @@ def set_up(app):
     # The guard first finds out how the TV handles sound, for which it plays something very quiet. It does so twice.
     time.sleep(25)
     picture("protection")
-    check(all(output["heard"] for output in outputs().values()), "the guard knows how this TV handles sound")
+    known = outputs()
+    check(known and all(output["heard"] for output in known.values()), "the guard knows how this TV handles sound")
 
 
 def guard_says(what):
@@ -342,10 +343,10 @@ def comes_again():
     learned = re.search(r"learned=(null|Learned\(.*?\))", tv(f"dumpsys activity service {APP}"))
     say(f"  the guard says {learned and learned[1]}")
     say(f"  files: {tv(f'run-as {APP} ls -l files/sounds').strip()}")
-    if learned and learned[1] == "null":
+    if learned and learned[1] == "null" and any(output["meterAfterEffect"] for output in outputs().values()):
         say("  on this TV, the guard cannot tell how loud a sound was before the protection, so it learns nothing")
         return
-    check(learned and "trusted=0" not in learned[1], "the guard gets to know what comes again")
+    check(learned and learned[1] != "null" and "trusted=0" not in learned[1], "the guard gets to know what comes again")
     quiet, ahead, first = known[-1]
     check(ahead < quiet - 3, "a loud sound that came before is turned down ahead of time")
     check(first < statistics.median(first for _, _, first in strange) - 1.5, "its first moment is quieter than it was before that")

@@ -65,9 +65,16 @@ jobs:
           mv app/build/outputs/apk/release/app-release.apk accessibilitv.apk
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner" verify --print-certs accessibilitv.apk
 
-      # Whoever starts with "Draft a new release" on GitHub has a release already.
+      # Whoever starts with "Draft a new release" on GitHub has a release already. gh creates a new one as a draft and
+      # publishes it once the file is there, so nobody finds a release without a file.
       - name: Publish it
         if: github.ref_type == 'tag'
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" accessibilitv.apk --clobber
+          case $(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null) in
+            true)
+              gh release upload "$GITHUB_REF_NAME" accessibilitv.apk --clobber
+              gh release edit "$GITHUB_REF_NAME" --draft=false
+              ;;
+            false) gh release upload "$GITHUB_REF_NAME" accessibilitv.apk --clobber ;;
+            *) gh release create "$GITHUB_REF_NAME" accessibilitv.apk --verify-tag --generate-notes ;;
+          esac

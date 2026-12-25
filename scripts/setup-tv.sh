@@ -18,6 +18,7 @@ fail() {
     printf '\n%s\n' "$*" >&2
     exit 1
 }
+gone() { fail "The TV does not answer any more. Run this again."; }
 usage() { sed -n '2,8s/^# \{0,1\}//p' "$0" 2>/dev/null || say "Usage: setup-tv.sh [ADDRESS] [FILE.apk | --check]"; }
 
 # Runs one line on the TV. Without /dev/null, adb would swallow whatever is left of this script.
@@ -32,13 +33,15 @@ setting() {
 find_adb() {
     command -v adb >/dev/null || fail "This needs Google's \"adb\". Install it, then run this again:
   macOS     brew install android-platform-tools
-  Ubuntu    sudo apt install adb
+  Ubuntu    sudo apt install adb curl
   Windows   winget install Google.PlatformTools"
 }
 
 find_tv() {
     if [ -n "$address" ]; then
         case $address in *:*) tv=$address ;; *) tv=$address:5555 ;; esac
+        # An old adb takes a connection that broke for one that still works, and looks for the TV only every ten seconds.
+        adb disconnect "$tv" </dev/null >/dev/null 2>&1 || true
         adb connect "$tv" </dev/null >/dev/null 2>&1 || true
     else
         local all
@@ -56,10 +59,14 @@ find_tv() {
         *unauthorized*) fail "Look at the TV: it asks whether this computer may connect. Choose \"Always allow\", then run this again." ;;
         *) fail "The TV does not answer at $tv.
 1. On the TV, open Settings > System > About and press OK seven times on \"Android TV OS build\".
+   On some TVs it is Settings > Device Preferences > About, and the line is called \"Build\".
 2. Go back, open Developer options and switch on \"USB debugging\" (or \"Network debugging\").
 3. If there is \"Wireless debugging\", open it, choose \"Pair device with pairing code\", and run
      adb pair ADDRESS:PORT CODE
-   with what the TV shows. Then run this again with the address and port at the top of that page." ;;
+   with what the TV shows. Then run this again with the address and port at the top of that page.
+   If adb does not know \"pair\", it is too old. Unpack the one from
+     https://developer.android.com/tools/releases/platform-tools
+   into this folder, and write PATH=./platform-tools:\$PATH in front of both commands." ;;
     esac
     # Without an address, it may just as well be a phone that is charging.
     [ -n "$address" ] || has "$(tv 'pm list features')" android.software.leanback || fail "The device that is connected is not a TV. Give the address of the TV, for example: setup-tv.sh 192.168.1.50"
@@ -69,7 +76,9 @@ find_tv() {
 # A test build can be installed next to a release, but two guards would hold everything down twice.
 find_app() {
     local all
-    all=$(tv "pm list packages $APP" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
+    # Without --user, Android 13 and 14 ask for every user of the TV and give up at the first one that forbids debugging.
+    all=$(tv "pm list packages --user 0 $APP") || gone
+    all=$(printf '%s\n' "$all" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
     case $(printf '%s' "$all" | grep -c .) in
         0) app= ;;
         1) app=$all ;;
@@ -84,7 +93,12 @@ install_app() {
         trap 'rm -rf "$folder"' EXIT
         apk=$folder/accessibilitv.apk
         say "Downloading the newest release ..."
-        curl -fsSL --retry 3 -o "$apk" "$RELEASE" || fail "There is no release to download. Give the file to install instead: setup-tv.sh ${address:-ADDRESS} accessibilitv.apk"
+        # The curl of macOS ends with another code than the rest when there is no such file, so this asks for the answer itself.
+        local answer
+        answer=$(curl -fsSL --retry 3 -w '%{http_code}' -o "$apk" "$RELEASE") || case $answer in
+            404) fail "There is no release to download. Give the file to install instead: setup-tv.sh ${address:-ADDRESS} accessibilitv.apk" ;;
+            *) fail "The download did not work, see above. Run this again." ;;
+        esac
     fi
     say "Installing ..."
     local result
@@ -103,7 +117,11 @@ Then run this again." ;;
 }
 
 # Android puts all accessibility services into one setting, and the others have to stay in it.
-guards_of_others() { setting secure enabled_accessibility_services | tr ':' '\n' | grep -v "^$app/" | paste -s -d : - || true; }
+guards_of_others() {
+    local all
+    all=$(tv "settings get secure enabled_accessibility_services") || gone
+    printf '%s\n' "$all" | tr ':' '\n' | grep -v -e "^$app/" -e '^null$' | paste -s -d : - || true
+}
 
 allow() {
     say "Allowing what it needs ..."
@@ -154,7 +172,7 @@ check() {
     [ -n "$app" ] || fail "The app is not installed on this TV."
     missing=
     local permissions
-    permissions=$(tv "dumpsys package $app")
+    permissions=$(tv "dumpsys package $app") || gone
     say ""
     say "$app $(printf '%s\n' "$permissions" | sed -n 's/^ *versionName=//p' | head -n 1)"
     local how="The TV did not keep it. Switch it on in the accessibility settings of the TV."

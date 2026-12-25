@@ -17,6 +17,7 @@ echo "$*" >>"$TV/log"
 [ "$1" = -s ] && shift 2
 case "$1" in
     connect) echo "connected to $2" && exit ;;
+    disconnect) echo "error: no such device '$2'" >&2 && exit 1 ;;
     devices) printf 'List of devices attached\n%s\n' "$(get devices)" && exit ;;
     get-state) if [ -e "$TV/state" ]; then get state >&2 && exit 1; else echo device; fi && exit ;;
     install)
@@ -55,7 +56,13 @@ case "$1 $2" in
     *) echo "The pretend TV does not know: $line" >&2 && exit 255 ;;
 esac
 ADB
-chmod +x "$work/bin/adb"
+cat >"$work/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+# Does what $TV/curl says.
+# shellcheck disable=SC1091
+. "$TV/curl"
+CURL
+chmod +x "$work/bin/adb" "$work/bin/curl"
 export PATH="$work/bin:$PATH" PAUSE=0
 touch "$work/app.apk"
 
@@ -154,6 +161,43 @@ printf 'error: device not found' >"$TV/state"
 run 192.168.1.50 "$work/app.apk"
 ends_with 1
 says "does not answer"
+
+begin "a TV that stops answering halfway"
+mkdir -p "$TV/secure"
+printf org.example/.Reader >"$TV/secure/enabled_accessibility_services"
+printf 'settings get secure enabled_accessibility_services\n' >"$TV/refuses"
+run 192.168.1.50 "$work/app.apk"
+ends_with 1
+says "does not answer any more"
+holds secure/enabled_accessibility_services org.example/.Reader
+
+begin "a TV that stops answering before anything is known about it"
+touch "$TV/app"
+printf 'pm list packages\n' >"$TV/refuses"
+run 192.168.1.50 --check
+ends_with 1
+says "does not answer any more"
+
+begin "the newest release"
+# shellcheck disable=SC2016
+printf 'printf apk >"${@: -2:1}" && printf 200' >"$TV/curl"
+run 192.168.1.50
+ends_with 0
+says "All set."
+grep -q "^-s 192.168.1.50:5555 install -r .*/accessibilitv.apk" "$TV/log" || wrong "did not install what it had downloaded"
+
+begin "no release yet"
+printf 'echo "curl: (56) The requested URL returned error: 404" >&2; printf 404; exit 56' >"$TV/curl"
+run 192.168.1.50
+ends_with 1
+says "There is no release to download"
+
+begin "a download that breaks off"
+printf 'echo "curl: (18) transfer closed" >&2; printf 200; exit 18' >"$TV/curl"
+run 192.168.1.50
+ends_with 1
+says "The download did not work"
+if grep -q install "$TV/log"; then wrong "installed half a file"; fi
 
 begin "signed with another key"
 printf 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]' >"$TV/install"
