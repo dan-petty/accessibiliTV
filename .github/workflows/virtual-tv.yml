@@ -35,6 +35,8 @@ jobs:
     name: Android ${{ matrix.api }}
     needs: build
     runs-on: ubuntu-24.04
+    # A virtual TV that freezes would otherwise keep a machine busy for six hours.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

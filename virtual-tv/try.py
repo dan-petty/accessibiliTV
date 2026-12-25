@@ -331,9 +331,14 @@ def steps(name, last):
     return {number: state for number, state in states.items() if number <= last}
 
 
-def set_up(app):
-    result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", app], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+def set_up_script(*words):
+    result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", *words], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600, check=False)
     say(result.stdout)
+    return result
+
+
+def set_up(app):
+    result = set_up_script(app)
     check(result.returncode == 0, "the set-up script finds everything in order")
     # The guard first finds out how the TV handles sound, for which it plays something very quiet. It does so twice.
     time.sleep(25)
@@ -582,15 +587,49 @@ def watch_says():
     say("\n    ".join(["  Android's own list of volume changes:", *changes[-8:]]))
 
 
-def says_that_it_has_stopped():
-    """The app only does so when it has tried in vain, and then looked once more."""
-    check_within(150, lambda: "Saying on the screen" in tv("logcat -d -s Watch"), "the app wants to say that the protection has stopped")
-    check(glimpse("protection has stopped", "stopped", 4, known=message), "a message on the screen says that the protection has stopped")
+def messages():
+    """What the app has wanted to say on the screen, as far as the log of the TV goes back."""
+    return [line.partition("on the screen: ")[2].strip() for line in tv("logcat -d -s Watch").splitlines() if "on the screen: " in line]
+
+
+def says_that_it_has_stopped(said, advice):
+    """The app only does so when it has tried in vain, and then looked once more. Before, it had [said] these."""
+    check_within(150, lambda: len(messages()) > len(said), "the app wants to say that the protection has stopped")
+    check(glimpse("protection has stopped", f"stopped-{len(said)}", 4, known=message), "a message on the screen says that the protection has stopped")
+    last = (messages() or [None])[-1]
+    check(last == f"Sound protection has stopped. {advice}", f"the message gives the right advice: {last}")
+
+
+def lives_for_a_minute():
+    """A guard that dies again sooner is brought back less and less often."""
+    time.sleep(65)
+    check(guard_runs(), "the guard lives for a minute")
+
+
+def forced_to_stop(by_hand):
+    """
+    "Force stop" in the settings ends all of the app and switches its accessibility service off, and so do some apps that clean
+    up. After ten seconds, Android starts the part again that has access to notifications. Then the app looks after the guard.
+    """
+    lives_for_a_minute()
+    before, said = volume()[0], messages()
+    press("HOME")
+    tv(f"am force-stop {APP}")
+    check(not guard_runs(), "the TV ends the guard and switches it off")
+    if by_hand:
+        check_within(60, lambda: volume()[0] < before, "the TV is turned down when the app may not switch the guard on")
+        says_that_it_has_stopped(said, "Open accessibiliTV to switch it on.")
+        switch_guard(on=True)
+    check_within(60, guard_runs, "the guard is back after a forced stop")
+    time.sleep(3)
+    check_volume(before, "the TV is as loud as before")
+    watch_says()
 
 
 def ended_in_standby():
     """Nothing of the app is left that could notice. So Android has it look again and again, and at once when the TV wakes up."""
-    before = volume()[0]
+    lives_for_a_minute()
+    before, said = volume()[0], messages()
     press("HOME", "SLEEP")
     time.sleep(5)
     end_app()
@@ -604,18 +643,19 @@ def ended_in_standby():
     else:
         # Android 10 does not start it again before the TV does. This TV is also silent while it sleeps.
         check_within(110, lambda: 0 < volume()[0] < before, "the TV is turned down when nothing brings the guard back")
-        says_that_it_has_stopped()
+        says_that_it_has_stopped(said, "Restart the TV to get it back.")
     watch_says()
 
 
 def ended_without_script():
     """Then the app may not switch the guard on, and can only turn the TV down until a person does it."""
-    before = volume()[0]
+    lives_for_a_minute()
+    before, said = volume()[0], messages()
     press("HOME")
     time.sleep(3)
     end_app()
     check_within(150, lambda: volume()[0] < before, "the TV is turned down when the app cannot bring the guard back")
-    says_that_it_has_stopped()
+    says_that_it_has_stopped(said, "Open accessibiliTV to switch it on." if version() > 29 else "Restart the TV to get it back.")
     watch_says()
     if version() > 29:
         switch_guard(on=False)
@@ -689,8 +729,7 @@ def restart(chosen):
     if booted is None or back is None:
         return
     say(f"  the guard runs {back:.1f} seconds after the TV says that it has started")
-    result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", "--check"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-    say(result.stdout)
+    result = set_up_script("--check")
     check(result.returncode == 0, "nothing is missing after a restart")
     check_volume(chosen, "the TV is as loud as before the restart")
     time.sleep(20)
@@ -780,7 +819,7 @@ def answers():
     try:
         return "here" in tv("echo here", seconds=60)
     except subprocess.TimeoutExpired:
-        say(subprocess.run("adb emu avd status; ps -eo pid,pcpu,stat,args --sort=-pcpu | head -n 6 | cut -c 1-150", shell=True, text=True, capture_output=True, check=False).stdout)
+        say(subprocess.run("timeout 20 adb emu avd status; ps -eo pid,pcpu,stat,args --sort=-pcpu | head -n 6 | cut -c 1-150", shell=True, text=True, capture_output=True, check=False).stdout)
         return False
 
 
@@ -833,12 +872,14 @@ def by_itself(app, highest):
     trial("Clicks of the menus", clicks)
     trial("The log", keep_log, "log-past-the-guard")
     trial("Two crashes in a row", guard_crashes_twice)
+    trial("A forced stop", forced_to_stop, False)
     trial("An app that the TV ends in standby", ended_in_standby)
     trial("The log", keep_log, "log-ended")
     trial("After a restart", restart, lower)
     trial("The log", keep_log, "log-restarted")
     tv("logcat -c")
     trial("Set up by hand", set_up_by_hand, app)
+    trial("A forced stop, without the script", forced_to_stop, True)
     trial("An app that the TV ends, without the script", ended_without_script)
     trial("The log", keep_log, "log-by-hand")
 
