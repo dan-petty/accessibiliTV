@@ -626,10 +626,18 @@ def forced_to_stop(by_hand):
     watch_says()
 
 
+def keep_processor_awake(seconds):
+    """A virtual TV with Android 10 sometimes freezes when its processor sleeps as well. Apps only care about the screen."""
+    start_player("silence:1", f"--ei awake {seconds}")
+    wait_until("the processor is kept awake", lambda: "player:awake" in tv("dumpsys power"), 10)
+
+
 def ended_in_standby():
     """Nothing of the app is left that could notice. So Android has it look again and again, and at once when the TV wakes up."""
     lives_for_a_minute()
     before, said = volume()[0], messages()
+    if version() == 29:
+        keep_processor_awake(180)
     press("HOME", "SLEEP")
     time.sleep(5)
     end_app()
@@ -697,8 +705,7 @@ def standby():
     """Whoever listens while the TV sleeps keeps it half awake. Afterwards the very first sound counts."""
     check(listens(mixer_report()), "the app listens for the sake of subtitles")
     built = limiters_built()
-    # A virtual TV with Android 10 sometimes froze here. The processor may go on, because apps only care about the screen.
-    start_player("silence:1", "--ei awake 60")
+    keep_processor_awake(60)
     press("SLEEP")
     time.sleep(8)
     say(f"  {tv('dumpsys power | grep -m 1 mWakefulness=').strip()}, held awake by {re.findall('PARTIAL_WAKE_LOCK.*', tv('dumpsys power'))}")
