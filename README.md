@@ -43,7 +43,7 @@ Sounds that come again were tried in a simulation as well, with advertisements m
 
 1. On the TV, open Settings > System > About and press OK seven times on "Android TV OS build". On some TVs it is Settings > Device Preferences > About, and the line is called "Build". Go back, open "Developer options" and switch on "USB debugging" or "Network debugging".
 2. Find the address of the TV under Settings > Network & Internet. It looks like `192.168.1.50`.
-3. On the computer, install Google's `adb`. On a Mac this is `brew install android-platform-tools`, on Ubuntu `sudo apt install adb curl`, and on Windows `winget install Google.PlatformTools`.
+3. On the computer, install Google's `adb`. On a Mac this is `brew install android-platform-tools`, on Ubuntu `sudo apt install adb curl`, and on Windows `winget install Google.PlatformTools`. If your Mac does not know `brew`, download [the file for the Mac](https://developer.android.com/tools/releases/platform-tools) and unpack it. Then begin with `export PATH="$HOME/Downloads/platform-tools:$PATH"` in each new terminal window.
 4. Then, with the address of your TV:
 
    ```sh
@@ -57,6 +57,7 @@ Sounds that come again were tried in a simulation as well, with advertisements m
    On Windows, use Git Bash for these two lines (`winget install Git.Git`). The TV asks whether this computer may connect. Choose "Always allow".
 
 5. Play something in each app that you use for a few minutes. The page "Apps" in accessibiliTV then shows which ones go through the protection.
+6. You can switch debugging off again. What the script has allowed stays. Only a computer that is to do something on the TV needs it, for example to update the app.
 
 The script downloads the newest [release](https://github.com/dan-petty/accessibiliTV/releases), installs it, allows what it needs and switches surround sound off, because that goes past the protection. As long as there is no release, it tells you so, and you can take a test version. At its end it lists what works and what does not. Run it again at any time, also to update the app.
 

@@ -48,7 +48,11 @@ find_adb() {
     command -v adb >/dev/null || fail "This needs Google's \"adb\". Install it, then run this again:
   macOS     brew install android-platform-tools
   Ubuntu    sudo apt install adb curl
-  Windows   winget install Google.PlatformTools"
+  Windows   winget install Google.PlatformTools
+If your Mac does not know \"brew\", download the file for the Mac from
+  https://developer.android.com/tools/releases/platform-tools
+and unpack it. Then type this, and run the script again in the same window:
+  export PATH=\"\$HOME/Downloads/platform-tools:\$PATH\""
 }
 
 find_tv() {
@@ -173,14 +177,11 @@ allow() {
 
     say "Switching the protection on ..."
     others=$(guards_of_others)
-    if [ -n "$others" ]; then
-        quietly "settings put secure enabled_accessibility_services '$others'"
-    else
-        quietly "settings delete secure enabled_accessibility_services"
-    fi
-    sleep "$PAUSE"
-    quietly "settings put secure enabled_accessibility_services '${others:+$others:}$app/$GUARD'"
-    quietly "settings put secure accessibility_enabled 1"
+    # Off and on again, because Android may have given up a guard that is on already. The TV gets that as one line, and goes on
+    # with it when the connection breaks. Otherwise the protection could stay off, and nobody would notice.
+    local off="settings delete secure enabled_accessibility_services"
+    [ -z "$others" ] || off="settings put secure enabled_accessibility_services '$others'"
+    quietly "trap '' HUP; $off; sleep $PAUSE; settings put secure enabled_accessibility_services '${others:+$others:}$app/$GUARD'; settings put secure accessibility_enabled 1"
     sleep "$PAUSE"
     quietly "am start -n $app/$APP.ui.MainActivity"
     sleep "$PAUSE"
@@ -196,14 +197,16 @@ line() {
 is() { if "$@"; then echo yes; else echo no; fi; }
 has() { [[ $1 == *"$2"* ]]; }
 
-# Whether $permissions, Android's report about the app, has this one for the profile in front. Android writes it below the
-# name of each profile, or adds the number of a profile to the line wherever it differs from the first one.
-may() {
+# What $permissions, Android's report about the app, says about this one for the profile in front: true, false, or nothing if
+# this Android does not know it. Android writes it below the name of each profile, or adds the number of a profile to the line
+# wherever it differs from the first one.
+granted() {
     printf '%s\n' "$permissions" | awk -v name="android.permission.$1:" -v user="$user" '
         $1 == "User" { elsewhere = $2 != user ":" }
         $1 == name && !elsewhere && (!/userId=/ || $0 ~ ("userId=" user "$")) { granted = $2 }
-        END { exit !(granted ~ /^granted=true/) }'
+        END { gsub(/granted=|,/, "", granted); print granted }'
 }
+may() { [ "$(granted "$1")" = true ]; }
 
 # What the guard says about itself. Its process alone proves nothing, because the access to notifications lives in it as well.
 # Right after a start it has not said anything yet, and while it builds its effect again, it says that it does not work.
@@ -242,6 +245,9 @@ check() {
     line "$(is may RECORD_AUDIO)" "May see how loud the TV is"
     line "$(is has "$listeners" "$app/")" "May recognise advertisements"
     line "$(is may WRITE_SECURE_SETTINGS)" "May switch itself back on"
+    if [ "$(granted POST_NOTIFICATIONS)" = false ]; then
+        say "  [note]    It cannot say on the screen when the protection has stopped. Allow its notifications in the settings of the TV"
+    fi
     line "$(is test "$surround" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
     local apps
     if may DUMP; then

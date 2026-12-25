@@ -26,19 +26,31 @@ case "$1" in
         put app yes && echo Success && exit ;;
 esac
 line=$2
+is_in() { while read -r start; do [[ -n $start && $line == $start* ]] && return; done < <(get "$1") && return 1; }
 # What comes last in a line runs last, and only if the connection is still there.
 if [[ $line == *"; echo =end=" ]]; then
     "$0" shell "${line%; echo =end=}" || [[ $line != *"|| exit 1;"* ]] || exit 1
-    while read -r broken; do [[ -n $broken && $line == $broken* ]] && exit; done < <(get breaks)
-    echo =end= && exit
+    if ! is_in breaks; then echo =end=; fi
+    exit
 fi
-while read -r refused; do [[ -n $refused && $line == $refused* ]] && echo "Unknown command" && exit 255; done < <(get refuses)
-while read -r broken; do [[ -n $broken && $line == $broken* ]] && exit; done < <(get breaks)
+# When the connection breaks, the TV ends whatever it is doing for this computer, unless that says to ignore it.
+if [[ $line == *"; "* ]]; then
+    rest="$line; "
+    while [ -n "$rest" ]; do
+        "$0" shell "${rest%%; *}"
+        rest=${rest#*; }
+        if is_in breaks && [[ $line != "trap '' HUP; "* ]]; then break; fi
+    done
+    exit
+fi
+if is_in refuses; then echo "Unknown command" && exit 255; fi
+if is_in breaks; then exit; fi
 set -f
 # The TV has a shell of its own, which takes the quotes away.
 eval "set -- $line"
 case "$1 $2" in
     "getprop "*) echo "pretend"$'\r' ;;
+    "trap "* | "sleep "*) ;;
     "pm list")
         if [ "$3" = features ]; then
             [ -e "$TV/phone" ] || printf 'feature:android.software.leanback\r\n'
@@ -75,6 +87,8 @@ case "$1 $2" in
         for user in 0 10; do
             echo "    User $user: installed=true"
             echo "        android.permission.RECORD_AUDIO: granted=$(granted $user RECORD_AUDIO), flags=[ USER_SET]"
+            # Only Android 13 and later know this one.
+            [ -e "$TV/refuses" ] || echo "        android.permission.POST_NOTIFICATIONS: granted=$(granted $user POST_NOTIFICATIONS), flags=[ USER_SET]"
         done ;;
     "dumpsys media.audio_policy") get audio_policy ;;
     "dumpsys deviceidle") put deviceidle "$4" ;;
@@ -119,6 +133,7 @@ holds deviceidle +com.danielpetty.accessibilitv
 says "[ok]      Subtitles stay allowed"
 says "[ok]      Sees by itself which apps go past the protection"
 says "Now play something in each app"
+if [[ $out == *"cannot say on the screen"* ]]; then wrong "says that it may not show messages"; fi
 grep -q "^connect 192.168.1.50:5555" "$TV/log" || wrong "did not connect"
 
 begin "other services stay, ours is there once"
@@ -135,6 +150,7 @@ printf 'cmd audio\ncmd appops\nappops\n' >"$TV/refuses"
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "asks for permission after every restart"
+if [[ $out == *"cannot say on the screen"* ]]; then wrong "misses what this Android does not have"; fi
 holds global/encoded_surround_output 1
 
 begin "a TV with the profile of a child in front"
@@ -187,6 +203,7 @@ begin "only looking changes nothing"
 touch "$TV/app"
 run 192.168.1.50 --check
 ends_with 1
+says "[note]    It cannot say on the screen when the protection has stopped."
 says "[missing] Protection switched on. The TV may have dropped it. Run this without --check."
 says "[missing] Surround sound off"
 if grep -qE "settings (put|delete)|grant|install|am start|appops set|allow_listener|set-encoded|deviceidle" "$TV/log"; then wrong "changed something"; fi
@@ -223,25 +240,26 @@ ends_with 1
 says "does not answer any more"
 holds secure/enabled_accessibility_services org.example/.Reader
 
-a_tv_with_a_screen_reader() {
+a_tv_with_services() {
     begin "$1"
     mkdir -p "$TV/secure"
-    printf org.example/.Reader >"$TV/secure/enabled_accessibility_services"
+    printf %s "$2" >"$TV/secure/enabled_accessibility_services"
 }
-a_tv_with_a_screen_reader "whatever the script says to the TV"
+a_tv_with_services "whatever the script says to the TV" org.example/.Reader
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
 # The name of the TV is only there to be read.
 sed -n -e 's/; echo =end=$//' -e 's/^-s [^ ]* shell //p' "$TV/log" | grep -v '^getprop' | sort -u >"$work/lines"
 [ "$(wc -l <"$work/lines")" -gt 20 ] || wrong "says less than expected"
 while read -r line <&3; do
-    a_tv_with_a_screen_reader "a connection that breaks without a word at \"$line\""
+    a_tv_with_services "a connection that breaks without a word at \"$line\"" "org.example/.Reader:$guard"
     printf '%s\n' "$line" >"$TV/breaks"
     run 192.168.1.50 "$work/app.apk"
     ends_with 1
     says "does not answer any more. Run this again."
     if [[ $out == *missing* ]]; then wrong "blames the TV"; fi
-    [[ $(cat "$TV/secure/enabled_accessibility_services") == org.example/.Reader* ]] || wrong "switched the screen reader off"
+    # Neither the screen reader nor a protection that was on before.
+    holds secure/enabled_accessibility_services "org.example/.Reader:$guard"
 done 3<"$work/lines"
 
 begin "a TV that leaves the guard out, although it is switched on"
