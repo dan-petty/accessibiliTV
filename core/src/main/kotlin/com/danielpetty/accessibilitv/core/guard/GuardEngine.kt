@@ -356,7 +356,7 @@ class GuardEngine(
             loudnessDb = controller.loudnessDb,
             gainDb = setting.inputGainDb + setting.trimDb,
             volumeLowered = keeper.isLowered,
-            isLoweringDoubtful = isLoweringDoubtful(coverage, traits, tv),
+            isLoweringDoubtful = isLoweringDoubtful(traits, tv),
             isConfirmed = path == SoundPath.GUARDED || passedCheck == true,
             // Only the silence speaks for it, and an app that came through before may just be silent.
             isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && cameThrough(tv),
@@ -366,11 +366,11 @@ class GuardEngine(
     }
 
     /** Whether Android may have a new number for the volume, and the sound is as loud as before. */
-    private fun isLoweringDoubtful(coverage: Coverage, traits: OutputTraits, tv: TvState): Boolean {
-        // An app that goes past the effect may send surround sound just as it is, and many boxes can only mute that.
-        if (tv.output != tv.device && coverage != Coverage.NOT_WORKING) return true
+    private fun isLoweringDoubtful(traits: OutputTraits, tv: TvState): Boolean {
+        // An app may send surround sound just as it is, and many boxes can only mute that.
+        if (tv.output != tv.device) return true
         // Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain.
-        return tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (traits.heard || tv.output in saidAhead))
+        return tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (isMeasured(tv.output) || tv.output in saidAhead))
     }
 
     /** Puts everything back and lets go. The TV sounds as if the guard had never been there. */
@@ -811,7 +811,7 @@ class GuardEngine(
         if (last != null && last > step) noticeReaction(nowMs)
         // The key "mute" does not say how loud somebody wants it.
         val isChosen = last != null && last != step && last != 0 && step != 0
-        if (isChosen && louderDb > 0) controller.turnedUp(louderDb)
+        if (isChosen) controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, tv.playing)
         if (isChosen && isHeard(tv)) {
             // That is a choice by ear.
             listenedSteps = maxOf(listenedSteps, LISTENED_STEPS)

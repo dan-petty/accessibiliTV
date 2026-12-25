@@ -181,6 +181,12 @@ class SoundbarTest {
             tv.run(10.0)
             assertTrue(tv.status.volumeLowered)
             assertFalse(tv.status.isLoweringDoubtful)
+            // On another evening, it may be different.
+            tv.awake = false
+            tv.run(10.0)
+            tv.awake = true
+            tv.run(5.0)
+            assertTrue(tv.status.volumeLowered && tv.status.isLoweringDoubtful, "says $says")
         }
     }
 

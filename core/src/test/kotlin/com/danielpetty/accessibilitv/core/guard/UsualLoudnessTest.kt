@@ -124,12 +124,61 @@ class UsualLoudnessTest {
         assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
     }
 
+    /** The guard hears nothing at all then, not even silence. */
+    @Test
+    fun `whoever turns the TV up right after a pause means the voices after it`() {
+        for ((before, after) in listOf(0.0 to -8.0, -8.0 to 0.0)) for (pauseMs in listOf(2_000L, 60_000L)) {
+            usual.startOver()
+            play(20) { before }
+            nowMs += pauseMs
+            play(1) { after + powerToDb(0.5 / 3) }
+            usual.turnedUp(4.0)
+            play(2) { after + powerToDb((it + 1.5) / 3) }
+            play(1) { after }
+            assertEquals(if (after < 0) -4.0 else 0.0, usual.db, 0.5, "from $before to $after, $pauseMs ms")
+        }
+    }
+
+    /** Steps in the dark are silence and sound by turns, and so soft that people turn them up. */
+    @Test
+    fun `turning the TV up in a scene that is almost silent counts like in any other soft scene`() {
+        for (second in 4..19) {
+            usual.startOver()
+            play(120) { 0.0 }
+            play(second) { if (it % 4 == 3) -60.0 else -20.0 }
+            usual.turnedUp(4.0)
+            play(20) { 0.0 }
+            assertEquals(-3.6, usual.db, 0.2, "after $second seconds")
+        }
+    }
+
+    /** Nobody asks how loud an advertisement is, so that is like a pause. */
+    @Test
+    fun `turning the TV up in the menu or in an advertisement says nothing about the voices of the next film`() {
+        for (before in listOf("nothing", "silence", "another film")) {
+            usual.startOver()
+            if (before == "another film") play(60) { 0.0 }
+            usual.newProgramme("film")
+            if (before == "silence") play(2) { -60.0 }
+            nowMs += 10_000
+            usual.turnedUp(6.0)
+            nowMs += 5_000
+            // Many films open softly.
+            play(20) { -15.0 }
+            assertEquals(-0.4, usual.db, 0.1, "after $before")
+            usual.turnedUp(4.0)
+            assertEquals(-4.4, usual.db, 0.1, "in a pause of that film it does")
+        }
+    }
+
     @Test
     fun `whoever only looks at something else for a while goes on with the same film`() {
         quietFilm()
         for ((app, seconds) in listOf("home" to 1, "clips" to 60, "home" to 10)) {
             usual.newProgramme(app)
             play(seconds) { 0.0 }
+            // Perhaps only on the next evening. The TV is still turned up then.
+            nowMs += 20 * 3_600_000
         }
         assertTrue(usual.db > -1, "${usual.db}")
         usual.newProgramme("film")
@@ -137,6 +186,19 @@ class UsualLoudnessTest {
         assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
         play(30) { 5.0 }
         assertEquals(-5.1, usual.db, 0.1, "a loud scene")
+    }
+
+    @Test
+    fun `when everything was louder than it seemed, nothing that was known counts any more`() {
+        quietFilm()
+        usual.newProgramme("news")
+        play(20) { 0.0 }
+        usual.startOver()
+        for (app in listOf("news", "film")) {
+            usual.newProgramme(app)
+            play(5) { 0.0 }
+            assertEquals(0.0, usual.db, 0.1, app)
+        }
     }
 
     @Test
@@ -178,6 +240,16 @@ class UsualLoudnessTest {
         play(420) { -12.0 }
         play(30) { 5.0 }
         assertEquals(-5.1, usual.db, 0.1)
+    }
+
+    @Test
+    fun `whoever has watched something else for longer may well be back for another film`() {
+        quietFilm()
+        usual.newProgramme("news")
+        play(150) { 0.0 }
+        usual.newProgramme("film")
+        play(5) { -8.0 }
+        assertEquals(0.0, usual.db, 0.2)
     }
 
     @Test

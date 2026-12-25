@@ -448,6 +448,78 @@ class GuardEngineTest {
         assertTrue(loudest() in before + 6..before + 9, "only voices that are quiet count: ${loudest()} after $before")
     }
 
+    /** Before anything is known about the voices, that still says something about them. */
+    @Test
+    fun `turning the TV up right at the start of a film with quiet voices counts as well`() {
+        fun limitDb(chosen: Int): Double {
+            val tv = playing { soundDb = null }
+            tv.choose(10)
+            tv.run(20.0)
+            tv.soundDb = speechDb - 6
+            tv.run(1.0)
+            tv.choose(chosen)
+            tv.run(4.0)
+            return tv.setting!!.limiterThresholdDb - tv.dbOfStep(tv.step)
+        }
+        assertEquals(limitDb(10) - 4, limitDb(12), 0.5)
+    }
+
+    /** The guard has turned the loud programme down, and lets go of that only slowly. */
+    @Test
+    fun `whoever sets the volume after a loud programme finds it as loud ten minutes later`() {
+        for ((isPlaying, chosen) in listOf(true to 14, true to 8, false to 14, false to 8)) {
+            val tv = playing { soundDb = speechDb + 10 }
+            tv.choose(10)
+            tv.run(600.0)
+            tv.soundDb = speechDb.takeIf { isPlaying }
+            tv.run(3.0)
+            tv.choose(chosen)
+            tv.run(1.0)
+            tv.soundDb = speechDb
+            tv.run(3.0)
+            val byEar = tv.roomDb(speechDb)
+            tv.run(600.0)
+            if (isPlaying) assertEquals(byEar, tv.roomDb(speechDb), 0.5, "step $chosen") else assertEquals(speechDb + tv.volumeDb(chosen), tv.roomDb(speechDb), 2.5, "in the menu, step $chosen")
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV up for steps in the dark does not get the next scream any louder`() {
+        for (second in listOf(6, 11, 16, 19)) {
+            val tv = playing()
+            tv.run(120.0)
+            fun screamDb() = tv.roomDb(speechDb + 22)
+            val before = screamDb()
+            for (now in 0 until 20) {
+                if (now == second) tv.choose(18)
+                if (now % 4 == 0) {
+                    tv.soundDb = speechDb - 20
+                    tv.run(0.5)
+                }
+                tv.soundDb = speechDb - 45
+                tv.run(if (now % 4 == 0) 0.5 else 1.0)
+            }
+            tv.soundDb = speechDb
+            tv.run(5.0)
+            assertTrue(screamDb() in before - 4..before + 2, "in second $second: ${screamDb()} dB instead of $before")
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV up before a film with a soft opening hears its voices at that volume`() {
+        for (waitS in listOf(5.0, 600.0)) {
+            val tv = FakeTv(GuardMemory(outputs = known))
+            tv.run(5.0)
+            tv.choose(18)
+            tv.run(waitS)
+            tv.soundDb = speechDb - 15
+            tv.run(20.0)
+            tv.soundDb = speechDb
+            tv.run(10.0)
+            assertEquals(speechDb + tv.dbOfStep(18), tv.roomDb(speechDb), 1.0, "after $waitS seconds")
+        }
+    }
+
     /** The TV gets louder in all these cases, but nobody has asked for that because of quiet voices. */
     @Test
     fun `only the person turns the TV up for quiet voices`() {
@@ -1399,7 +1471,8 @@ class GuardEngineTest {
         val claim = "The TV is turned down for now."
         assertFalse(claim in words("HDMI" + FakeTv.SURROUND) { bypasses = true })
         assertEquals(3, words("HDMI") { bypasses = true }.split(claim).size, "both texts say so")
-        assertEquals(3, words("HDMI" + FakeTv.SURROUND) { refusesEffect = true }.split(claim).size, "plain sound always follows")
+        assertEquals(3, words("HDMI") { refusesEffect = true }.split(claim).size)
+        assertFalse(claim in words("HDMI" + FakeTv.SURROUND) { refusesEffect = true }, "without the effect, nothing shows which way it goes")
     }
 
     @Test

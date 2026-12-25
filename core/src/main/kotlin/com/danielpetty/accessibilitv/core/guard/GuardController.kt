@@ -105,8 +105,11 @@ class GuardController(
         usual.startOver()
     }
 
-    /** Somebody has turned the TV up by [byDb]. */
-    fun turnedUp(byDb: Double) = usual.turnedUp(byDb)
+    /** Somebody has changed the volume by [byDb]. That is [louderDb] more than it was lately, or 0 when it is not more. */
+    fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean) {
+        if (louderDb > 0) usual.turnedUp(louderDb)
+        if (isPlaying) leveller.volumeChosen(byDb)
+    }
 
     fun tick(moment: Moment): EffectSetting {
         val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)

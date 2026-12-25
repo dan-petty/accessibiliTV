@@ -23,7 +23,7 @@ class UsualLoudness(db: Double = 0.0) {
     private var recentDb: Double? = null
     private var isKnown = false
 
-    /** By how much somebody has turned the TV up before that was known. */
+    /** By how much somebody has turned the TV up before that was known, but while something played. */
     private var earlyDb = 0.0
     private var lastMs: Long? = null
 
@@ -33,7 +33,10 @@ class UsualLoudness(db: Double = 0.0) {
     private var app: String? = null
     private var heardIn: String? = null
 
-    /** What was known about each app when it was left, and how many seconds of sound had been heard by then. */
+    /**
+     * What was known about each app when it was left, and how many seconds of sound had been heard by then. The time without any
+     * sound does not count, because somebody may go on with a film on the next evening, and the TV is still turned up for it.
+     */
     private val left = mutableMapOf<String, Pair<Double, Double>>()
     private var heardS = 0.0
 
@@ -47,16 +50,22 @@ class UsualLoudness(db: Double = 0.0) {
     fun hear(nowMs: Long, loudnessDb: Double) {
         val elapsedMs = nowMs - (lastMs ?: nowMs)
         val seconds = (elapsedMs / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
+        val isNew = lastMs == null || elapsedMs > GAP_MS
         lastMs = nowMs
+        if (isNew) {
+            // What was heard or pressed before that says little about what plays now. A silent scene is no such pause.
+            isKnown = false
+            earlyDb = 0.0
+        }
         val isSilent = loudnessDb <= -Leveller.SILENCE_BELOW_TARGET_DB
-        if (isSilent || elapsedMs > GAP_MS) soundMs = null
+        if (isNew || isSilent) soundMs = null
         if (isSilent) return
-        val sinceMs = soundMs ?: nowMs.also { isKnown = false }
+        val sinceMs = soundMs ?: nowMs
         soundMs = sinceMs
         app?.let(::hearIn)
         heardS += seconds
-        // Before that, part of those three seconds is the silence from before the sound.
-        if (nowMs - sinceMs >= WINDOW_MS) hearVoices(loudnessDb, seconds)
+        // Before that, part of those three seconds is the silence from before the sound. In the middle of a film, a soft scene is like that.
+        if (isKnown || nowMs - sinceMs >= WINDOW_MS) hearVoices(loudnessDb, seconds)
         val upPerSecond = if (hurryS > 0) HURRY_PER_SECOND else UP_PER_SECOND
         // Many films open with a minute or two of soft sound, and that says little about their voices.
         hurryS -= if (loudnessDb > SOFT_DB) seconds else seconds / 3

@@ -9,7 +9,8 @@ import kotlin.math.min
  *
  * Turning down needs no reason. Turning up does, because a quiet scene and a quiet programme look the same to a meter:
  * the gain only rises while someone is speaking, or when it brings the sound back close to the loudness of speech at a
- * gain that this app has already earned. After a long quiet stretch it drifts back slowly, and never above 0.
+ * gain that this app has already earned. After a long quiet stretch it drifts back slowly, and never above 0. But once
+ * somebody has set the volume by ear while a programme was still turned down, it does not become any louder by itself.
  */
 class Leveller {
     /** Gain for the programme as a whole, ahead of the compressor. */
@@ -30,6 +31,12 @@ class Leveller {
     /** The gain with which the output came into use. The app may have been another one then. */
     private var brought = 0.0
 
+    /** With this gain, a programme that needs less turning down is as loud as somebody has set it by ear. So the gain goes no higher. */
+    private var chosen = Double.POSITIVE_INFINITY
+
+    /** With the gain as it is, what plays is quieter than speech should be. */
+    private var isQuiet = false
+
     private var hotFor = 0.0
     private var calmFor = 0.0
     private var overFor = 0.0
@@ -45,7 +52,19 @@ class Leveller {
         earned = (known ?: 0.0).coerceIn(LOWEST_GAIN_DB, 0.0)
         programme = min(programme, earned)
         if (isNewOutput) brought = programme
+        chosen = Double.POSITIVE_INFINITY
+        isQuiet = false
         clearTimers()
+    }
+
+    /**
+     * Somebody has changed the volume by [byDb] while something played, and that was by ear. If it was for something loud, what
+     * they have chosen before for the rest of the programme stays as loud as it was.
+     */
+    fun volumeChosen(byDb: Double) {
+        // For its lowest steps, Android may know no level.
+        if (!byDb.isFinite()) return
+        chosen = max(max(programme, earned), if (isQuiet) LOWEST_GAIN_DB else chosen - byDb)
     }
 
     /**
@@ -54,8 +73,10 @@ class Leveller {
      */
     fun correct(byDb: Double, known: Double?) {
         val needless = max(0.0, byDb)
+        val before = programme
         earned = max(min(earned, 0.0), min(earned + needless, known ?: 0.0))
         programme = max(min(programme, 0.0), minOf(programme + needless, brought, known ?: 0.0))
+        chosen += programme - before
         clearTimers()
     }
 
@@ -102,11 +123,12 @@ class Leveller {
         val certain = hotFor >= 0.2 - TINY || aboveDb > profile.jumpDb + UNMISTAKABLE_DB
         calmFor = if (wanted > eventDb) calmFor + seconds else 0.0
         if (wanted < eventDb && certain || calmFor >= CALM_S - TINY) eventDb = wanted
+        val average = loudness.lastThreeSeconds + programme
+        isQuiet = average < target - TOLERANCE_DB
         if (!isCertain) return gainDb
 
         // The programme as a whole follows more slowly. While a loud event is being turned down there is no hurry, and once
         // it is over it no longer counts.
-        val average = loudness.lastThreeSeconds + programme
         val over = min(average, loudness.lastSecond + programme) > target + TOLERANCE_DB
         overFor = if (over) overFor + seconds else 0.0
         // Half a second is enough to hear that the loud part is over. The words after it should not be lost.
@@ -122,16 +144,16 @@ class Leveller {
                 backFor += seconds
                 if (backFor >= 0.4 - TINY) programme = min(earned, programme + BACK_PER_SECOND * seconds)
             }
-        } else if (speech && average < target - TOLERANCE_DB) {
+        } else if (speech && isQuiet) {
             speechFor += seconds
             backFor = 0.0
-            if (speechFor >= 5 - TINY) programme = min(min(liftDb, target - loudness.lastThreeSeconds), programme + profile.liftPerSecond * seconds)
+            if (speechFor >= 5 - TINY) programme = minOf(liftDb, target - loudness.lastThreeSeconds, chosen, programme + profile.liftPerSecond * seconds)
         } else {
             backFor = 0.0
             speechFor = 0.0
         }
-        quietFor = if (average < target - TOLERANCE_DB) quietFor + seconds else 0.0
-        if (quietFor >= LONG_QUIET_S && programme < 0) programme = min(0.0, programme + DRIFT_PER_SECOND * seconds)
+        quietFor = if (isQuiet) quietFor + seconds else 0.0
+        if (quietFor >= LONG_QUIET_S && programme < 0) programme = minOf(0.0, chosen, programme + DRIFT_PER_SECOND * seconds)
         if (loudness.lastThreeSeconds + earned > target + TOLERANCE_DB && !isAd) earned = max(programme, earned - FORGET_PER_SECOND * seconds)
         earned = max(earned, programme)
         programme = programme.coerceIn(LOWEST_GAIN_DB, liftDb)

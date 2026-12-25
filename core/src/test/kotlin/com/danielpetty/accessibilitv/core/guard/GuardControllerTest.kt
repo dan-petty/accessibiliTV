@@ -64,15 +64,21 @@ class GuardControllerTest {
 
     @Test
     fun `sound that was quieter than it seemed is put right, also when that turns out in a loud scene`() {
-        for (loudSceneS in listOf(0.0, 10.0)) {
+        for (loudSceneS in listOf(0.0, 10.0)) for (isChosen in listOf(false, true)) {
             val controller = GuardController()
             // Android does not turn the sound down here, but the guard thinks so.
             fun wrongly(seconds: Double, fromMs: Long, rmsDb: Double) = controller.run(seconds, fromMs) { Moment(it, protection(), rmsDb = rmsDb, volumeDb = -16.0) }
             assertTrue(wrongly(600.0, 0, speechDb).inputGainDb < -12)
             if (loudSceneS > 0) assertTrue(wrongly(loudSceneS, 600_000, speechDb + 8).inputGainDb < -16)
+            if (isChosen) {
+                wrongly(4.0, 610_000, speechDb - 8)
+                controller.volumeChosen(2.0, 2.0, isPlaying = true)
+            }
             controller.correctLoudness(16.0)
-            val right = controller.run(5.0, fromMs = 610_000) { Moment(it, protection(), rmsDb = speechDb) }
-            assertEquals(0.0, right.inputGainDb, 0.5, "after a loud scene of $loudSceneS s")
+            val right = controller.run(5.0, fromMs = 614_000) { Moment(it, protection(), rmsDb = speechDb) }
+            assertEquals(0.0, right.inputGainDb, 0.5, "after a loud scene of $loudSceneS s, set by ear: $isChosen")
+            val softly = controller.run(60.0, fromMs = 619_000) { Moment(it, protection(), rmsDb = speechDb - 8) }
+            assertEquals(0.0, softly.inputGainDb, 0.5, "and so it stays, set by ear: $isChosen")
         }
     }
 
@@ -113,6 +119,58 @@ class GuardControllerTest {
         assertTrue(louder.limiterThresholdDb >= -30 && louder.bands.all { it.thresholdDb >= -30 })
         assertTrue(louder.limiterThresholdDb <= maxOf(setting.limiterThresholdDb, -30.0))
         assertEquals(setting.bands.map { it.copy(thresholdDb = 0.0) }, louder.bands.map { it.copy(thresholdDb = 0.0) })
+    }
+
+    /** After a loud programme, the gain only comes back slowly. Whoever sets the volume in the meantime does not want both. */
+    @Test
+    fun `a programme that somebody has set by ear does not become louder by itself`() {
+        val choices = listOf("nothing", "in the menu", "in the loud programme", "up", "down", "up and down again", "up, and down for something loud", "up, but in another app", "up before another app", "before another app can be heard")
+        for (speech in listOf(false, true)) for (chosen in choices) {
+            val controller = GuardController()
+            var now = 0L
+            fun hear(seconds: Double, rmsDb: Double, app: String = "TV", speech: Boolean = false): Double {
+                val setting = controller.run(seconds, now) { Moment(it, protection(), app, rmsDb = rmsDb, speech = speech) }
+                now += (seconds * 1000).toLong()
+                return setting.inputGainDb
+            }
+            hear(400.0, speechDb + 12)
+            if (chosen == "in the loud programme") {
+                // Sometimes Android does not know how much that is.
+                for (byDb in listOf(8.0, Double.NaN, Double.POSITIVE_INFINITY, -4.0)) controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying = true)
+            }
+            val before = hear(3.0, speechDb)
+            assertTrue(before < -8, "$before")
+            when (chosen) {
+                "in the menu" -> controller.volumeChosen(8.0, 8.0, isPlaying = false)
+                "up" -> repeat(4) { controller.volumeChosen(2.0, 2.0, isPlaying = true) }
+                "down" -> controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                "up and down again" -> {
+                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                    hear(60.0, speechDb)
+                    controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                }
+                "up, and down for something loud" -> {
+                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                    hear(60.0, speechDb + 12)
+                    controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                }
+                "up before another app", "before another app can be heard" -> {
+                    // That one was too loud as well another time.
+                    hear(400.0, speechDb + 12, app = "news")
+                    hear(20.0, speechDb)
+                    if (chosen == "before another app can be heard") hear(1.0, -100.0, app = "news")
+                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                }
+                "up, but in another app" -> {
+                    hear(20.0, speechDb, app = "news")
+                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                }
+            }
+            val after = hear(300.0, speechDb, app = if ("before another app" in chosen) "news" else "TV", speech = speech)
+            val isByEar = chosen in listOf("up", "down", "up and down again")
+            val expected = if (isByEar) before else if (chosen == "up, and down for something loud") before + 4 else 0.0
+            assertEquals(expected, after, if (isByEar) 0.1 else 2.1, "$chosen, somebody speaks: $speech, $before dB at first")
+        }
     }
 
     @Test
@@ -291,7 +349,7 @@ class GuardControllerTest {
                 }
                 if (random.nextInt(30) == 0) rmsDb = speechDb + random.nextDouble(-20.0, 10.0)
                 if (random.nextInt(200) == 0) volumeDb = random.nextDouble(-40.0, 0.0)
-                if (random.nextInt(200) == 0) attentive.turnedUp(random.nextDouble(0.0, 6.0))
+                if (random.nextInt(200) == 0) random.nextDouble(0.0, 6.0).let { attentive.volumeChosen(it, it, isPlaying = random.nextBoolean()) }
                 val moment = Moment(now, protection, rmsDb = (rmsDb + volumeDb).takeIf { random.nextInt(20) > 0 }, volumeDb = volumeDb, speech = random.nextBoolean())
                 val setting = attentive.tick(moment)
                 val without = other.tick(moment.copy(playing = false))
