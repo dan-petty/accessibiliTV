@@ -46,13 +46,15 @@ class AndroidEffect : Effect {
         val before = sent
         if (setting == before) return true
         return orNull("Changing the effect") {
+            val limiter = { if (setting.limiterThresholdDb != before?.limiterThresholdDb || setting.trimDb != before.trimDb) effect.setLimiterAllChannelsTo(limiterOf(setting)) }
+            // Android can mix the next piece of sound at any moment, so whatever makes it quieter has to be there first.
+            val isTurnedDown = before != null && setting.trimDb < before.trimDb
+            if (isTurnedDown) limiter()
             if (setting.inputGainDb != before?.inputGainDb) effect.setInputGainAllChannelsTo(setting.inputGainDb.toFloat())
             setting.bands.forEachIndexed { i, band ->
                 if (band != before?.bands?.getOrNull(i)) effect.setMbcBandAllChannelsTo(i, band.toAndroid())
             }
-            if (setting.limiterThresholdDb != before?.limiterThresholdDb || setting.trimDb != before.trimDb) {
-                effect.setLimiterAllChannelsTo(limiterOf(setting))
-            }
+            if (!isTurnedDown) limiter()
             sent = setting
         } != null
     }

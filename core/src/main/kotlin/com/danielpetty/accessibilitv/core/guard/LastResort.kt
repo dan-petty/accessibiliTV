@@ -2,7 +2,7 @@ package com.danielpetty.accessibilitv.core.guard
 
 /**
  * What the rest of the app does when the guard has died. Its effect is gone, so nothing holds sudden sound down until it
- * is back. Turning the volume down by [byDb] is the best that is left.
+ * is back. Turning the volume down by [byDb] is the best that is left, and by what the guard has [held] as well.
  *
  * [lowered] and [owed] say what is turned down or silent already. Returns what the guard has to undo later, see
  * [GuardEngine.takeOver].
@@ -12,6 +12,7 @@ fun turnDownWithoutGuard(
     byDb: Double,
     lowered: Map<String, LoweredVolume>,
     owed: OwedSound,
+    held: Map<String, HeldVolume> = emptyMap(),
     sleep: (Long) -> Unit = Thread::sleep,
 ): Map<String, LoweredVolume> {
     // Headphones that have just connected must not get the volume of the TV. Soon it is known where the sound goes.
@@ -21,10 +22,11 @@ fun turnDownWithoutGuard(
     // The guard may have died in a moment of silence. The sound comes back, but not as loud as it was.
     val step = if (now > 0) now else owed.on(output) ?: return emptyMap()
     val already = lowered.filter { (name, note) -> name == output && note.to == step }
-    val lower = if (already.isNotEmpty() || byDb <= 0) null else VolumeKeeper().lower(step, byDb, volume::dbOf)
+    val goneDb = byDb - (held[output]?.at(step, volume::dbOf) ?: 0.0)
+    val lower = if (already.isNotEmpty() || goneDb <= 0) null else VolumeKeeper().lower(step, goneDb, volume::dbOf)
     if (now > 0 && lower == null) return already
     // If somebody has just pressed a key, or headphones have just connected, none of this is right any more.
-    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, sleep)
+    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, held, sleep)
     volume.set(lower ?: step)
     return when (lower) {
         null -> already

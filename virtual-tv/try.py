@@ -489,6 +489,40 @@ def comes_again():
     check(len(firsts) == 2 and statistics.median(firsts[True]) < statistics.median(firsts[False]) - 1.5, "its first moment is quieter than it was before that")
 
 
+def set_by_ear():
+    """
+    After a loud video, a quieter one starts out too quiet, and somebody turns the TV up. The next loud one must not get louder by
+    that. In the pause after it, the volume goes back to where it was, and nobody hears that.
+    """
+    # What still plays has to end first.
+    time.sleep(16)
+    before, highest = volume()
+    # About 4 dB. The guard holds the quieter video down by a little more than that.
+    presses = 1 if highest <= 15 else 2
+    recorder = Recorder()
+    # With subtitles, the guard hears that somebody speaks, and brings the voices back by itself. Here they cannot listen.
+    start_player(f"speech:110:{SPEECH + 14},speech:33:{SPEECH},speech:17:{SPEECH + 14}", "--ez private true")
+    recorder.run(122)
+    press(*["VOLUME_UP"] * presses)
+    higher = volume()[0]
+    recorder.run(46)
+    after = volume()[0]
+    take = recorder.take("set by ear")
+    later = play("after a pause", f"speech:11:{SPEECH}", "--ez private true")
+    say(f"  volume {before} at first, {higher} after {presses} on the remote, {after} in the next pause, {volume()[0]} in the end")
+    check(higher == before + presses and after == before == volume()[0], "in a pause, the volume goes back to where it was")
+    if not take.is_whole(160):
+        say(f"  only {len(take.steps) * STEP:.1f} seconds were measured, so nothing is said about how loud all that was")
+        return
+    # The voice begins again every eleven seconds, so these are the same words each time.
+    loud, quiet = take.level(99, 110), take.level(113, 117)
+    louder, loud_again, afterwards = take.level(135, 139) - quiet, take.level(149, 160) - loud, later.level(3, 7) - take.level(135, 139)
+    say(f"  the quieter video {quiet - loud:+.1f} dB, and {louder:+.1f} dB after that. The next loud one {loud_again:+.1f}, voices after the pause {afterwards:+.1f}")
+    check(louder > 2, "whoever turns the TV up for a quieter video hears that")
+    check(loud_again < 1.5, "the next loud video is no louder than the one before")
+    check(abs(afterwards) < 1.5, "nobody hears that the volume has gone back")
+
+
 def switched_off():
     """In the settings of the TV, for example. To the app, the line with which somebody sets up another one can look just like that."""
     before = volume()[0]
@@ -902,6 +936,7 @@ def by_itself(app, highest):
     trial("An app that the TV ends in standby", ended_in_standby)
     trial("The log", keep_log, "log-ended")
     trial("After a restart", restart, lower)
+    trial("Set by ear", set_by_ear)
     trial("The log", keep_log, "log-restarted")
     tv("logcat -c")
     trial("Set up by hand", set_up_by_hand, app)

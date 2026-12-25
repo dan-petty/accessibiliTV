@@ -457,7 +457,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** What the rest of the app does while the guard is gone. */
     fun turnDownWithoutGuard(before: Map<String, LoweredVolume> = turnedDown): Map<String, LoweredVolume> {
-        return before + turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed) { nowMs += it }
+        return before + turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed, saved.held) { nowMs += it }
     }
 
     fun run(seconds: Double, each: () -> Unit = {}) {

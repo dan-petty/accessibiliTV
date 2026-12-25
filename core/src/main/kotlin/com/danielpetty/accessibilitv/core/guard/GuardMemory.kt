@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 data class GuardMemory(
     /** The gain that suited each app last time, in dB, by package name. */
     val gains: Map<String, Double> = emptyMap(),
+    /** Apps for which that gain comes from somebody who has set the volume by ear, see [Leveller.isByEar]. */
+    val setByEar: Set<String> = emptySet(),
     /** How each output behaves, by [TvState.output]. */
     val outputs: Map<String, OutputTraits> = emptyMap(),
     /** Outputs that have set their volume themselves at one time, and left it to Android at another. They may do either next time. */
@@ -19,6 +21,8 @@ data class GuardMemory(
     val adPatterns: Map<String, AdPattern> = emptyMap(),
     /** Where the guard holds the volume of the TV down right now, by [TvState.device], so that a restart can bring it back. */
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
+    /** Where the volume is higher than it has to be, and the guard makes up for that right now, by [TvState.device]. */
+    val held: Map<String, HeldVolume> = emptyMap(),
     /**
      * Outputs that somebody has set by ear, or has listened to for a while, when the guard could only guess where their volume
      * is applied, by [TvState.output]. If the guess is wrong, everything was turned down twice.
@@ -38,6 +42,7 @@ data class GuardMemory(
 
     fun without(app: String) = copy(
         gains = gains - app,
+        setByEar = setByEar - app,
         soundChecks = soundChecks.filterKeys { !it.startsWith("$app@") },
         paths = paths.filterKeys { !it.startsWith("$app@") },
         adPatterns = adPatterns - app,

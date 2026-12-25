@@ -126,51 +126,184 @@ class GuardControllerTest {
     fun `a programme that somebody has set by ear does not become louder by itself`() {
         val choices = listOf("nothing", "in the menu", "in the loud programme", "up", "down", "up and down again", "up, and down for something loud", "up, but in another app", "up before another app", "before another app can be heard")
         for (speech in listOf(false, true)) for (chosen in choices) {
-            val controller = GuardController()
-            var now = 0L
-            fun hear(seconds: Double, rmsDb: Double, app: String = "TV", speech: Boolean = false): Double {
-                val setting = controller.run(seconds, now) { Moment(it, protection(), app, rmsDb = rmsDb, speech = speech) }
-                now += (seconds * 1000).toLong()
-                return setting.inputGainDb
-            }
-            hear(400.0, speechDb + 12)
-            if (chosen == "in the loud programme") {
-                // Sometimes Android does not know how much that is.
-                for (byDb in listOf(8.0, Double.NaN, Double.POSITIVE_INFINITY, -4.0)) controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying = true)
-            }
-            val before = hear(3.0, speechDb)
-            assertTrue(before < -8, "$before")
+            val sofa = Sofa(speech = speech)
+            sofa.hear(400.0, speechDb + 12)
+            // Sometimes Android does not know how much that is.
+            if (chosen == "in the loud programme") for (byDb in listOf(8.0, Double.NaN, Double.POSITIVE_INFINITY, -4.0)) sofa.press(byDb)
+            val before = sofa.hear(3.0, speechDb)
             when (chosen) {
-                "in the menu" -> controller.volumeChosen(8.0, 8.0, isPlaying = false)
-                "up" -> repeat(4) { controller.volumeChosen(2.0, 2.0, isPlaying = true) }
-                "down" -> controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                "in the menu" -> sofa.press(8.0, isPlaying = false)
+                "up" -> repeat(4) { sofa.press(2.0) }
+                "down" -> sofa.press(-4.0)
                 "up and down again" -> {
-                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
-                    hear(60.0, speechDb)
-                    controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                    sofa.press(8.0)
+                    sofa.hear(60.0, speechDb)
+                    sofa.press(-4.0)
                 }
                 "up, and down for something loud" -> {
-                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
-                    hear(60.0, speechDb + 12)
-                    controller.volumeChosen(-4.0, 0.0, isPlaying = true)
+                    sofa.press(8.0)
+                    sofa.hear(60.0, speechDb + 12)
+                    sofa.press(-4.0)
                 }
                 "up before another app", "before another app can be heard" -> {
                     // That one was too loud as well another time.
-                    hear(400.0, speechDb + 12, app = "news")
-                    hear(20.0, speechDb)
-                    if (chosen == "before another app can be heard") hear(1.0, -100.0, app = "news")
-                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                    sofa.hear(400.0, speechDb + 12, app = "news")
+                    sofa.hear(20.0, speechDb)
+                    if (chosen == "before another app can be heard") sofa.hear(1.0, -100.0, app = "news")
+                    sofa.press(8.0)
                 }
                 "up, but in another app" -> {
-                    hear(20.0, speechDb, app = "news")
-                    controller.volumeChosen(8.0, 8.0, isPlaying = true)
+                    sofa.hear(20.0, speechDb, app = "news")
+                    sofa.press(8.0)
                 }
             }
-            val after = hear(300.0, speechDb, app = if ("before another app" in chosen) "news" else "TV", speech = speech)
-            val isByEar = chosen in listOf("up", "down", "up and down again")
-            val expected = if (isByEar) before else if (chosen == "up, and down for something loud") before + 4 else 0.0
-            assertEquals(expected, after, if (isByEar) 0.1 else 2.1, "$chosen, somebody speaks: $speech, $before dB at first")
+            val after = sofa.hear(300.0, speechDb, app = if ("before another app" in chosen) "news" else "TV")
+            val name = "$chosen, somebody speaks: $speech, $before dB at first"
+            assertTrue(before < -5, name)
+            when (chosen) {
+                "up" -> assertEquals(before + 8, after, 1.0, name)
+                "down" -> assertEquals(before - 4, after, 1.0, name)
+                "up and down again", "up, and down for something loud" -> assertEquals(before + 4, after, 1.0, name)
+                // The gain comes back, to the volume that they have now.
+                "in the loud programme" -> assertEquals(4.0, after, 2.1, name)
+                "in the menu", "up, but in another app", "before another app can be heard" -> assertEquals(8.0, after, 2.1, name)
+                // What they have made up for was the other app's. But when somebody speaks, its gain was back before that.
+                "up before another app" -> assertEquals(if (speech) 8.0 else 0.0, after, 2.1, name)
+                "nothing" -> assertEquals(0.0, after, 2.1, name)
+            }
         }
+    }
+
+    @Test
+    fun `whoever turns the TV up for a quieter video hears the next loud one and a sudden sound no louder than before`() {
+        for (apps in listOf("clips" to "clips", "clips" to "news")) for (meterAfterEffect in listOf(false, true)) {
+            val sofa = Sofa(meterAfterEffect)
+            val loud = sofa.hear(400.0, speechDb + 12, apps.first)
+            val voices = sofa.hear(3.0, speechDb, apps.first)
+            val scream = sofa.now(speechDb + 22)
+            repeat(4) { sofa.press(2.0) }
+            assertEquals(voices + 8, sofa.now(speechDb), 1.0, "the voices come up")
+            assertTrue(sofa.now(speechDb + 22) < scream + 1, "a scream right after that: ${sofa.now(speechDb + 22)} dB, and $scream before")
+            assertEquals(voices + 8, sofa.hear(60.0, speechDb, apps.first), 1.0)
+            for (app in listOf(apps.second, "home", apps.second)) {
+                assertEquals(loud, sofa.hear(400.0, speechDb + 12, app), 1.0, "$apps, meter behind the effect: $meterAfterEffect")
+                assertTrue(sofa.now(speechDb + 22) < loud + 6)
+            }
+            assertEquals(voices + 8, sofa.hear(3.0, speechDb, apps.first), 1.0, "and the quieter one is as they have set it")
+        }
+    }
+
+    /** Right after something loud, the gain is lower than the one that the app has earned, and quiet voices do not bring it back at once. */
+    @Test
+    fun `quiet voices after something loud do not become louder by themselves either, once somebody has set them by ear`() {
+        for (loudS in listOf(20.0, 100.0, 600.0)) for (isAgain in listOf(false, true)) for (voicesDb in listOf(-5.0, -8.0, -12.0)) {
+            val sofa = Sofa()
+            fun setByEar(db: Double) {
+                sofa.hear(4.0, db)
+                while (sofa.now(db) < -1) {
+                    sofa.press(2.0)
+                    sofa.hear(0.3, db)
+                }
+            }
+            if (isAgain) {
+                sofa.hear(600.0, speechDb + 12)
+                setByEar(speechDb)
+                sofa.hear(60.0, speechDb)
+            }
+            val loud = sofa.hear(loudS, speechDb + 12)
+            setByEar(speechDb + voicesDb)
+            val name = "voices at $voicesDb dB after $loudS loud seconds, not for the first time: $isAgain"
+            val chosen = sofa.now(speechDb + voicesDb)
+            val later = List(30) { sofa.hear(10.0, speechDb + voicesDb) }
+            assertTrue(later.max() < chosen + 1.5, "$name: up to ${later.max()} dB instead of $chosen")
+            assertTrue(sofa.hear(20.0, speechDb + 12) < loud - voicesDb + 1.5, "$name: something loud after that at ${sofa.now(speechDb + 12)} instead of $loud dB")
+        }
+    }
+
+    @Test
+    fun `whatever is held, turning the TV down makes everything quieter by as much`() {
+        val sofa = Sofa()
+        sofa.hear(400.0, speechDb + 12)
+        val voices = sofa.hear(3.0, speechDb)
+        for ((n, byDb) in listOf(6.0, -2.0, 4.0, -8.0, -4.0, 6.0).withIndex()) {
+            val before = sofa.now(speechDb)
+            sofa.press(byDb)
+            assertEquals(before + byDb, sofa.now(speechDb), 1.0, "press ${n + 1}")
+            assertEquals(before + byDb, sofa.hear(20.0, speechDb), 1.0, "after press ${n + 1}")
+        }
+        assertEquals(voices + 2, sofa.now(speechDb), 1.0)
+    }
+
+    /** Only a gain that was turned down for something loud is worth making up for. Once that is done, voices can be lifted as before. */
+    @Test
+    fun `a key in a quiet moment does not keep quiet voices from being lifted`() {
+        for (loudDb in listOf(0, 12)) {
+            val sofa = Sofa(speech = true, liftDb = 6.0)
+            sofa.hear(400.0, speechDb + loudDb)
+            val before = sofa.hear(4.0, speechDb - 8)
+            sofa.press(loudDb + 2.0)
+            assertEquals(before + loudDb + 2 + 6, sofa.hear(60.0, speechDb - 8), 1.0, "after sound at $loudDb dB")
+        }
+    }
+
+    /** What is held belongs to the volume, so there is still enough to judge by. */
+    @Test
+    fun `however much is held, a meter behind the effect goes on listening`() {
+        val controller = GuardController()
+        controller.hold(-24.0)
+        controller.run(5.0) { Moment(it, protection(softenDb = 10.0), rmsDb = speechDb - 34, meterAfterEffect = true) }
+        assertEquals(0.0, controller.momentDb!!, 1.0)
+    }
+
+    @Test
+    fun `a volume that somebody has set while the protection was off says nothing about the gain from before`() {
+        val sofa = Sofa()
+        sofa.hear(400.0, speechDb + 12)
+        assertTrue(sofa.hear(3.0, speechDb) < -8)
+        sofa.isOn = false
+        assertEquals(0.0, sofa.hear(3.0, speechDb), 1.0)
+        sofa.press(-2.0)
+        sofa.hear(3.0, speechDb)
+        sofa.isOn = true
+        assertEquals(-2.0, sofa.hear(300.0, speechDb), 2.1)
+    }
+
+    /**
+     * Somebody with a remote control. All that they hear is in dB, relative to normal speech at the volume from the start. The
+     * limits take a little more off voices that are louder, and so these numbers are only right to within a decibel.
+     */
+    private inner class Sofa(private val meterAfterEffect: Boolean = false, private val speech: Boolean = false, private val liftDb: Double = 0.0) {
+        private val controller = GuardController()
+        private var nowMs = 0L
+        private var volumeDb = -30.0
+        private val normalDb = GuardController().tick(Moment(0, protection(), rmsDb = speechDb + volumeDb, volumeDb = volumeDb)).levelBehindLimiter(speechDb + volumeDb)
+        private lateinit var setting: EffectSetting
+        private var shown = speechDb
+        private var app = "TV"
+        var isOn = true
+
+        fun press(byDb: Double, isPlaying: Boolean = true) {
+            if (byDb.isFinite()) volumeDb += byDb
+            controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying)
+            step(shown)
+        }
+
+        private fun step(rmsDb: Double) {
+            shown = rmsDb
+            val arrives = rmsDb + volumeDb
+            val atMeter = if (meterAfterEffect && nowMs > 0) setting.levelBehindLimiter(arrives) + setting.trimDb else arrives
+            val protection = protection(liftDb = liftDb).copy(enabled = isOn)
+            setting = controller.tick(Moment(nowMs, protection, app, rmsDb = atMeter, volumeDb = volumeDb, speech = speech, meterAfterEffect = meterAfterEffect))
+            nowMs += GuardController.TICK_MS
+        }
+
+        fun hear(seconds: Double, rmsDb: Double, app: String = "TV"): Double {
+            this.app = app
+            repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) { step(rmsDb) }
+            return now(rmsDb)
+        }
+
+        fun now(rmsDb: Double) = setting.levelBehindLimiter(rmsDb + volumeDb) + setting.trimDb - normalDb
     }
 
     @Test
@@ -397,6 +530,9 @@ class GuardControllerTest {
             now += random.nextLong(-100, 500)
             val protection = ActiveProtection(random.nextBoolean(), Strength.entries.random(random), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 30.0), random.nextDouble(0.0, 8.0), random.nextInt(9) == 0)
             if (random.nextInt(50) == 0) controller.newSound(now)
+            if (random.nextInt(50) == 0) controller.volumeChosen(odd.random(random), odd.random(random), random.nextBoolean())
+            if (random.nextInt(50) == 0) controller.hold(odd.random(random))
+            assertTrue(controller.heldDb in -300.0..0.0, "${controller.heldDb} dB are held")
             val setting = controller.tick(Moment(now, protection, listOf("a", "b", null).random(random), random.nextBoolean(), odd.random(random), random.nextBoolean(), listOf(1, 2, 6).random(random), odd.random(random), random.nextBoolean(), odd.random(random)))
             assertTrue(setting.trimDb in GuardController.MUTE_DB..0.0, "trim ${setting.trimDb}")
             assertTrue(setting.inputGainDb in Leveller.LOWEST_GAIN_DB..8.0, "gain ${setting.inputGainDb}")

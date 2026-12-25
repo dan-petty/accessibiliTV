@@ -1779,6 +1779,84 @@ class GuardEngineTest {
         }
     }
 
+    /** Nobody has told the guard yet that the TV was turned down from 15 to 12 before it has started. */
+    @Test
+    fun `news that come late do not count for more than what somebody has chosen in the meantime`() {
+        for (isPast in listOf(true, false)) for (pauseS in listOf(0.1, 0.4)) for (steps in listOf(listOf(13, 12), listOf(11, 12), listOf(14), listOf(10))) for (isBefore in listOf(true, false)) {
+            // Only a look each minute can tell what somebody has chosen before the guard has started.
+            if (isBefore && steps.last() == 12) continue
+            val tv = playing { bypasses = isPast }.apply { reports = true }
+            fun choose() = steps.forEach {
+                tv.choose(it)
+                tv.run(pauseS)
+            }
+            tv.tellsLateMs = 3_000
+            tv.restartGuard { tv.turnDownWithoutGuard().also { if (isBefore) tv.choose(steps.last()) } }
+            tv.run(0.5)
+            if (!isBefore) choose()
+            tv.run(10.0)
+            tv.app = "news"
+            tv.bypasses = false
+            tv.run(10.0)
+            assertEquals(steps.last(), tv.step, "$steps before the start: $isBefore, an app goes past the guard: $isPast, $pauseS s between")
+        }
+    }
+
+    @Test
+    fun `news that come late bring back what nobody has chosen`() {
+        // Somebody mutes the TV for a moment before the guard hears of anything.
+        val muted = playing().apply { tellsLateMs = 3_000 }
+        muted.restartGuard { muted.turnDownWithoutGuard() }
+        repeat(2) {
+            muted.run(0.5)
+            muted.pressMute()
+        }
+        muted.run(10.0)
+        assertEquals(15, muted.step)
+
+        // The guard turns the TV further down before it hears of anything. Then the TV is muted for a moment, or somebody uses headphones.
+        for (isMuted in listOf(true, false)) {
+            val further = playing { bypasses = true }.apply { reports = true }
+            further.tellsLateMs = 3_000
+            further.restartGuard { further.turnDownWithoutGuard() }
+            further.run(2.0)
+            assertEquals(9, further.step)
+            if (isMuted) further.pressMute() else further.output = "Bluetooth"
+            further.run(3.0)
+            if (isMuted) further.pressMute() else further.output = "HDMI"
+            further.run(3.0)
+            further.app = "news"
+            further.bypasses = false
+            further.run(10.0)
+            assertEquals(15, further.step, "muted: $isMuted")
+        }
+
+        // A guard turns the TV further down, and dies before anyone has told it. The next one is told.
+        val diedAgain = playing { bypasses = true }.apply { reports = true }
+        diedAgain.tellsLateMs = 3_000
+        diedAgain.restartGuard { diedAgain.turnDownWithoutGuard() }
+        diedAgain.run(2.0)
+        assertEquals(9, diedAgain.step)
+        diedAgain.restartGuard()
+        diedAgain.run(10.0)
+        diedAgain.app = "news"
+        diedAgain.bypasses = false
+        diedAgain.run(10.0)
+        assertEquals(15, diedAgain.step)
+
+        // The note of the guard is older than what somebody has chosen, and by chance it begins where the new one ends.
+        val turnedUp = playing { bypasses = true }
+        turnedUp.run(10.0)
+        assertEquals(LoweredVolume(15, 12), turnedUp.saved.loweredVolumes["HDMI"])
+        turnedUp.bypasses = false
+        turnedUp.restartGuard {
+            turnedUp.choose(18)
+            turnedUp.turnDownWithoutGuard().also { assertEquals(mapOf("HDMI" to LoweredVolume(18, 15, forNobody = true)), it) }
+        }
+        turnedUp.run(10.0)
+        assertEquals(18, turnedUp.step)
+    }
+
     @Test
     fun `headphones that connect in a moment of silence do not get the volume of the TV`() {
         for (late in listOf(false, true)) for (nameLate in listOf(0L, 50, 100, 200)) {
@@ -2065,8 +2143,13 @@ class GuardEngineTest {
             }
             val limit = GuardController.SPEECH_LUFS + SoundProfile.of(Settings().protection.strength).limiterDb
             assertTrue(tv.ceilingDb() <= limit + tv.dbOfStep(tv.step) + 0.01, "seed $seed: ${tv.ceilingDb()} dB")
+            // Without a guard that holds something down, the volume has to do that, if the TV lets it. The guard may not have
+            // found out yet that this output sets its volume itself, and that Android helps it at the lowest steps.
+            val volumeDb = if (tv.saved.outputs["HDMI"]?.volumePlace == place) tv::volumeDb else tv.dbOfStep
+            val wantedDb = volumeDb(tv.chosen) + (tv.saved.held["HDMI"]?.at(tv.chosen, volumeDb) ?: 0.0)
             tv.engine.stop()
-            assertEquals(tv.chosen, tv.step, "seed $seed")
+            val lowest = (1..tv.chosen).first { it == tv.chosen || volumeDb(it) >= wantedDb - 0.01 }
+            assertEquals(if (place == VolumePlace.ELSEWHERE) tv.chosen else lowest, tv.step, "seed $seed: $wantedDb dB")
             assertFalse(tv.somethingLeft, "seed $seed")
         }
     }

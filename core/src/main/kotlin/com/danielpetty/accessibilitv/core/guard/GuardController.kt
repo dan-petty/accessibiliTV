@@ -48,6 +48,8 @@ data class Moment(
 class GuardController(
     /** The gain that suited each app last time, by package name. The caller may keep it between runs. */
     private val knownGains: MutableMap<String, Double> = mutableMapOf(),
+    /** Apps for which that gain comes from somebody who has set the volume by ear, see [Leveller.isByEar]. */
+    private val setByEar: MutableSet<String> = mutableSetOf(),
     private val usual: UsualLoudness = UsualLoudness(),
 ) {
     private val leveller = Leveller()
@@ -67,6 +69,13 @@ class GuardController(
     private var limiterThreshold = 0.0
     private var inputGain = 0.0
     private var trim = 0.0
+
+    /**
+     * How far everything is turned down because the volume is that much too high: somebody has made up with it for a gain that
+     * is not there any more. It counts as part of the volume, and nothing else here knows about it. Never above 0.
+     */
+    var heldDb = 0.0
+        private set
 
     /** What the effect was told in the last ticks, newest last, as far back as a meter behind it can still hear. */
     private val told = ArrayDeque<EffectSetting>()
@@ -107,11 +116,23 @@ class GuardController(
 
     /** Somebody has changed the volume by [byDb]. That is [louderDb] more than it was lately, or 0 when it is not more. */
     fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean) {
-        if (louderDb > 0) usual.turnedUp(louderDb)
-        if (isPlaying) leveller.volumeChosen(byDb)
+        val backDb = if (isPlaying) leveller.volumeChosen(byDb) else 0.0
+        if (backDb > 0) {
+            heldDb -= backDb
+            inputGain += backDb
+            usual.wasHeldDown(backDb)
+            noteGain()
+        }
+        if (louderDb > backDb) usual.turnedUp(louderDb - backDb)
+    }
+
+    /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
+    fun hold(db: Double) {
+        heldDb = if (db.isFinite()) min(0.0, db) else 0.0
     }
 
     fun tick(moment: Moment): EffectSetting {
+        val isFirst = lastMs == null
         val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
         lastMs = moment.elapsedMs
         if (moment.app != app || moment.output != output) {
@@ -119,7 +140,7 @@ class GuardController(
             app = moment.app
             output = moment.output
             if (isNewOutput) gainsBefore = knownGains.toMap()
-            leveller.startOver(app?.let(knownGains::get), isNewOutput)
+            leveller.startOver(app?.let(knownGains::get), app in setByEar, isNewOutput)
             usual.newProgramme(app)
             windows.reset()
             loudness = null
@@ -149,10 +170,11 @@ class GuardController(
                 leveller.tick(seconds, SPEECH_LUFS, speechDb, heard, limitedDb, profile, protection.liftDb, moment.speech, moment.isAd, moment.isVolumeCertain)
             }
         } else {
+            leveller.rest()
             0.0
         }
-        if (protection.enabled && moment.isVolumeCertain) app?.let { knownGains[it] = min(0.0, leveller.earned) }
-        inputGain = moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
+        if (protection.enabled && moment.isVolumeCertain) noteGain()
+        inputGain = if (isFirst) levelled else moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
         trim = moveTrim(moment, speechDb, volumeDb, seconds)
 
         // Channels share their power in stereo. In surround, speech comes from the centre alone and is that much stronger there.
@@ -168,11 +190,17 @@ class GuardController(
             bands = profile.bands.mapIndexed { i, band -> band.copy(thresholdDb = bandThresholds!![i] + volumeDb) },
             limiterThresholdDb = limiterThreshold + volumeDb,
             inputGainDb = inputGain,
-            trimDb = trim,
+            trimDb = max(MUTE_DB, trim + heldDb),
         ).also {
             told.addLast(it)
             if (told.size > METER_TICKS + ANSWER_TICKS) told.removeFirst()
         }
+    }
+
+    private fun noteGain() {
+        val app = app ?: return
+        knownGains[app] = min(0.0, leveller.earned)
+        if (leveller.isByEar) setByEar += app
     }
 
     /** Puts the last half second in relation to speech, for the list of loud moments. The protection does not depend on it. */
@@ -204,7 +232,7 @@ class GuardController(
             // At a low volume, the effect alone can turn speech down to where it looks like silence.
             !moment.meterAfterEffect || effect == null || reading == PathWatch.ZERO_DB -> reading
             // Behind a muted effect there is nothing left to judge by.
-            effect.trimDb < -MAX_REDUCTION_DB -> null
+            effect.trimDb < heldDb - MAX_REDUCTION_DB -> null
             else -> effect.copy(inputGainDb = heard { it.inputGainDb }, trimDb = heard { it.trimDb }).levelAhead(reading)
         }
     }
