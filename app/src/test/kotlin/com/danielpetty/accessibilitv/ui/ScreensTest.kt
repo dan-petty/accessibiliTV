@@ -122,6 +122,17 @@ class ScreensTest : RemoteControl() {
     }
 
     @Test
+    fun `the page names the apps that a choice for every app does not reach`() {
+        val apps = listOf("Films", "Clips", "Songs").map { KnownApp(it, it) }
+        val settings = Settings(apps = mapOf("Films" to AppRule(Strength.GENTLE), "Clips" to AppRule(adAction = AdAction.MUTE), "Songs" to AppRule(softenDb = 3.0)))
+        show { ProtectionPage(working, switchedOn = true, app = "Films", settings = settings, apps = apps) {} }
+        rule.onNodeWithText("something else is set for Films.", substring = true).assertExists()
+        press(Key.DirectionDown, times = 6)
+        rule.onNodeWithText("something else is set for Clips.", substring = true).assertExists()
+        picture("protection-exceptions")
+    }
+
+    @Test
     fun `every state of the protection fits its card`() {
         var status by mutableStateOf<GuardStatus?>(null)
         var on by mutableStateOf(true)

@@ -9,7 +9,11 @@ import com.danielpetty.accessibilitv.core.settings.MAX_REDUCTION_DB
 import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
+import com.danielpetty.accessibilitv.core.settings.adsIn
+import com.danielpetty.accessibilitv.core.settings.appsWithOtherAds
+import com.danielpetty.accessibilitv.core.settings.appsWithOtherStrength
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
+import com.danielpetty.accessibilitv.core.settings.namesInWords
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.roundToInt
@@ -145,7 +149,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
             words = { s ->
                 listOfNotNull(
                     on.value?.let { "The protection is switched ${if (s.protection.enabled) "on" else "off"}" },
-                    strength.value?.let { "Protection: ${s.protection.strength.word}${s.exceptIn { it.strength != null && it.strength != s.protection.strength }}" },
+                    strength.value?.let { "Protection: ${s.protection.strength.word}${exceptIn(s.appsWithOtherStrength())}" },
                     care.value?.let { "Loudness limit: ${s.protection.extraCareDb.asDb()} below the usual one" },
                     lift.value?.let {
                         val db = s.protection.liftQuietSpeechDb
@@ -181,12 +185,12 @@ class SettingsTools(private val apps: List<KnownApp>) {
         val db = soften.value.takeIf { new == AdAction.SOFTEN }
         if (app != null) {
             return Parsed.Good(
-                words = { s -> listOf("Advertisements in ${app.label}: ${s.adsIn(s.apps[app.packageName]).inWords()}") },
+                words = { s -> listOf("Advertisements in ${app.label}: ${s.adsIn(app.packageName).inWords()}") },
                 edit = { s -> s.withRule(app) { it.copy(adAction = new, adSoftenDb = db ?: it.adSoftenDb) } },
             )
         }
         return Parsed.Good(
-            words = { s -> listOf("Advertisements in every app: ${s.ads.inWords()}${s.exceptIn { !s.adsIn(it).soundsLike(s.ads) }}") },
+            words = { s -> listOf("Advertisements in every app: ${s.ads.inWords()}${exceptIn(s.appsWithOtherAds())}") },
             edit = { s -> s.copy(ads = AdHandling(new, db ?: s.ads.softenDb)) },
         )
     }
@@ -275,25 +279,16 @@ class SettingsTools(private val apps: List<KnownApp>) {
     private fun Settings.withRule(app: KnownApp, edit: (AppRule) -> AppRule) =
         copy(apps = apps + (app.packageName to edit(apps[app.packageName] ?: AppRule())))
 
-    /** What happens to advertisements where [rule] applies. */
-    private fun Settings.adsIn(rule: AppRule?) = AdHandling(rule?.adAction ?: ads.action, rule?.adSoftenDb ?: ads.softenDb)
-
-    private fun AdHandling.soundsLike(other: AdHandling) = action == other.action && (action != AdAction.SOFTEN || softenDb == other.softenDb)
-
     private fun AdHandling.inWords() = when (action) {
         AdAction.LEAVE -> "left as they are"
         AdAction.SOFTEN -> "turned down by ${softenDb.asDb()}"
         AdAction.MUTE -> "muted"
     }
 
-    /** Names the apps on this TV that do not follow a change for every app, because of a rule of their own. */
-    private fun Settings.exceptIn(goesItsOwnWay: (AppRule) -> Boolean): String {
-        val names = this@SettingsTools.apps.filter { app -> apps[app.packageName]?.let(goesItsOwnWay) == true }.map { it.label }
-        return when {
-            names.isEmpty() -> ""
-            names.size <= MOST_NAMES -> ", except in ${names.joinToString(" and ")}"
-            else -> ", except in ${names.take(MOST_NAMES).joinToString()} and ${names.size - MOST_NAMES} more"
-        }
+    /** Names the ones among [others] that are on this TV. They do not follow a change for every app. */
+    private fun exceptIn(others: Set<String>): String {
+        val names = apps.filter { it.packageName in others }.map { it.label }
+        return if (names.isEmpty()) "" else ", except in ${names.namesInWords()}"
     }
 
     private fun find(name: String): KnownApp? {
@@ -342,7 +337,6 @@ class SettingsTools(private val apps: List<KnownApp>) {
 
         private const val NOTHING_ASKED = "Every value was null, so there was nothing to change."
         private const val OWN_RULE = "An app with a setting of its own keeps that one. When the person means that app too, change it by its name."
-        private const val MOST_NAMES = 2
 
         private val STRENGTHS = Strength.entries.map { it.name.lowercase() }
         private val AD_ACTIONS = AdAction.entries.map { it.name.lowercase() }

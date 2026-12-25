@@ -6,7 +6,7 @@ import com.danielpetty.accessibilitv.core.settings.Adjustment
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Situation
-import com.danielpetty.accessibilitv.core.settings.adActionIn
+import com.danielpetty.accessibilitv.core.settings.adsIn
 import com.danielpetty.accessibilitv.core.settings.protectionIn
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -59,7 +59,7 @@ class LoudReview(private val model: AssistantModel, private val label: (String) 
             val db = change.number("db")?.takeIf { it in 1.0..MOST_DB } ?: return@mapNotNull null
             val reason = change.text("reason").orEmpty().lines().joinToString(" ").take(LONGEST_REASON)
             // This does nothing where no advertisement was ever recognised, or where the person wants them left alone.
-            val inVain = onlyAds && (settings.adActionIn(app) == AdAction.LEAVE || moments.none { it.app == app && it.isAd })
+            val inVain = onlyAds && (settings.adsIn(app).action == AdAction.LEAVE || moments.none { it.app == app && it.isAd })
             if (inVain) null else Adjustment(app, onlyAds, db, reason, nowMs)
         }
     }
@@ -75,7 +75,7 @@ class LoudReview(private val model: AssistantModel, private val label: (String) 
                 put("loudness_limit_lowered_by_db", programme.extraCareDb)
                 put(
                     "advertisements",
-                    when (settings.adActionIn(app)) {
+                    when (settings.adsIn(app).action) {
                         AdAction.LEAVE -> "treated like everything else, as the person wants"
                         AdAction.SOFTEN -> "turned down by ${advert.softenDb} dB"
                         AdAction.MUTE -> "muted"

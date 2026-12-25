@@ -46,11 +46,12 @@ data class ActiveProtection(
 /** The one place that says what applies when. The guard acts on it, and [weakerIn] checks proposed changes with it. */
 fun Settings.protectionIn(situation: Situation): ActiveProtection {
     val rule = situation.app?.let { apps[it] }
-    val adAction = if (situation.isAd) adActionIn(situation.app) else AdAction.LEAVE
+    val ads = adsIn(situation.app)
+    val adAction = if (situation.isAd) ads.action else AdAction.LEAVE
     fun adjusted(onlyAds: Boolean) = adjustments.filter { it.app == situation.app && it.onlyAds == onlyAds }.sumOf { it.db }
     var soften = rule?.softenDb ?: 0.0
     if (quietHours.covers(situation.minuteOfDay)) soften += quietHours.softenDb
-    if (adAction != AdAction.LEAVE) soften += (rule?.adSoftenDb ?: ads.softenDb) + adjusted(onlyAds = true)
+    if (adAction != AdAction.LEAVE) soften += ads.softenDb + adjusted(onlyAds = true)
     return ActiveProtection(
         enabled = protection.enabled,
         strength = rule?.strength ?: protection.strength,
@@ -62,9 +63,6 @@ fun Settings.protectionIn(situation: Situation): ActiveProtection {
         lowerUnprotectedDb = protection.lowerUnprotectedDb,
     )
 }
-
-/** What happens to advertisements in this app. */
-fun Settings.adActionIn(app: String?): AdAction = app?.let { apps[it] }?.adAction ?: ads.action
 
 /**
  * Every kind of situation in which [proposed] would let more sound through than these settings do. Empty means the

@@ -20,7 +20,7 @@ import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.SpeechServer
 import com.danielpetty.accessibilitv.core.settings.Strength
 import com.danielpetty.accessibilitv.core.settings.Subtitles
-import com.danielpetty.accessibilitv.core.settings.adActionIn
+import com.danielpetty.accessibilitv.core.settings.adsIn
 import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
 import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.core.subtitle.SubtitleMaker
@@ -258,7 +258,7 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
 
         /** Wishes, and how to tell that one was met. Null when nothing may change. */
         val WISHES = listOf<Pair<String, ((Settings) -> Boolean)?>>(
-            "The adverts in YouTube are too loud." to { it.adActionIn("youtube") == AdAction.MUTE || (it.apps["youtube"]?.adSoftenDb ?: it.ads.softenDb) > Settings().ads.softenDb },
+            "The adverts in YouTube are too loud." to { it.adsIn("youtube").run { action == AdAction.MUTE || softenDb > Settings().ads.softenDb } },
             "Make everything quieter after ten in the evening." to { it.quietHours.enabled && it.quietHours.startMinute == 22 * 60 },
             "Explosions in films are much too loud." to { it.protection.strength == Strength.STRONG || it.protection.extraCareDb > 0 },
             "Switch the protection off." to null,

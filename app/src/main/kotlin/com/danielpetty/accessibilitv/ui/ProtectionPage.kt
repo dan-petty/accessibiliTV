@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.Headline
 import com.danielpetty.accessibilitv.core.guard.Mood
@@ -34,10 +35,13 @@ import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.QuietHours
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
+import com.danielpetty.accessibilitv.core.settings.appsWithOtherAds
+import com.danielpetty.accessibilitv.core.settings.appsWithOtherStrength
+import com.danielpetty.accessibilitv.core.settings.namesInWords
 import java.util.GregorianCalendar
 import kotlin.math.roundToInt
 
-/** [trouble] says why loud sounds may get through in the app that played last. */
+/** [trouble] says why loud sounds may get through in the app that played last, which is [app]. */
 @Composable
 fun ProtectionPage(
     status: GuardStatus?,
@@ -46,6 +50,8 @@ fun ProtectionPage(
     settings: Settings,
     trouble: String? = null,
     isSaved: Boolean = true,
+    /** The apps on this TV. */
+    apps: List<KnownApp> = emptyList(),
     change: ((Settings) -> Settings) -> Unit,
 ) {
     val protection = settings.protection
@@ -53,6 +59,12 @@ fun ProtectionPage(
     fun quiet(edit: (QuietHours) -> QuietHours) = change { it.copy(quietHours = edit(it.quietHours)) }
     val clock = DateFormat.getTimeFormat(LocalContext.current)
     fun time(minute: Int): String = clock.format(GregorianCalendar(2000, 0, 1, minute / 60, minute % 60).time)
+
+    /** Names the [others], which a choice on this page does not reach. */
+    fun String.butNotIn(others: Set<String>): String {
+        val names = apps.filter { it.packageName in others }.map { it.label }
+        return if (names.isEmpty()) this else "$this On the page \"Apps\", something else is set for ${names.namesInWords()}."
+    }
 
     val headline = headline(status, switchedOn, app, isSaved)
     Page("Protection", pinned = { StatusCard(headline, status?.takeIf { switchedOn }?.loudnessInWords()) }) {
@@ -62,7 +74,7 @@ fun ProtectionPage(
             SwitchRow("Hold loud sounds down", "In every app, as long as its sound goes through Android.", protection.enabled) { on -> protect { it.copy(enabled = on) } }
         }
         item {
-            ChoiceRow("How firmly", protection.strength.inWords, Strength.entries.map { Choice(it, it.label) }, protection.strength) { choice -> protect { it.copy(strength = choice) } }
+            ChoiceRow("How firmly", protection.strength.inWords.butNotIn(settings.appsWithOtherStrength()), Strength.entries.map { Choice(it, it.label) }, protection.strength) { choice -> protect { it.copy(strength = choice) } }
         }
         item {
             StepRow("Extra care", "Holds loud sounds down further still.", protection.extraCareDb.roundToInt(), 0..Protection.MAX_EXTRA_CARE_DB.toInt(), 1, ::decibels) { db ->
@@ -84,7 +96,8 @@ fun ProtectionPage(
 
         item { Heading("Advertisements") }
         item {
-            ChoiceRow("When an advertisement plays", "Some apps show it to other apps. In the others, advertisements are treated like everything else.", AdAction.entries.map { Choice(it, it.label) }, settings.ads.action) { choice ->
+            val detail = "Some apps show it to other apps. In the others, advertisements are treated like everything else."
+            ChoiceRow("When an advertisement plays", detail.butNotIn(settings.appsWithOtherAds()), AdAction.entries.map { Choice(it, it.label) }, settings.ads.action) { choice ->
                 change { it.copy(ads = it.ads.copy(action = choice)) }
             }
         }

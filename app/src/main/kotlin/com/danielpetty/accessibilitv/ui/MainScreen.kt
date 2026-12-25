@@ -210,8 +210,9 @@ private fun ProtectionPlace(home: Home) {
     val settings by home.settings.collectAsStateWithLifecycle()
     val setup by home.setupState.collectAsStateWithLifecycle()
     val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
+    val apps by home.apps.collectAsStateWithLifecycle()
     val trouble = remember(status, setup, isUnsaved) { home.trouble() }
-    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings, trouble, isSaved = !isUnsaved, change = home::change)
+    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings, trouble, isSaved = !isUnsaved, apps, change = home::change)
 }
 
 @Composable
