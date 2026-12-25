@@ -101,8 +101,9 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 - **After such a film, turn the TV back down.** What you watch next starts out up to 6 dB quieter, so it may sound right at first. In another app, it is as loud as the TV is set after a minute or two. In the same app, that takes about three minutes where people talk most of the time, and a quarter of an hour or more in a film with long scenes without talk.
 - **Some sound goes past it.** Surround sound does, and so do some films in Netflix, the TV's own channels and anything on another HDMI input. The app notices most surround sound and such films, and then turns the TV itself down. With the TV's own channels and other HDMI inputs it often notices nothing. Then nothing is held down, and nothing warns you.
 - **Surround sound has to stay off.** While subtitles are on, or a computer in your home says what loud sounds were, films with Dolby or DTS sound may otherwise not start at all.
-- **Some TVs end the protection in standby, after a restart or after an update.** About once a minute, the app looks whether it still runs. If you used the set-up script, it then brings it back, sometimes only a quarter of an hour after a restart. With Android 10, that may take another restart of the TV. Without the script, the app often can only turn the TV down a little, so look into it when the TV is quieter than usual.
-- **It only works in the profile in which it was set up.** When somebody changes to another profile of the TV, for example one for a child, nothing is held down there, and nothing warns you.
+- **Some TVs end the protection in standby, after a restart or after an update.** About once a minute, the app looks whether it still runs. If you used the set-up script, it then usually brings it back, sometimes only after a quarter of an hour. With Android 10, that may take another restart of the TV. Without the script, the app often can only turn the TV down a little, so look into it when the TV is quieter than usual.
+- **After "Force stop", nothing of it runs.** Some apps that clean up do the same to others. Android then no longer lets the app look, and nothing is held down until you open accessibiliTV once.
+- **It only works in the profile in which it was set up.** When somebody changes to another profile of the TV, for example one for a child, nothing is held down there, and nothing warns you. To have it there as well, change to that profile and run the set-up script again.
 - **It cannot turn every soundbar down.** It tries to when sound goes past it. But when the remote control changes the volume of the soundbar directly, many soundbars take no orders from an app. The app asks once, and says so if it cannot tell whether that helped.
 - **The first film with new wireless headphones can start out too quiet.** The app first has to find out who sets their volume. That usually takes seconds. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same.
 - **It has no sure sign for advertisements.** YouTube and Prime Video usually give them away, Netflix, Pluto TV and Tubi do not. There, advertisements are held down like everything else.
@@ -121,6 +122,8 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 | Hear what other apps play (`PROJECT_MEDIA`) | For subtitles, and to find out what loud sounds were. Only while one of the two is on. Connecting a computer in your home with a code switches the second one on, and its page in the app switches it off. The same permission would allow it to record the screen, which this app never does. Android 13 and later show a small sign at the top of the screen for as long |
 
 The last three can only be given for good by a computer. The app also works without them. But then the app often cannot bring the protection back when the TV has dropped it, so look into the app after a restart or an update, and when the TV is quieter than usual. You also have to check each app yourself, and give your permission for subtitles after every restart.
+
+The script also takes the app out of Android's power saving. Otherwise Android 11 and 12 let it look after the protection less often when you have not opened it for some days.
 
 ## What leaves the TV
 
@@ -148,7 +151,7 @@ Of a loud moment that comes again, the TV keeps a rough outline of pitch and lou
 | `virtual-tv/` | Tries the app out on a virtual TV and measures what comes out |
 | `scripts/` | Sets a TV up, and makes the key for releases |
 
-The guard runs in a process of its own. It puts Android's own compressor and limiter on everything that the TV mixes, and Android then works inside the sound without any help from the app. Twenty times a second, the guard reads how loud the TV is and steers the limiter, and once a second it checks that the limiter is still there. If the guard dies, the rest of the app turns the TV down and brings it back. If the TV ends the whole app, Android starts it again within about two minutes for the same.
+The guard runs in a process of its own. It puts Android's own compressor and limiter on everything that the TV mixes, and Android then works inside the sound without any help from the app. Twenty times a second, the guard reads how loud the TV is and steers the limiter, and once a second it checks that the limiter is still there. If the guard dies, the rest of the app turns the TV down and brings it back. If the TV ends the whole app, Android usually starts it again within two minutes for the same.
 
 A language model is never part of this. It can only propose settings, and the app decides what it may change: anything that could let more sound through needs your yes.
 
