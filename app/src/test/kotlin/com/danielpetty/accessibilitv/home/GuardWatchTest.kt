@@ -3,18 +3,24 @@ package com.danielpetty.accessibilitv.home
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AlarmManager
+import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Binder
+import android.os.Looper
+import android.os.UserManager
 import android.provider.Settings.Secure
 import android.view.accessibility.AccessibilityManager
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.guard.GuardService
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -23,13 +29,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowPendingIntent
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -37,7 +46,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
 class GuardWatchTest {
     private val context = RuntimeEnvironment.getApplication()
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val note = AppFiles(context).keeperNote
+    private val note = context.home.note
     private val watch = GuardWatch(context)
     private val guard = ComponentName(context, GuardService::class.java)
     private val switchedOn = "$OTHER:${guard.flattenToString()}"
@@ -53,6 +62,9 @@ class GuardWatchTest {
             Secure.putString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES, services)
         }
 
+    /** How many ask Android to start the guard. */
+    private val asking get() = shadowOf(context).boundServiceConnections.size
+
     private fun allowSwitching() = shadowOf(context).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
 
     /** Whether Android has the guard running, whatever the switch says. */
@@ -62,23 +74,34 @@ class GuardWatchTest {
         shadowOf(context.getSystemService(AccessibilityManager::class.java)).setEnabledAccessibilityServiceList(if (runs) listOf(info) else emptyList())
     }
 
+    /** The guard has started, and Android tells those who asked for it. */
+    private fun guardAnswers() = shadowOf(Looper.getMainLooper()).idle()
+
+    /** The job works on a thread of its own. */
+    private fun waitUntil(isSo: () -> Boolean) = repeat(100) { if (!isSo()) Thread.sleep(50) }
+
     @Before
     fun `somebody uses the app, and the guard has gone`() {
-        note.write(KeeperNote(guardWanted = true))
+        shadowOf(context).setComponentNameAndServiceForBindService(guard, Binder())
+        note.update { KeeperNote(guardWanted = true) }
         list = switchedOn
         volume = 6
     }
 
     @Test
-    fun `a guard that Android wants to start later is started now`() = runTest {
+    fun `a guard that Android wants to start later is started now, and nobody touches its switch meanwhile`() = runTest {
         allowSwitching()
         val look = launch { watch.look() }
-        advanceTimeBy(1_000)
-        assertEquals("the app asks for the guard", 1, shadowOf(context).boundServiceConnections.size)
+        for (second in 1..12) {
+            advanceTimeBy(1_000)
+            assertEquals("the app asks for the guard", 1, asking)
+            assertEquals("after $second seconds on a slow TV", switchedOn, list)
+        }
         guardRuns(true)
+        guardAnswers()
         look.join()
-        assertEquals("and lets go of it", 0, shadowOf(context).boundServiceConnections.size)
-        assertEquals("the switch stays as it is", switchedOn, list)
+        assertEquals("and lets go of it", 0, asking)
+        assertEquals(switchedOn, list)
         assertEquals(6, volume)
     }
 
@@ -86,7 +109,9 @@ class GuardWatchTest {
     fun `a guard that Android has given up is switched off and on`() = runTest {
         allowSwitching()
         val look = launch { watch.look() }
-        advanceTimeBy(4_000)
+        advanceTimeBy(500)
+        guardAnswers()
+        advanceTimeBy(1_500)
         assertEquals("the services of other apps stay on", OTHER, list)
         advanceTimeBy(2_000)
         assertEquals(switchedOn, list)
@@ -110,17 +135,61 @@ class GuardWatchTest {
         watch.look()
         val lowered = volume
         assertTrue("from 6 to $lowered", lowered in 1..5)
-        assertEquals("the guard can undo that later", 6, note.read().turnedDown.values.single().from)
+        assertEquals("the guard can undo that later", 6, AppFiles(context).keeperNote.read().turnedDown.values.single().from)
         volume = 6
         watch.look()
         assertEquals("whoever turns the TV up again means it", 6, volume)
     }
 
     @Test
+    fun `the TV is only turned down once, even if there is no room for a note of it`() = runTest {
+        assertTrue(File(context.filesDir, "keeper.json.new").mkdir())
+        watch.look()
+        val lowered = volume
+        assertTrue("from 6 to $lowered", lowered in 1..5)
+        watch.look()
+        assertEquals(lowered, volume)
+    }
+
+    @Test
+    fun `nobody misses the guard in another profile of the TV`() = runTest {
+        allowSwitching()
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserForeground(false)
+        list = OTHER
+        watch.look()
+        assertEquals(OTHER, list)
+        assertEquals(6, volume)
+        assertTrue("the person may still want it in this one", note.read().guardWanted)
+    }
+
+    @Test
+    fun `somebody who switches the guard on in the app only has to wait if Android has given it up`() = runTest {
+        allowSwitching()
+        list = OTHER
+        watch.switchOn()
+        assertEquals(switchedOn, list)
+        assertEquals(0, currentTime)
+
+        val switching = launch { watch.switchOn() }
+        advanceTimeBy(500)
+        guardAnswers()
+        advanceTimeBy(1_500)
+        assertEquals("it is on the list, but does not run", OTHER, list)
+        switching.join()
+        assertEquals(switchedOn, list)
+
+        list = OTHER
+        Guard.heard(GuardStatus())
+        watch.switchOn()
+        assertEquals("it is well", OTHER, list)
+        Guard.heard(null)
+    }
+
+    @Test
     fun `a guard that the person has switched off stays off`() = runTest {
         allowSwitching()
         watch.start()
-        note.write(KeeperNote(guardWanted = false))
+        note.update { KeeperNote(guardWanted = false) }
         list = OTHER
         watch.look()
         assertEquals(OTHER, list)
@@ -140,13 +209,20 @@ class GuardWatchTest {
         context.getSystemService(AlarmManager::class.java).cancelAll()
         ShadowPendingIntent.reset()
         assertNull(alarm)
-        watch.startIfForgotten()
+        val service = Robolectric.buildService(GuardJob::class.java).create().get()
+        assertTrue(service.onStartJob(Shadow.newInstanceOf(JobParameters::class.java)))
+        waitUntil { asking == 1 }
+        assertEquals("the job looks as well, because Android can hold the alarm back", 1, asking)
         assertNotNull(alarm)
+        guardRuns(true)
+        guardAnswers()
+        waitUntil { shadowOf(service).isJobFinished }
+        assertTrue(shadowOf(service).isJobFinished)
     }
 
     @Test
     fun `nobody looks before the app was set up`() {
-        note.write(KeeperNote())
+        note.update { KeeperNote() }
         StartReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull(alarm)
         assertNull(job)

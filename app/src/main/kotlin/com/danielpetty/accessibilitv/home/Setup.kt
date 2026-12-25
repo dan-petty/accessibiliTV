@@ -62,9 +62,7 @@ class Setup(private val context: Context) {
 
     /** Starts the guard if a computer has allowed that before, or opens the page on which the person can do it. */
     suspend fun switchGuardOn() {
-        if (!switch.canBeMoved) return open(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        // A guard that runs says something several times a second.
-        if (Guard.status.value == null) switch.turnOn()
+        if (switch.canBeMoved) GuardWatch(context).switchOn() else open(Settings.ACTION_ACCESSIBILITY_SETTINGS)
     }
 
     fun openSessions() = open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)

@@ -28,7 +28,6 @@ import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 /**
  * Watches over the guard from the main process. When the guard dies, its sound effect dies with it. This service then
@@ -36,22 +35,18 @@ import java.io.IOException
  */
 class KeeperService : Service() {
     private val thread = HandlerThread("keeper").apply { start() }
-    private val handler = Handler(thread.looper)
+    internal val handler = Handler(thread.looper)
     private val incoming = Messenger(Handler(thread.looper) { receive(it); true })
-    private lateinit var files: AppFiles
-    private var note = KeeperNote()
-    private val revival by lazy { CaptionRevival(note.askedForSound) }
+    private val revival by lazy { CaptionRevival(home.note.read().askedForSound) }
     private val homeScreen by lazy {
         packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
     }
 
     override fun onCreate() {
         super.onCreate()
-        files = AppFiles(this)
-        note = files.keeperNote.read()
         // Android counts how often the TV was started. The note about asking is only good for one of these times.
         val start = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, 0)
-        if (note.start != start) keep(note.copy(start = start, askedForSound = CaptionRevival.Asked()))
+        home.note.update { if (it.start == start) it else it.copy(start = start, askedForSound = CaptionRevival.Asked()) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
@@ -78,7 +73,7 @@ class KeeperService : Service() {
             is FromGuard.Goodbye -> {
                 // Some TVs switch the guard off by themselves, while they start or in standby. [GuardWatch] undoes that.
                 val byItself = SystemClock.elapsedRealtime() < JUST_STARTED_MS || !getSystemService(PowerManager::class.java).isInteractive
-                keep(note.copy(guardWanted = byItself))
+                home.note.update { it.copy(guardWanted = byItself) }
                 disconnect()
             }
             null -> Unit
@@ -100,7 +95,7 @@ class KeeperService : Service() {
             playing = status.playing,
         )
         // First of all, because loading the speech model could end this app.
-        keep(note.copy(askedForSound = revival.asked))
+        home.note.update { it.copy(askedForSound = revival.asked) }
         if (step != CaptionRevival.Step.NONE) Log.i("Keeper", "Subtitles lack the sound of other apps: $step. In front is ${status.app}, home is $homeScreen")
         when (step) {
             CaptionRevival.Step.ASK -> Listening.ask(this)
@@ -113,17 +108,19 @@ class KeeperService : Service() {
 
     private fun guardArrived(guard: Messenger) {
         Guard.line = guard
-        handler.removeCallbacksAndMessages(REVIVAL)
+        handler.removeCallbacksAndMessages(PENDING)
         try {
             // This tells of the end of the guard sooner than anything else does.
             guard.binder.linkToDeath({ handler.postAtFrontOfQueue { if (Guard.line == guard) guardLost() } }, 0)
         } catch (e: RemoteException) {
             return guardLost()
         }
-        // [GuardWatch] may have turned the TV down since this service has read its note.
-        note = note.copy(turnedDown = files.keeperNote.read().turnedDown + note.turnedDown)
-        if (note.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(note.turnedDown))
-        keep(note.copy(guardWanted = true, turnedDown = emptyMap()))
+        home.note.update {
+            if (it.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(it.turnedDown))
+            it.copy(guardWanted = true)
+        }
+        // If the guard dies before it has noted that itself, nobody else would know how loud the TV was.
+        handler.postDelayed({ home.note.update { it.copy(turnedDown = emptyMap()) } }, PENDING, TAKING_OVER_MS)
         GuardWatch(applicationContext).start()
     }
 
@@ -138,28 +135,23 @@ class KeeperService : Service() {
     private fun guardLost() {
         Log.w("Keeper", "The guard is gone")
         disconnect()
-        keep(turnDown(note))
-        handler.postDelayed({ home.scope.launch { GuardWatch(applicationContext).look() } }, REVIVAL, PATIENCE_MS)
-    }
-
-    private fun keep(changed: KeeperNote) {
-        if (changed == note) return
-        note = changed
-        try {
-            files.keeperNote.write(changed)
-        } catch (e: IOException) {
-            Log.w("Keeper", "Could not write a file: $e")
-        }
+        handler.removeCallbacksAndMessages(PENDING)
+        home.note.update(::turnDown)
+        handler.postDelayed({ home.scope.launch { GuardWatch(applicationContext).look() } }, PENDING, PATIENCE_MS)
     }
 
     private companion object {
-        val REVIVAL = Any()
+        /** Whatever waits for later. It only makes sense until the guard comes or goes the next time. */
+        val PENDING = Any()
 
         /** The guard says something several times a second, or once a second while the TV sleeps. */
         const val SILENT_MS = 3_000L
 
         /** Android itself brings the guard back within a second or so, if at all. */
         const val PATIENCE_MS = 4_000L
+
+        /** The guard writes such things down at once. A guard with a fault mostly dies in its first seconds. */
+        const val TAKING_OVER_MS = 5_000L
 
         /** Slow TVs need more than a minute until they are ready. */
         const val JUST_STARTED_MS = 180_000L
@@ -177,6 +169,8 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val audio = getSystemService(AudioManager::class.java)
     val volume = AndroidVolume(audio, Outputs(audio, contentResolver))
     val lowered = note.turnedDown + files.guardMemory.read().loweredVolumes
-    val change = turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read()) ?: return note
-    return note.copy(turnedDown = note.turnedDown + (volume.output to change))
+    val before = volume.step
+    val change = turnDownWithoutGuard(volume, protection.lowerUnprotectedDb, lowered, files.owedSound.read())
+    Log.i("Keeper", "${volume.output}: the volume was $before and is ${volume.step} now. Turned down before: $lowered")
+    return if (change == null) note else note.copy(turnedDown = note.turnedDown + (volume.output to change))
 }

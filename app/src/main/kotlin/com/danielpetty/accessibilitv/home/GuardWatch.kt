@@ -10,9 +10,10 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
-import com.danielpetty.accessibilitv.storage.AppFiles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,7 +25,6 @@ import kotlinx.coroutines.sync.withLock
  */
 class GuardWatch(private val context: Context) {
     private val switch = GuardSwitch(context)
-    private val files = AppFiles(context)
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val jobs = context.getSystemService(JobScheduler::class.java)
 
@@ -41,8 +41,8 @@ class GuardWatch(private val context: Context) {
     }
 
     /** Android has forgotten the alarm when the TV was off, and some TVs do not tell an app that they have started. */
-    fun startIfForgotten() {
-        if (alarm(PendingIntent.FLAG_NO_CREATE) == null) start(firstMs = 0)
+    private fun startIfForgotten() {
+        if (alarm(PendingIntent.FLAG_NO_CREATE) == null) start()
     }
 
     private fun stop() {
@@ -53,25 +53,53 @@ class GuardWatch(private val context: Context) {
         }
     }
 
-    /** Brings the guard back if it is gone, or turns the TV down if that does not work. Takes ten seconds then. */
-    suspend fun look(everyMs: Long = EVERY_MS): Unit = looking.withLock {
-        if (switch.guardRuns) return startIfForgotten()
-        if (!files.keeperNote.read().guardWanted) return stop()
+    /**
+     * Brings the guard back if it is gone, or turns the TV down if that does not work. If the guard does not start at once, the
+     * alarm from now on goes off half as often as every [everyMs]. Null leaves it as it is.
+     */
+    suspend fun look(everyMs: Long? = EVERY_MS) {
+        // It can take almost half a minute, and Android does not wait for two in a row.
+        if (!looking.tryLock()) return
+        try {
+            bringBack(everyMs)
+        } finally {
+            looking.unlock()
+        }
+    }
+
+    private suspend fun bringBack(everyMs: Long?) {
+        if (!switch.guardRuns && !context.home.note.read().guardWanted) return stop()
+        startIfForgotten()
+        if (switch.guardRuns || !isInFront) return
         Log.w("Watch", "The guard is gone")
         switch.startNow()
         if (switch.guardRuns) return
         Log.w("Watch", if (switch.canBeMoved) "Android has given it up. Switching it off and on" else "Android has given it up, and only a person can switch it on")
         // On a TV where nothing helps, it would otherwise write into the settings every minute.
-        start(everyMs = (2 * everyMs).coerceAtMost(LONGEST_MS))
+        if (everyMs != null) start(everyMs = (2 * everyMs).coerceAtMost(LONGEST_MS))
         if (switch.canBeMoved) switch.turnOn()
         delay(PATIENCE_MS)
-        val note = files.keeperNote.read()
-        // Only once, because somebody who turns the TV up again means it.
-        if (switch.guardRuns || note.turnedDown.isNotEmpty()) return
-        Log.w("Watch", "Nothing helps, so the TV is turned down")
-        val changed = context.turnDown(note)
-        if (changed != note) files.keeperNote.write(changed)
+        context.home.note.update { note ->
+            // Only once, because somebody who turns the TV up again means it.
+            if (switch.guardRuns || note.turnedDown.isNotEmpty()) return@update note
+            Log.w("Watch", "Nothing helps, so the TV is turned down")
+            context.turnDown(note)
+        }
     }
+
+    /** For a person who switches the guard on in the app. A guard that runs but says nothing starts anew. */
+    suspend fun switchOn(): Unit = looking.withLock {
+        // A guard that is well says something several times a second.
+        if (Guard.status.value != null) return
+        if (switch.isOn && !switch.guardRuns) {
+            switch.startNow()
+            if (switch.guardRuns) return
+        }
+        switch.turnOn()
+    }
+
+    /** Android ends the guard while another profile of the TV is in use. Only since Android 12 an app may ask for that. */
+    private val isInFront get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(UserManager::class.java).isUserForeground
 
     private fun alarm(flag: Int, everyMs: Long = EVERY_MS): PendingIntent? =
         PendingIntent.getBroadcast(context, 0, Intent(context, StartReceiver::class.java).putExtra(EVERY, everyMs), flag or PendingIntent.FLAG_IMMUTABLE)
@@ -97,7 +125,7 @@ class StartReceiver : BroadcastReceiver() {
         val everyMs = intent.getLongExtra(GuardWatch.EVERY, 0)
         if (everyMs == 0L) {
             // Android usually has the guard running by then. But some TVs drop it at such moments.
-            if (AppFiles(context).keeperNote.read().guardWanted) watch.start(firstMs = PATIENCE_MS)
+            if (context.home.note.read().guardWanted) watch.start(firstMs = PATIENCE_MS)
             return
         }
         val pending = goAsync()
@@ -115,11 +143,20 @@ class StartReceiver : BroadcastReceiver() {
     }
 }
 
-/** Android keeps this going across restarts of the TV, but cannot do it more often than every quarter of an hour. */
+/**
+ * Android keeps this going across restarts of the TV, but cannot do it more often than every quarter of an hour. Then it looks
+ * as well, because Android 11 and 12 pass on an alarm only once an hour when nobody has opened the app for two days.
+ */
 class GuardJob : JobService() {
     override fun onStartJob(parameters: JobParameters): Boolean {
-        GuardWatch(applicationContext).startIfForgotten()
-        return false
+        home.scope.launch {
+            try {
+                GuardWatch(applicationContext).look(everyMs = null)
+            } finally {
+                jobFinished(parameters, false)
+            }
+        }
+        return true
     }
 
     override fun onStopJob(parameters: JobParameters) = false

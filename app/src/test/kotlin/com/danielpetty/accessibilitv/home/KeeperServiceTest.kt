@@ -1,7 +1,10 @@
 package com.danielpetty.accessibilitv.home
 
-import android.os.Handler
+import android.media.AudioManager
+import android.os.IBinder
+import android.os.IMessenger
 import android.os.Looper
+import android.os.Message
 import android.os.Messenger
 import android.os.PowerManager
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
@@ -10,8 +13,8 @@ import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.link.sendText
 import com.danielpetty.accessibilitv.link.text
-import com.danielpetty.accessibilitv.storage.AppFiles
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -21,21 +24,39 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class KeeperServiceTest {
     private val context = RuntimeEnvironment.getApplication()
-    private val note = AppFiles(context).keeperNote
-    private val keeper = Messenger(Robolectric.buildService(KeeperService::class.java).create().get().onBind(null))
-    private val told = mutableListOf<ToGuard>()
-    private val guard = Messenger(Handler(Looper.getMainLooper()) { message -> told.add(ToGuard.decode(message.text!!)) })
+    private val note = context.home.note
+    private val service = Robolectric.buildService(KeeperService::class.java).create().get()
+    private val keeper = Messenger(service.onBind(null))
+    private var guard = PretendGuard()
 
-    private fun say(message: FromGuard) = keeper.sendText(message.encode(), answerTo = guard)
+    private class PretendGuard : IMessenger.Stub() {
+        val told = CopyOnWriteArrayList<ToGuard>()
+        private var heir: IBinder.DeathRecipient? = null
+
+        override fun send(message: Message) {
+            told += ToGuard.decode(message.text!!)
+        }
+
+        override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) {
+            heir = recipient
+        }
+
+        fun die() = heir!!.binderDied()
+    }
+
+    private fun say(message: FromGuard) = keeper.sendText(message.encode(), answerTo = Messenger(guard))
 
     /** The keeper works on a thread of its own. */
+    private fun waitUntil(isSo: () -> Boolean) = repeat(100) { if (!isSo()) Thread.sleep(50) }
+
     private fun assertWanted(wanted: Boolean, why: String) {
-        repeat(100) { if (note.read().guardWanted != wanted) Thread.sleep(50) }
+        waitUntil { note.read().guardWanted == wanted }
         assertEquals(why, wanted, note.read().guardWanted)
     }
 
@@ -61,13 +82,34 @@ class KeeperServiceTest {
     fun `a volume that the watch has turned down goes to the guard, which brings it back`() {
         guardStops(isWanted = true, "a TV that has just started did that by itself")
         val lowered = mapOf("TV speakers" to LoweredVolume(from = 10, to = 6))
-        note.write(note.read().copy(turnedDown = lowered))
+        note.update { it.copy(turnedDown = lowered) }
         say(FromGuard.Status(GuardStatus()))
-        repeat(100) {
-            if (note.read().turnedDown.isNotEmpty()) Thread.sleep(50)
+        waitUntil { guard.told.isNotEmpty() }
+        assertEquals(listOf(ToGuard.TakeOver(lowered)), guard.told)
+        shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
+        assertEquals("the guard has noted that by now", emptyMap<String, LoweredVolume>(), note.read().turnedDown)
+    }
+
+    @Test
+    fun `guards that die right after they were told of the volume do not make the TV quieter each time`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+        fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        say(FromGuard.Status(GuardStatus()))
+        assertWanted(true, "it runs")
+        guard.die()
+        waitUntil { volume() < 10 }
+        val lowered = volume()
+        assertTrue("from 10 to $lowered", lowered in 1..9)
+        repeat(3) {
+            guard = PretendGuard()
+            say(FromGuard.Status(GuardStatus()))
+            waitUntil { guard.told.isNotEmpty() }
+            assertEquals(10, (guard.told.single() as ToGuard.TakeOver).lowered.values.single().from)
+            guard.die()
+            Thread.sleep(200)
+            assertEquals(lowered, volume())
         }
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf(ToGuard.TakeOver(lowered)), told)
-        assertEquals(emptyMap<String, LoweredVolume>(), note.read().turnedDown)
     }
 }

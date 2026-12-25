@@ -39,6 +39,7 @@ import com.danielpetty.accessibilitv.core.subtitle.homeSpeech
 import com.danielpetty.accessibilitv.core.subtitle.needsSound
 import com.danielpetty.accessibilitv.listening.Listening
 import com.danielpetty.accessibilitv.storage.AppFiles
+import com.danielpetty.accessibilitv.storage.KeptNote
 import com.danielpetty.accessibilitv.storage.Secrets
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +78,9 @@ val Context.home: Home get() = (applicationContext as TvApp).home
 class Home(private val context: Context) {
     val files = AppFiles(context)
     val setup = Setup(context)
+
+    /** What [KeeperService] and [GuardWatch] need to stand in for the guard. */
+    val note = KeptNote(files.keeperNote)
     val version: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 
     /** For work that may go on when a screen is closed. An accident in it must not end the app. */
