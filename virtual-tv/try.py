@@ -538,6 +538,8 @@ def end_app():
 
 def watch_says():
     say(tv("logcat -d -s Watch Keeper | tail -n 8").rstrip())
+    changes = tv("dumpsys audio").partition("volume changes (")[2].partition("\n\n")[0].splitlines()[1:]
+    say("\n    ".join(["  Android's own list of volume changes:", *changes[-8:]]))
 
 
 def ended_in_standby():
@@ -547,7 +549,7 @@ def ended_in_standby():
     time.sleep(5)
     end_app()
     time.sleep(110)
-    say(f"  while the TV sleeps, the guard {'is back already' if guard_runs() else 'stays away'}")
+    say(f"  while the TV sleeps, the guard {'is back already' if guard_runs() else 'stays away'}, volume {before} before, {volume()[0]} now")
     press("WAKEUP")
     if version() > 29:
         check_within(40, guard_runs, "the guard is back after standby")
@@ -735,12 +737,13 @@ def keep_log(name):
     noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
     lines = [line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line)]
     save_text(name, "\n".join(lines))
-    # The rows below such a line begin with a tab, and say where it happened.
-    wrong = [
-        line for line, after in zip(lines, [*lines[1:], ""])
-        # Some of the crashes are part of the trials.
-        if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| W Guard *: .* failed: | E AndroidRuntime: Process: com\.danielpetty", line) and "shell-induced crash" not in after
-    ]
+    # The rows below such a line begin with a tab, and say where it happened. The last two are for native code, and for a process that hangs.
+    fault = re.compile(
+        r" E (?:Guard|Home|Listening) *: [^\t]| W Guard *: .* failed: | E AndroidRuntime: Process: com\.danielpetty"
+        r"| F DEBUG +: .*>>> com\.danielpetty| E ActivityManager: ANR in com\.danielpetty"
+    )
+    # Some of the crashes are part of the trials.
+    wrong = [line for line, after in zip(lines, [*lines[1:], ""]) if fault.search(line) and "shell-induced crash" not in after]
     check(not wrong, "\n    ".join(["nothing goes wrong inside the app", *wrong[:6]]))
 
 

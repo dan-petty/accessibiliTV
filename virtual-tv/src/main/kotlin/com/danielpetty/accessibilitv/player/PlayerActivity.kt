@@ -116,8 +116,12 @@ class PlayerActivity : Activity() {
             }
         }
         track.stop()
-        // What is still on its way comes out first.
-        if (!Thread.currentThread().isInterrupted) Thread.sleep(BUFFER_MS.toLong())
+        try {
+            // What is still on its way comes out first.
+            Thread.sleep(BUFFER_MS.toLong())
+        } catch (_: InterruptedException) {
+            // Something else is to be played.
+        }
         track.release()
         say(PlaybackState.STATE_PAUSED, canSeek = true)
         Log.i(TAG, "done")
