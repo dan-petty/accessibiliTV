@@ -191,18 +191,18 @@ def start_player(parts, *more):
     tv(f"am start -n {PLAYER}/.PlayerActivity --es play {parts} {' '.join(more)}")
 
 
-def play(name, parts, tries=2):
+def play(name, parts, *more, tries=2):
     """Plays something and returns what came out. When some of it was not measured, it plays it once more."""
     seconds = sum(float(part.split(":")[1]) for part in parts.split(","))
     recorder = Recorder()
-    start_player(parts)
+    start_player(parts, *more)
     recorder.run(seconds + 3)
     take = recorder.take(name)
     if take.is_whole(seconds):
         return take
     say(f"  {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured instead of {seconds:.0f}, see report-{name}.txt")
     save_text(f"report-{name}", recorder.report)
-    return play(name, parts, tries - 1) if tries > 1 else take
+    return play(name, parts, *more, tries=tries - 1) if tries > 1 else take
 
 
 def volume():
@@ -244,12 +244,12 @@ def processor_time(pid):
     return (int(fields[11]) + int(fields[12])) / 100 if len(fields) > 12 else 0
 
 
-def bang(name, kind="tone", begin=0):
+def bang(name, kind="tone", begin=0, *more):
     """
     Eight seconds of speech, two of something loud, and speech again. The guard learns what it hears twice, so [begin] makes it
     new. The last seconds before the loud sound are equally loud when it is 0, 1 or 10.
     """
-    take = play(f"{name}, {kind}", f"speech:8:{SPEECH}:{begin},{kind}:2:{LOUD},speech:6:{SPEECH}")
+    take = play(f"{name}, {kind}", f"speech:8:{SPEECH}:{begin},{kind}:2:{LOUD},speech:6:{SPEECH}", *more)
     speech = take.level(4, 7.8)
     say(
         f"  {name}, {kind}: speech {speech:.1f} dB, loudest moment {take.loudest(4, 7.8) - speech:+.1f}. "
@@ -348,6 +348,21 @@ def with_protection(plain):
     check("loudDb" in tv(f"run-as {APP} cat files/loud.json"), "the loud moment is in the list")
     for file in ("guard.json", "loud.json", "keeper.json", "owed.json"):
         say(f"  {file}: {tv(f'run-as {APP} cat files/{file}').strip()}")
+    return held
+
+
+def surround_sound(stereo):
+    """
+    A film with six channels, and its voices in the one in the middle. Android mixes that down to the two speakers of this TV.
+    Until version 12, it halves it on the way.
+    """
+    take = bang("six channels", "tone", 10, "--ez surround true")
+    halves = int(tv("getprop ro.build.version.sdk")) < 32
+    lower = take.level(4, 7.8) - stereo.level(4, 7.8)
+    say(f"  speech from six channels compared with two: {lower:+.1f} dB")
+    check(abs(lower - (-6 if halves else 0)) < 1, f"this version of Android {'halves' if halves else 'does not halve'} surround sound")
+    check(("isHalved=true" in tv("logcat -d -s Guard")) == halves, "the guard knows that")
+    check(rises(take) < 4, "a loud sound is held down as far as in other films")
 
 
 def lower_volume(step):
@@ -614,7 +629,7 @@ def keep_log(name):
     lines = [line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line)]
     save_text(name, "\n".join(lines))
     # The rows below such a line begin with a tab, and say where it happened.
-    wrong = [line for line in lines if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| E AndroidRuntime: Process: com\.danielpetty", line)]
+    wrong = [line for line in lines if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| W Guard *: .* failed: | E AndroidRuntime: Process: com\.danielpetty", line)]
     check(not wrong, "\n    ".join(["nothing goes wrong inside the app", *wrong[:6]]))
 
 
@@ -632,8 +647,9 @@ def by_itself(app, highest):
     check(plain and all(rises(take) > 15 for take in plain.values()), "the loud sounds stand out")
 
     trial("Setting the TV up", set_up, app)
-    if plain:
-        trial("With protection", with_protection, plain)
+    held = plain and trial("With protection", with_protection, plain)
+    if held:
+        trial("Surround sound", surround_sound, held["tone"])
     trial("Questions to Android", questions)
     trial("Advertisement", advertisement)
     trial("A sound that comes again", comes_again)

@@ -32,7 +32,8 @@ import kotlin.random.Random
  * Each part has a kind, a length in seconds, a level in dB relative to full scale and, if it does not begin at the start of
  * the sound, the second at which it does. During a part whose kind starts with "ad-", nobody may wind forward, as in real
  * apps during advertisements. With "--ez private true" the app keeps its sound to itself. With "--ez hurried true" it asks
- * for the shortcut that games use, which leads past all sound effects.
+ * for the shortcut that games use, which leads past all sound effects. With "--ez surround true" it has six channels, and
+ * everything comes from the one in the middle, like the voices in films.
  */
 class PlayerActivity : Activity() {
     private val session by lazy { MediaSession(this, "player").apply { isActive = true } }
@@ -69,10 +70,14 @@ class PlayerActivity : Activity() {
         val parts = intent.getStringExtra("play")?.split(',')?.map(::Part) ?: return
         val capture = if (intent.getBooleanExtra("private", false)) AudioAttributes.ALLOW_CAPTURE_BY_NONE else AudioAttributes.ALLOW_CAPTURE_BY_ALL
         val hurried = intent.getBooleanExtra("hurried", false)
-        player = thread(name = "player") { play(parts, capture, hurried) }
+        val speakers = if (intent.getBooleanExtra("surround", false)) AudioFormat.CHANNEL_OUT_5POINT1 else AudioFormat.CHANNEL_OUT_STEREO
+        player = thread(name = "player") { play(parts, capture, hurried, speakers) }
     }
 
-    private fun play(parts: List<Part>, capture: Int, hurried: Boolean) {
+    private fun play(parts: List<Part>, capture: Int, hurried: Boolean, speakers: Int) {
+        val channels = speakers.countOneBits()
+        // One channel has to carry as much as two together.
+        val (used, louder) = if (channels == 2) listOf(0, 1) to 1.0 else listOf(MIDDLE) to sqrt(2.0)
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -85,11 +90,11 @@ class PlayerActivity : Activity() {
                 AudioFormat.Builder()
                     // Only sound that the TV need not convert may take the shortcut.
                     .setSampleRate(if (hurried) AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) else RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .setChannelMask(speakers)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build(),
             )
-            .setBufferSizeInBytes(BUFFER_MS * RATE / 1000 * 4)
+            .setBufferSizeInBytes(BUFFER_MS * RATE / 1000 * 2 * channels)
             .setPerformanceMode(if (hurried) AudioTrack.PERFORMANCE_MODE_LOW_LATENCY else AudioTrack.PERFORMANCE_MODE_NONE)
             .build()
         track.play()
@@ -98,15 +103,14 @@ class PlayerActivity : Activity() {
             say(PlaybackState.STATE_PLAYING, canSeek = !part.isAd)
             runOnUiThread { screen.text = part.kind }
             val sound = soundOf(part.kind)
-            val gain = 10.0.pow(part.levelDb / 20)
+            val gain = 10.0.pow(part.levelDb / 20) * louder
             val from = (part.from * RATE).toInt()
-            val block = ShortArray(2 * BLOCK)
+            val block = ShortArray(channels * BLOCK)
             for (start in 0 until (part.seconds * RATE).toInt() step BLOCK) {
                 if (Thread.currentThread().isInterrupted) break
                 for (i in 0 until BLOCK) {
                     val sample = (gain * sound(from + start + i) * FULL_SCALE).toInt().coerceIn(-FULL_SCALE, FULL_SCALE).toShort()
-                    block[2 * i] = sample
-                    block[2 * i + 1] = sample
+                    for (channel in used) block[channels * i + channel] = sample
                 }
                 track.write(block, 0, block.size)
             }
@@ -176,6 +180,9 @@ class PlayerActivity : Activity() {
         const val RATE = 48_000
         const val BLOCK = 480
         const val BUFFER_MS = 200
+
+        /** Android's order is left, right, middle, bass, back left, back right. */
+        const val MIDDLE = 2
         const val FULL_SCALE = 32_767
         const val WAV_HEADER = 44
     }
