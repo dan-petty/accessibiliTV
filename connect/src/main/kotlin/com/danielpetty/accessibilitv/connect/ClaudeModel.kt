@@ -38,8 +38,15 @@ import java.net.SocketTimeoutException
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** How long an answer may take, and how much thought goes into it. Quick answers are for work that has a deadline of a second or two. */
-enum class Care { QUICK, NORMAL }
+/** How long an answer may take, and how much thought goes into it. */
+enum class Care {
+    /** For work that has a deadline of a second or two. */
+    QUICK,
+
+    /** The same with time to wait, because a server at home first has to load the model. */
+    UNHURRIED,
+    NORMAL,
+}
 
 /**
  * Claude, through Anthropic's own SDK.
@@ -56,7 +63,7 @@ class ClaudeModel(
     patience: Duration = Duration.ofSeconds(if (care == Care.QUICK) 10 else 60),
 ) : AssistantModel {
     private val apiKey = apiKey.trim()
-    private val model = model.trim().ifEmpty { if (care == Care.QUICK) QUICK_MODEL else DEFAULT_MODEL }
+    private val model = model.trim().ifEmpty { if (care == Care.NORMAL) DEFAULT_MODEL else QUICK_MODEL }
     private val waitsBetweenAttempts = if (care == Care.QUICK) emptyList() else listOf(1.seconds, 3.seconds)
     private val client = AnthropicOkHttpClient.builder()
         .apiKey(this.apiKey)
@@ -110,7 +117,7 @@ class ClaudeModel(
     }
 
     private fun newRequest(instructions: String, format: JsonObject?): MessageCreateParams.Builder {
-        val output = BetaOutputConfig.builder().effort(if (care == Care.QUICK) BetaOutputConfig.Effort.LOW else BetaOutputConfig.Effort.MEDIUM)
+        val output = BetaOutputConfig.builder().effort(if (care == Care.NORMAL) BetaOutputConfig.Effort.MEDIUM else BetaOutputConfig.Effort.LOW)
         if (format != null) {
             val schema = BetaJsonOutputFormat.Schema.builder().putAllAdditionalProperties(format.toClaude()).build()
             output.format(BetaJsonOutputFormat.builder().schema(schema).build())

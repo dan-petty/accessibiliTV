@@ -52,7 +52,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
             SET_PROTECTION,
-            "Changes how firmly sudden loud sounds are held down in every app. Use null for anything the person did not ask about. $OWN_RULE",
+            "Changes how firmly sudden loud sounds are held down in every app. Leave out, or set to null, whatever the person did not ask about. $OWN_RULE",
             strictObject {
                 field("switch_on", "boolean", "true switches the protection on when it is off. Only the person can switch it off, on the page \"Protection\".", optional = true)
                 choice("strength", STRENGTHS, "gentle keeps most of the drama, standard suits most people, strong keeps everything close to speech level", optional = true)
@@ -64,7 +64,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
             SET_ADS,
             "Changes what happens to sound recognised as an advertisement, in one app or in all of them. $OWN_RULE",
             strictObject {
-                field("app", "string", "Name of the app as the person said it, or null for all apps", optional = true)
+                field("app", "string", "Name of the app as the person said it. Left out or null, it means all apps.", optional = true)
                 choice("action", AD_ACTIONS, "leave does nothing special, soften turns advertisements down, mute silences them", optional = true)
                 field("soften_db", "integer", "How far soften turns advertisements down, 0 to ${MAX_REDUCTION_DB.toInt()} dB. 10 sounds about half as loud.", optional = true)
             },
@@ -83,8 +83,8 @@ class SettingsTools(private val apps: List<KnownApp>) {
             "Turns everything down during part of the day.",
             strictObject {
                 field("enabled", "boolean", "Whether quiet hours are in use")
-                field("start", "string", "Start time as HH:MM on a 24 hour clock, or null to keep it", optional = true)
-                field("end", "string", "End time as HH:MM on a 24 hour clock, or null to keep it", optional = true)
+                field("start", "string", "Start time as HH:MM on a 24 hour clock. Left out or null, it stays as it is.", optional = true)
+                field("end", "string", "End time as HH:MM on a 24 hour clock. Left out or null, it stays as it is.", optional = true)
                 field("soften_db", "integer", "How far to turn everything down, 0 to ${MAX_REDUCTION_DB.toInt()} dB. 4 is modest.", optional = true)
             },
         ),

@@ -60,7 +60,9 @@ jobs:
         run: java "$TV" subtitles shown.txt "$SPEECH"
       - name: Names of sounds
         if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
-        run: java "$TV" sounds shown.txt "$SPEECH"
+        run: |
+          java "$TV" sounds shown.txt "$SPEECH"
+          docker stats --no-stream
       - name: Add a language model
         if: ${{ !cancelled() && steps.start.conclusion == 'success' }}
         run: |

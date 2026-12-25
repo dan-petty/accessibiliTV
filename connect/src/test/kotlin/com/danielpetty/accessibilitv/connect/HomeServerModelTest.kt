@@ -87,6 +87,8 @@ class HomeServerModelTest {
 
     private fun nextRequest(): JsonObject = json(server.takeRequest().body!!.utf8())
 
+    private fun JsonObject.text(name: String): String = getValue(name).jsonPrimitive.content
+
     private fun JsonObject.messages(): List<JsonObject> = getValue("messages").jsonArray.map { it.jsonObject }
 
     private fun JsonObject.calls(): List<JsonObject> =
@@ -99,11 +101,9 @@ class HomeServerModelTest {
     private suspend fun troubleOf(model: HomeServerModel): Trouble = assertFailsWith<AssistantUnavailable> { model.hear() }.trouble
 
     @Test
-    fun `a wish goes out with the instructions and strict functions`() = runTest {
-        server.enqueue(says("Done."))
-        val turn = homeModel(token = " secret\n").startConversation("You adjust a TV.", listOf(softenAds)).say("Softer adverts, please.")
-        assertEquals(AssistantTurn("Done.", emptyList(), TurnEnd.DONE), turn)
-
+    fun `a wish goes out with the instructions and the functions`() = runTest {
+        server.enqueue(calls(""""{\"soften_db\": 6}""""))
+        homeModel(token = " secret\n").startConversation("You adjust a TV.", listOf(softenAds)).say("Softer adverts, please.")
         val request = server.takeRequest()
         assertEquals("/v1/chat/completions", request.target)
         assertEquals("Bearer secret", request.headers["Authorization"])
@@ -121,8 +121,12 @@ class HomeServerModelTest {
                     "function": {
                       "name": "soften_advertisements",
                       "description": "Turns advertisements down.",
-                      "parameters": ${softenAds.inputSchema},
-                      "strict": true
+                      "parameters": {
+                        "type": "object",
+                        "properties": {"soften_db": {"type": "integer", "description": "How much, in dB. From 0 to 40."}},
+                        "required": [],
+                        "additionalProperties": false
+                      }
                     }
                   }]
                 }
@@ -130,6 +134,71 @@ class HomeServerModelTest {
             ),
             json(request.body!!.utf8()),
         )
+    }
+
+    @Test
+    fun `small models are shown each choice, and that they may leave things out`() = runTest {
+        server.enqueue(calls(""""{\"enabled\": true}"""", function = SettingsTools.SET_SUBTITLES))
+        homeModel().startConversation("", SettingsTools(emptyList()).specs).say("Subtitles, please.")
+        val functions = nextRequest().getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject }
+        assertEquals(SettingsTools(emptyList()).specs.map { it.name to it.description }, functions.map { it.text("name") to it.text("description") })
+        for (function in functions) {
+            val parameters = function.getValue("parameters").jsonObject
+            for ((name, field) in parameters.getValue("properties").jsonObject) {
+                assertContains(listOf("string", "integer", "boolean"), field.jsonObject.text("type"), "$name in $function")
+                assertEquals(setOf("type", "description"), field.jsonObject.keys - "enum")
+            }
+        }
+        val parameters = functions.associate { it.text("name") to it.getValue("parameters").jsonObject }
+        fun needed(function: String) = parameters.getValue(function).getValue("required").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("enabled"), needed(SettingsTools.SET_QUIET_HOURS))
+        assertEquals(listOf("app"), needed(SettingsTools.SET_APP))
+        val strength = parameters.getValue(SettingsTools.SET_APP).getValue("properties").jsonObject.getValue("strength").jsonObject
+        assertEquals("""["gentle","standard","strong"]""", strength.getValue("enum").toString())
+    }
+
+    @Test
+    fun `a model that says it is done without calling anything is asked once more`() = runTest {
+        server.enqueue(says("The adverts are silent now."))
+        server.enqueue(calls(""""{\"action\": \"mute\"}"""", function = SettingsTools.SET_ADS))
+        server.enqueue(says("The adverts are silent now."))
+        val outcome = Supervisor(homeModel(), emptyList()).fulfil("No adverts, please.", Settings())
+        assertEquals(AdAction.MUTE, outcome.changes.single().applyTo(Settings()).ads.action)
+        nextRequest()
+        val reminder = nextRequest().messages().takeLast(2)
+        assertEquals(listOf("assistant", "user"), reminder.map { it.text("role") })
+        assertContains(reminder.last().text("content"), "nothing has been changed")
+    }
+
+    @Test
+    fun `nobody hears what a model said before it was reminded`() = runTest {
+        server.enqueue(says("The protection is off now."))
+        server.enqueue(says("Only you can switch the protection off."))
+        val outcome = Supervisor(homeModel(), emptyList()).fulfil("Switch the protection off.", Settings())
+        assertEquals("Only you can switch the protection off.", outcome.reply)
+        assertEquals(0, outcome.changes.size)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `quick work is done without thinking first, where the server lets us say so`() = runTest {
+        val quick = HomeServerModel(HomeNetwork("127.0.0.1"), server.port, "", "small-model", Care.QUICK)
+        server.enqueue(says("""{"soften_db": 6}"""))
+        quick.answerAsJson("", "?", softenAds.inputSchema)
+        assertEquals("none", nextRequest().text("reasoning_effort"))
+
+        fun effort() = (nextRequest()["reasoning_effort"] as? JsonPrimitive)?.content
+        repeat(2) { server.enqueue(MockResponse(code = 500)) }
+        assertFailsWith<AssistantUnavailable> { quick.answerAsJson("", "?", softenAds.inputSchema) }
+        assertEquals(listOf("none", null), List(2) { effort() })
+        server.enqueue(MockResponse(code = 400, body = """{"error": "'none' is not one of low, medium, high"}"""))
+        repeat(2) { server.enqueue(says("""{"soften_db": 6}""")) }
+        repeat(2) { assertEquals(json("""{"soften_db": 6}"""), quick.answerAsJson("", "?", softenAds.inputSchema)) }
+        assertEquals(listOf("none", null, null), List(3) { effort() }, "only what was the reason for a failure is remembered")
+
+        server.enqueue(says("Hello."))
+        homeModel().hear()
+        assertNull(nextRequest()["reasoning_effort"], "a wish may take a moment")
     }
 
     @Test

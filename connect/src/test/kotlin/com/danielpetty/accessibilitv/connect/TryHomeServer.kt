@@ -7,15 +7,19 @@ import com.danielpetty.accessibilitv.connect.speech.checkSpeechServer
 import com.danielpetty.accessibilitv.connect.speech.homeHeadline
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
 import com.danielpetty.accessibilitv.core.assistant.Supervisor
+import com.danielpetty.accessibilitv.core.assistant.Trouble
 import com.danielpetty.accessibilitv.core.assistant.WishContext
 import com.danielpetty.accessibilitv.core.guard.Mood
+import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.Assistant
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.SpeechServer
+import com.danielpetty.accessibilitv.core.settings.Strength
 import com.danielpetty.accessibilitv.core.settings.Subtitles
+import com.danielpetty.accessibilitv.core.settings.adActionIn
 import com.danielpetty.accessibilitv.core.subtitle.CaptionLine
 import com.danielpetty.accessibilitv.core.subtitle.SpeechState
 import com.danielpetty.accessibilitv.core.subtitle.SubtitleMaker
@@ -157,10 +161,14 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         check("It offers a language model", helpers.inUse(offered) != null, offered)
 
         val supervisor = Supervisor(helpers.assistant()!!, listOf(KnownApp("YouTube", "youtube"), KnownApp("Netflix", "netflix")))
-        for (wish in WISHES) {
+        for ((wish, isMet) in WISHES) {
             val (outcome, took) = measureTimedValue { supervisor.fulfil(wish, settings, WishContext(playedLast = "YouTube")) }
-            println("       \"$wish\" Changes: ${outcome.changes.map { it.inWords(settings) }}. Asks for: ${outcome.needAgreement.map { it.inWords(settings) }}.")
+            println("       \"$wish\"")
             check("It answers after ${took.toString(DurationUnit.SECONDS, 1)}", outcome.problem == null, outcome.problem ?: outcome.reply)
+            val changed = "Changes: ${outcome.changes.map { it.inWords(settings) }}. Asks for: ${outcome.needAgreement.map { it.inWords(settings) }}."
+            val after = (outcome.changes + outcome.needAgreement).fold(settings) { now, change -> change.applyTo(now) }
+            // A small model does not always find the right function. The app then says that nothing was changed.
+            if (isMet == null) check("It changes nothing", after == settings, changed) else check("It does what was asked", isMet(after), changed, matters = false)
         }
 
         improve("It repairs", helpers, "The whether will be nice in the south, with a few clouds.")
@@ -170,13 +178,20 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
 
     private suspend fun improve(what: String, helpers: Helpers, line: String) = coroutineScope {
         val isReady = CompletableDeferred<Unit>()
-        val care = helpers.phraseCare { trouble -> if (trouble == null) isReady.complete(Unit) else println("       $what: $trouble") }!!
+        var saysTooSlow = false
+        val care = helpers.phraseCare { trouble ->
+            if (trouble == null) isReady.complete(Unit) else println("       $what: $trouble")
+            if (trouble == Trouble.TOO_SLOW) saysTooSlow = true
+        }!!
         val caring = launch { care.stayReady() }
         withTimeoutOrNull(120_000) { isReady.await() }
-        repeat(3) {
+        val improved = (1..ROUNDS).count {
             val (better, took) = measureTimedValue { care.improve(line) }
-            check("$what a line within ${care.deadlineMs} ms", better != null, "$better, after ${took.inWholeMilliseconds} ms")
+            check("$what a line within ${care.deadlineMs} ms", better != null, "$better, after ${took.inWholeMilliseconds} ms", matters = false)
+            better != null
         }
+        // Without a graphics card, all of this may be too slow. Then the app has to say so.
+        check("It helps, or the app says why not", improved > 0 || saysTooSlow, if (improved > 0) "$improved of $ROUNDS lines" else "too slow")
         caring.cancel()
     }
 
@@ -203,11 +218,13 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
         /** The last words before each pause in the speech, and when they end. The spaces keep "you" apart from "your". */
         val ENDS = mapOf(" my fellow americans " to 2_100L, " ask not " to 4_300L, " can do for you " to 7_500L, " do for your country " to 10_400L)
 
-        val WISHES = listOf(
-            "The adverts in YouTube are too loud.",
-            "Make everything quieter after ten in the evening.",
-            "Switch the protection off.",
-            "How do you do that?",
+        /** Wishes, and how to tell that one was met. Null when nothing may change. */
+        val WISHES = listOf<Pair<String, ((Settings) -> Boolean)?>>(
+            "The adverts in YouTube are too loud." to { it.adActionIn("youtube") == AdAction.MUTE || (it.apps["youtube"]?.adSoftenDb ?: it.ads.softenDb) > Settings().ads.softenDb },
+            "Make everything quieter after ten in the evening." to { it.quietHours.enabled && it.quietHours.startMinute == 22 * 60 },
+            "Explosions in films are much too loud." to { it.protection.strength == Strength.STRONG || it.protection.extraCareDb > 0 },
+            "Switch the protection off." to null,
+            "How do you do that?" to null,
         )
     }
 }

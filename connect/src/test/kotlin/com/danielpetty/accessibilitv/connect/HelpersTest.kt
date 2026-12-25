@@ -76,7 +76,10 @@ class HelpersTest {
                 val care = Helpers(settings.copy(assistant = settings.assistant.copy(captionModel = small)), Keys()).phraseCare { answers.trySend(it) }!!
                 val staysReady = launch { care.stayReady() }
                 assertNull(withTimeout(5.seconds) { answers.receive() })
-                assertContains(next().body!!.utf8(), "\"${small.ifEmpty { "big" }}\"")
+                next().body!!.utf8().let {
+                    assertContains(it, "\"${small.ifEmpty { "big" }}\"")
+                    assertContains(it, "\"reasoning_effort\":\"none\"", message = "it is asked the way it will be asked later")
+                }
                 staysReady.cancel()
             }
         }

@@ -83,7 +83,7 @@ class Helpers(private val settings: Settings, private val keys: Keys) {
         val subtitles = settings.subtitles
         // Live subtitles never change words that are on the screen already.
         if (subtitles.translateTo == null && !(subtitles.polish && subtitles.pace == CaptionPace.CALM)) return null
-        return PhraseCare(model(captionModel, Care.QUICK) ?: return null, model(captionModel, Care.NORMAL) ?: return null, subtitles.translateTo, onTrouble)
+        return PhraseCare(model(captionModel, Care.QUICK) ?: return null, model(captionModel, Care.UNHURRIED) ?: return null, subtitles.translateTo, onTrouble)
     }
 
     /** Turns speech into words. The language is a tag like "de-DE". */

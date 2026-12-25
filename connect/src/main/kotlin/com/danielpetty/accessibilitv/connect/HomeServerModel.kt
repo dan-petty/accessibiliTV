@@ -37,12 +37,15 @@ import kotlin.coroutines.resumeWithException
  * A language model on a computer in the home, through the chat format that Ollama, llama.cpp, LM Studio, LocalAI and
  * vLLM share. The token may be blank. Without a model name, the first model that the server offers is asked.
  *
- * [Care] only decides how long to wait here. Quick work needs a model that does not think for long and that the server
- * has already loaded, because Ollama stops loading when the question is given up. A question with [Care.NORMAL] loads it.
+ * Without [Care.NORMAL], the model is told not to think first. With [Care.QUICK], nobody waits for long either. The server must
+ * have loaded it by then, because Ollama stops loading when the question is given up.
  *
- * Small models now and then write a call with arguments that are not valid JSON. Such a call is not handed out, so
- * nothing can come of it. The model hears about the mistake with the next results. An answer in which no call was
- * readable therefore still ends with [TurnEnd.WANTS_TOOLS], and returning no results lets the model correct itself.
+ * Small models need some help with functions:
+ * - Now and then they write a call with arguments that are not valid JSON. Such a call is not handed out, so nothing can
+ *   come of it. The model hears about the mistake with the next results. An answer in which no call was readable therefore
+ *   still ends with [TurnEnd.WANTS_TOOLS], and returning no results lets the model correct itself.
+ * - They like to plan a call, forget to make it, and say that it is done. So a model that has called nothing is asked once
+ *   more before anybody hears what it says.
  */
 class HomeServerModel(
     private val home: HomeNetwork,
@@ -61,13 +64,20 @@ class HomeServerModel(
     private val choosingModel = Mutex()
     private var chosenModel = model.trim()
 
+    /** Some servers refuse a question that says so, for example older versions of vLLM. */
+    @Volatile
+    private var maySayNotToThink = care != Care.NORMAL
+
     override fun startConversation(instructions: String, tools: List<ToolSpec>): AssistantModel.Conversation =
         object : AssistantModel.Conversation {
             private val functions = JsonArray(tools.map { it.toFunction() })
             private val messages = mutableListOf(message("system", instructions))
             private var lastCalls = emptyList<ChatCall>()
 
-            override suspend fun say(text: String): AssistantTurn = ask(listOf(message("user", text)))
+            override suspend fun say(text: String): AssistantTurn {
+                val turn = ask(listOf(message("user", text)))
+                return if (functions.isEmpty() || turn.end != TurnEnd.DONE) turn else ask(listOf(message("user", NOTHING_CALLED)))
+            }
 
             override suspend fun returnResults(results: List<ToolResult>): AssistantTurn {
                 val mistakes = lastCalls.filter { it.input == null }.map { ToolResult(it.id, UNREADABLE_CALL, isError = true) }
@@ -126,7 +136,14 @@ class HomeServerModel(
             put("messages", JsonArray(messages))
             details()
         }
-        return exchange("/v1/chat/completions", question.toString().toRequestBody(JSON)).toAnswer(messages.size)
+        suspend fun ask(question: JsonObject) = exchange("/v1/chat/completions", question.toString().toRequestBody(JSON)).toAnswer(messages.size)
+        if (!maySayNotToThink) return ask(question)
+        return try {
+            ask(JsonObject(question + ("reasoning_effort" to JsonPrimitive("none"))))
+        } catch (e: AssistantUnavailable) {
+            if (e.trouble != Trouble.REQUEST_REFUSED) throw e
+            ask(question).also { maySayNotToThink = false }
+        }
     }
 
     private suspend fun chooseModel(): String = choosingModel.withLock {
@@ -156,6 +173,8 @@ class HomeServerModel(
 
     private companion object {
         const val UNREADABLE_CALL = "The arguments were not a valid JSON object, so nothing was done. Call the function again."
+        const val NOTHING_CALLED = "You have not called any function, so nothing has been changed. If the wish asks for a change, call the function now. " +
+            "If it does not, answer once more in the language of the wish, and do not say that anything is different now."
         val JSON = "application/json".toMediaType()
     }
 }
@@ -235,9 +254,23 @@ private fun ToolSpec.toFunction(): JsonObject = buildJsonObject {
     putJsonObject("function") {
         put("name", name)
         put("description", description)
-        put("parameters", inputSchema)
-        put("strict", true)
+        put("parameters", inputSchema.inPlainForm())
     }
+}
+
+/**
+ * The same schema, but a field that may be null is one that may be left out. Many chat templates only show the model a
+ * single type and the choices right next to it. A model that does not see what it can choose from, or that a field is
+ * optional, makes something up.
+ */
+private fun JsonObject.inPlainForm(): JsonObject {
+    val optional = mutableSetOf<String>()
+    val properties = (this["properties"] as? JsonObject).orEmpty().mapValues { (name, field) ->
+        val kinds = (field as JsonObject)["anyOf"] as? JsonArray ?: (field["type"] as? JsonArray)?.map { JsonObject(mapOf("type" to it)) }
+        val kind = kinds?.filterIsInstance<JsonObject>()?.singleOrNull { it.string("type") != "null" }
+        if (kind == null) field else JsonObject(field - "anyOf" + kind).also { optional += name }
+    }
+    return JsonObject(this + mapOf("properties" to JsonObject(properties), "required" to JsonArray((properties.keys - optional).map(::JsonPrimitive))))
 }
 
 private fun ToolResult.toMessage(): JsonObject = buildJsonObject {
