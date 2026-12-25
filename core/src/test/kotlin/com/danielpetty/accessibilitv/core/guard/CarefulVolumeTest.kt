@@ -15,7 +15,8 @@ class CarefulVolumeTest {
         var inUse = "TV"
         override var output = "TV"
         var saysSo = true
-        override val isMoving get() = saysSo && output != inUse
+        var questions = 0
+        override val isMoving get() = (saysSo && output != inUse).also { questions++ }
         override val step get() = if (muted) 0 else steps.getValue(inUse)
         override fun dbOf(step: Int) = (step - 15) * 2.0
         override fun dbAnyway(step: Int) = 0.0
@@ -105,6 +106,21 @@ class CarefulVolumeTest {
     }
 
     @Test
+    fun `whoever turns the TV down finds it like that also when the name of the headphones comes before their step`() {
+        lookOften()
+        android.steps["TV"] = 3
+        look()
+        android.output = "Headphones"
+        android.saysSo = false
+        look()
+        android.moveTo("Headphones")
+        lookOften()
+        volume.quietly { android.moveTo("TV") }
+        lookOften()
+        assertEquals(3, android.step)
+    }
+
+    @Test
     fun `whoever turns the TV down just before sound leaves it has not turned the headphones down`() {
         android.moveTo("Headphones")
         lookOften()
@@ -122,6 +138,20 @@ class CarefulVolumeTest {
         volume.quietly { android.moveTo("Headphones") }
         lookOften()
         assertEquals(4, android.step)
+    }
+
+    @Test
+    fun `whoever presses a key on headphones before Android names them has not turned the TV down`() {
+        look()
+        android.inUse = "Headphones"
+        look()
+        android.steps["Headphones"] = 5
+        look()
+        android.output = "Headphones"
+        lookOften()
+        volume.quietly { android.moveTo("TV") }
+        lookOften()
+        assertEquals(mapOf("TV" to 10, "Headphones" to 0), android.steps)
     }
 
     @Test
@@ -168,6 +198,17 @@ class CarefulVolumeTest {
         volume.quietly { android.moveTo("Headphones") }
         for (atMs in 550L..1_000L step 50) volume.look(android.output, atMs)
         assertTrue(android.step in 1..4, "the headphones are at ${android.step}, but were at 4")
+    }
+
+    @Test
+    fun `Android is only asked whether sound moves when something has changed`() {
+        lookOften()
+        val before = android.questions
+        lookOften()
+        assertEquals(before, android.questions)
+        android.steps["TV"] = 7
+        lookOften()
+        assertTrue(android.questions in before + 1..before + 7)
     }
 
     @Test
@@ -287,6 +328,85 @@ class CarefulVolumeTest {
             }
             assertEquals(1, android.step)
         }
+    }
+
+    /** They have to wait for a quarter of a second, until it is certain that this 0 is their own. */
+    @Test
+    fun `whoever sets the volume of headphones before their step has come back never gets more than that`() {
+        for (wasSilenced in listOf(false, true)) for (isNameLate in listOf(false, true)) {
+            android.moveTo("Headphones")
+            lookOften()
+            android.set(8)
+            lookOften()
+            if (!wasSilenced) android.moveTo("TV")
+            lookOften()
+            // Either their own step goes away, or they connect while everything is muted.
+            volume.quietly { android.moveTo(if (wasSilenced) "TV" else "Headphones") }
+            if (wasSilenced) lookOften()
+            android.inUse = "Headphones"
+            if (!isNameLate) android.output = "Headphones"
+            assertEquals(0, look())
+            android.set(2)
+            assertEquals(2, look())
+            android.output = "Headphones"
+            android.muted = true
+            assertEquals(0, look())
+            lookOften()
+            assertEquals(2, android.steps["Headphones"], "silenced: $wasSilenced, name late: $isNameLate")
+            assertFalse(android.muted, "what the guard has silenced always comes back")
+        }
+    }
+
+    @Test
+    fun `a louder step is no reason to give back more, because it may belong to another output`() {
+        android.moveTo("Headphones")
+        lookOften()
+        volume.quietly { android.moveTo("TV") }
+        lookOften()
+        android.moveTo("Headphones")
+        look()
+        // For a moment they are gone, and Android does not say so.
+        android.saysSo = false
+        android.inUse = "TV"
+        assertEquals(10, look())
+        android.inUse = "Headphones"
+        lookOften()
+        assertEquals(4, android.step)
+    }
+
+    @Test
+    fun `a step that comes before the name of its output says nothing about the next one`() {
+        android.steps["Soundbar"] = 8
+        for (output in listOf("Soundbar", "Headphones", "TV")) {
+            android.moveTo(output)
+            lookOften()
+        }
+        for (areNamed in listOf(false, true)) {
+            android.inUse = "Headphones"
+            assertEquals(4, look())
+            if (areNamed) android.output = "Headphones" else android.moveTo("TV")
+            look()
+            volume.quietly { android.moveTo("Soundbar") }
+            lookOften()
+            assertEquals(8, android.step, "headphones that Android has named: $areNamed")
+            android.moveTo("TV")
+            lookOften()
+            assertEquals(10, android.step)
+        }
+    }
+
+    @Test
+    fun `whoever has ended the silence can mute the next output at once`() {
+        look()
+        volume.quietly { android.moveTo("Headphones") }
+        look()
+        android.set(2)
+        look()
+        android.steps["Soundbar"] = 8
+        android.moveTo("Soundbar")
+        android.muted = true
+        lookOften()
+        assertTrue(android.muted)
     }
 
     /** The remote only goes up from 0, step by step. But a voice assistant sets the step that somebody names. */

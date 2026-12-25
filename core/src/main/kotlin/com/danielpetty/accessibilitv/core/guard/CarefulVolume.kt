@@ -81,6 +81,9 @@ class CarefulVolume(
     /** The steps that were seen since then, too short to be certain. */
     private val passing = mutableListOf<Int>()
 
+    /** The last step that was seen while the name of its output was not known yet. */
+    private var early: Int? = null
+
     /** Sound was seen moving. Until then, a step that has not changed says nothing. */
     private var movesUntilMs = 0L
 
@@ -98,6 +101,8 @@ class CarefulVolume(
             leave(media.step)
             this.output = output
             sinceMs = nowMs
+            early?.let(::oweAtMost)
+            early = null
         }
         see(media.step)
         // Every output shows 0 while sound is muted. So whatever was known before, that alone says nothing.
@@ -110,23 +115,32 @@ class CarefulVolume(
 
     /** Sound has moved to another output, and Android shows the step [next] now. */
     private fun leave(next: Int) {
-        // Somebody may have turned the old one down just before. The step of the new one may have come before its name.
+        // Somebody may have turned the old one down just before.
         val before = known[output] ?: 0
-        passing.lastOrNull { it in 1 until before && it != next }?.let { known[output] = it }
+        passing.lastOrNull { it in 1 until before }?.let { known[output] = it }
         passing.clear()
         // This may still be the step of the old one.
         if (next == step) movesUntilMs = nowMs + CERTAIN_MS
     }
 
     private fun see(now: Int) {
-        if (now != step) {
+        val isNew = now != step
+        if (isNew) {
             step = now
             sinceMs = nowMs
-            passing += now
         }
-        if (!hasStayed || known[output] == now && passing.isEmpty()) return
-        // On a slow TV, the name can take even longer.
-        if (hasMoved()) sinceMs = nowMs else know(now)
+        // Asking Android where sound goes takes a moment, and this happens all the time.
+        if (!isNew && known[output] == now && passing.isEmpty()) return
+        if (hasMoved()) {
+            if (isNew && now > 0) early = now
+            // On a slow TV, the name can take even longer.
+            if (hasStayed) sinceMs = nowMs
+            return
+        }
+        early = null
+        if (isNew) passing += now
+        if (now > 0) oweAtMost(now)
+        if (hasStayed) know(now)
     }
 
     private fun know(step: Int) {
@@ -191,6 +205,12 @@ class CarefulVolume(
             if (media.step == 0) return
         }
         owe(OwedSound(steps = owed.steps - output))
+    }
+
+    /** Somebody has ended the silence with [step] before anything could be given back here. They may mute it again right after that. */
+    private fun oweAtMost(step: Int) {
+        val before = owed.on(output) ?: return
+        owe(OwedSound(steps = owed.steps + (output to minOf(before, step))))
     }
 
     private fun owe(owed: OwedSound) {
