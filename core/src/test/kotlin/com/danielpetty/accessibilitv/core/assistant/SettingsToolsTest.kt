@@ -130,6 +130,34 @@ class SettingsToolsTest {
     }
 
     @Test
+    fun `a change can say how things are, whoever has changed them since`() {
+        fun asSet(name: String, input: String, settings: Settings): List<String> = when (val outcome = tools.decide(call(name, input), Settings())) {
+            is ToolOutcome.Apply -> outcome.change.asSetIn(settings)
+            is ToolOutcome.AskFirst -> outcome.change.asSetIn(settings)
+            is ToolOutcome.Reject -> error(outcome.reason)
+        }
+        val since = Settings(
+            protection = Protection(enabled = false, strength = Strength.GENTLE, extraCareDb = 1.0, liftQuietSpeechDb = 2.0),
+            ads = AdHandling(AdAction.MUTE),
+            quietHours = QuietHours(enabled = false),
+            apps = mapOf(youtube.packageName to AppRule(softenDb = 5.0)),
+            subtitles = Subtitles(textScale = 1.25, atTop = false, pace = CaptionPace.LIVE, translateTo = "de", describeSounds = true, polish = false),
+        )
+        assertEquals(
+            listOf("Protection: gentle", "Loudness limit: 1 dB below the usual one", "Quiet speech: raised by up to 2 dB while subtitles are on. They are off now"),
+            asSet("set_protection", """{"strength":"strong","extra_care_db":6,"lift_quiet_speech_db":8}""", since),
+        )
+        assertEquals(listOf("Advertisements in every app: muted"), asSet("set_ad_handling", """{"soften_db":14}""", since))
+        assertEquals(listOf("Advertisements in YouTube: muted"), asSet("set_ad_handling", """{"app":"YouTube","soften_db":14}""", since))
+        assertEquals(listOf("Protection in YouTube: gentle", "YouTube: turned down by 5 dB"), asSet("set_app_care", """{"app":"YouTube","strength":"strong","soften_db":9}""", since))
+        assertEquals(listOf("Quiet hours: off"), asSet("set_quiet_hours", """{"enabled":true}""", since))
+        assertEquals(
+            listOf("Subtitles: off", "Subtitle size: 125%", "Subtitles at the bottom", "Subtitles appear word by word", "Subtitles translated to de", "Sounds are described in words", "Misheard words are left alone"),
+            asSet("set_subtitles", """{"enabled":true,"size_percent":150,"position":"top","pace":"calm","translate_to":"es","describe_sounds":false,"fix_mistakes":true}""", since),
+        )
+    }
+
+    @Test
     fun `subtitle wishes never need agreement`() {
         val after = applied(
             "set_subtitles",

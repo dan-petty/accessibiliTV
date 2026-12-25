@@ -127,6 +127,19 @@ class ActiveProtectionTest {
     }
 
     @Test
+    fun `only the parts of a new rule are kept that make a difference`() {
+        val before = Settings(apps = mapOf("films" to AppRule(softenDb = 3.0)))
+        fun kept(rule: AppRule, app: String = player) = before.copy(apps = before.apps + (app to rule)).withoutIdleRules(before).apps[app]
+        val general = AppRule(before.protection.strength, adAction = before.ads.action, adSoftenDb = before.ads.softenDb)
+        assertEquals(null, kept(general))
+        assertEquals(AppRule(softenDb = 3.0), kept(general.copy(softenDb = 3.0), app = "films"), "what was there before stays")
+        assertEquals(AppRule(Strength.STRONG), kept(general.copy(strength = Strength.STRONG)))
+        assertEquals(AppRule(adSoftenDb = 20.0), kept(general.copy(adSoftenDb = 20.0)))
+        val mutedElsewhere = before.copy(ads = before.ads.copy(action = AdAction.MUTE), apps = mapOf(player to general))
+        assertEquals(AppRule(adAction = before.ads.action), mutedElsewhere.withoutIdleRules(before).apps[player], "this one is an exception")
+    }
+
+    @Test
     fun `moving quiet hours is flagged even when they get longer`() {
         val now = Settings(quietHours = QuietHours(enabled = true, startMinute = 21 * 60, endMinute = 7 * 60))
         val moved = now.copy(quietHours = now.quietHours.copy(startMinute = 22 * 60, endMinute = 12 * 60))

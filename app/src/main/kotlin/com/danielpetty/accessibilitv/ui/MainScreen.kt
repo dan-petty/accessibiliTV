@@ -330,7 +330,7 @@ private fun WishPlace(home: Home, onBack: () -> Unit) {
     val state = wish ?: return LaunchedEffect(Unit) { onBack() }
     val atHome = settings.assistant.provider == AssistantProvider.HOME_SERVER
     val trouble = remember(state, guard, isUnsaved) { home.trouble() }
-    WishPage(state, atHome, settings, trouble, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { home.wish(state.wish) })
+    WishPage(state, atHome, settings, trouble, onAgree = home.wishes::agree, onUndo = home.wishes::undo, onRepeat = { home.wish(state.wish, again = true) })
 }
 
 @Composable

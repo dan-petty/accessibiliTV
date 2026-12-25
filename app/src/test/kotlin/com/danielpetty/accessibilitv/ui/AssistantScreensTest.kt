@@ -43,7 +43,7 @@ class AssistantScreensTest : RemoteControl() {
     private val claude = Settings(assistant = Assistant(AssistantProvider.CLAUDE))
     private val models = listOf(OfferedModel("claude-opus-5-6", "Claude Opus 5.6"), OfferedModel("claude-sonnet-5-6", "Claude Sonnet 5.6"), OfferedModel("claude-haiku-5-5", "Claude Haiku 5.5"))
 
-    private fun change(words: String) = SettingsChange({ words }) { it }
+    private fun change(words: String) = SettingsChange({ listOf(words) }) { it }
 
     @Test
     fun `a wish goes to the computer at home, comes back as a setting, and can be taken back`() {

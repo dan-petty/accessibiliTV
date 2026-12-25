@@ -51,6 +51,7 @@ fun WishPage(
     Page("Your wish", pinned = { StatusCard(state.headline(atHome), null) }) {
         item {
             val text = when {
+                state.isBusy && atHome -> "A small computer can need two minutes for this. It goes on when you leave this page."
                 state.isBusy -> "This takes a few seconds, sometimes up to a minute. It goes on when you leave this page."
                 else -> state.reply.ifBlank { if (state.done.isEmpty()) "The settings are as they were." else "This is different now:" }
             }
@@ -62,10 +63,10 @@ fun WishPage(
         if (state.isNothingNew) item {
             Remark("It was set like this before, so nothing sounds different. If that was not enough, say how much more you want.")
         }
-        items(state.done) {
+        items(state.inWords(settings)) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Tick()
-                Text(it.inWords(settings), style = MaterialTheme.typography.titleMedium)
+                Text(it, style = MaterialTheme.typography.titleMedium)
             }
         }
         // The assistant should have said so too, but this must not depend on it, least of all when it gave no answer.

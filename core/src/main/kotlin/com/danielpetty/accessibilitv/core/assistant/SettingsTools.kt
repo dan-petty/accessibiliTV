@@ -18,17 +18,20 @@ import kotlin.math.roundToInt
 data class KnownApp(val label: String, val packageName: String)
 
 /**
- * One change to the settings. It is described here and not by the model, so that the words say what really happens. [words] is
- * given the settings with this change in them.
+ * One change to the settings. It is described here and not by the model, so that the words say what really happens. [words] says
+ * for each thing that this change is about how it is set in the settings that it is given.
  */
-class SettingsChange(private val words: (Settings) -> String, private val edit: (Settings) -> Settings) {
+class SettingsChange(private val words: (Settings) -> List<String>, private val edit: (Settings) -> Settings) {
     fun applyTo(settings: Settings): Settings = edit(settings).sane()
 
     /** Nothing is left to do. */
     fun isIn(settings: Settings): Boolean = applyTo(settings) == settings
 
     /** What this makes of [settings]. Other changes can make a difference to that, so ask each time the words are shown. */
-    fun inWords(settings: Settings): String = words(applyTo(settings))
+    fun inWords(settings: Settings): String = asSetIn(applyTo(settings)).joinToString(". ")
+
+    /** How each thing that this is about is set in [settings], even when something else has changed it since. */
+    fun asSetIn(settings: Settings): List<String> = words(settings)
 }
 
 sealed interface ToolOutcome {
@@ -109,7 +112,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
             is Parsed.Good -> parsed
         }
         if (parsed.words(current).isEmpty()) return ToolOutcome.Reject(NOTHING_ASKED)
-        val change = SettingsChange({ parsed.words(it).joinToString(". ") }, parsed.edit)
+        val change = SettingsChange(parsed.words, parsed.edit)
         return when {
             change.isIn(current) -> ToolOutcome.Reject("The settings are already like that, so nothing was changed.")
             current.isWeakenedBy(change.applyTo(current)) -> ToolOutcome.AskFirst(change)
@@ -118,7 +121,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
     }
 
     private sealed interface Parsed {
-        /** [words] is given the settings with the change in them, and has nothing to say when nothing was asked for. */
+        /** [words] says how the things are set that were asked for, and nothing when there are none. */
         class Good(val words: (Settings) -> List<String>, val edit: (Settings) -> Settings) : Parsed
         class Bad(val reason: String) : Parsed
     }
@@ -141,11 +144,12 @@ class SettingsTools(private val apps: List<KnownApp>) {
         return Parsed.Good(
             words = { s ->
                 listOfNotNull(
-                    on.value?.let { "The protection is switched on" },
-                    strength.value?.let { new -> "Protection: ${new.word}${s.exceptIn { it.strength != null && it.strength != new }}" },
-                    care.value?.let { "Loudness limit: ${it.asDb()} below the usual one" },
+                    on.value?.let { "The protection is switched ${if (s.protection.enabled) "on" else "off"}" },
+                    strength.value?.let { "Protection: ${s.protection.strength.word}${s.exceptIn { it.strength != null && it.strength != s.protection.strength }}" },
+                    care.value?.let { "Loudness limit: ${s.protection.extraCareDb.asDb()} below the usual one" },
                     lift.value?.let {
-                        if (it == 0.0) "Quiet speech: left as it is" else "Quiet speech: raised by up to ${it.asDb()} while subtitles are on" + if (s.subtitles.enabled) "" else ". They are off now"
+                        val db = s.protection.liftQuietSpeechDb
+                        if (db == 0.0) "Quiet speech: left as it is" else "Quiet speech: raised by up to ${db.asDb()} while subtitles are on" + if (s.subtitles.enabled) "" else ". They are off now"
                     },
                 )
             },
@@ -193,10 +197,11 @@ class SettingsTools(private val apps: List<KnownApp>) {
         val strength = input.strength() ?: return badChoice("strength", STRENGTHS)
         val soften = input.db("soften_db", MAX_REDUCTION_DB) ?: return badRange("soften_db", MAX_REDUCTION_DB)
         return Parsed.Good(
-            words = {
+            words = { s ->
+                val rule = s.apps[app.packageName] ?: AppRule()
                 listOfNotNull(
-                    strength.value?.let { "Protection in ${app.label}: ${it.word}" },
-                    soften.value?.let { if (it == 0.0) "${app.label}: not turned down" else "${app.label}: turned down by ${it.asDb()}" },
+                    strength.value?.let { "Protection in ${app.label}: ${(rule.strength ?: s.protection.strength).word}" },
+                    soften.value?.let { if (rule.softenDb == 0.0) "${app.label}: not turned down" else "${app.label}: turned down by ${rule.softenDb.asDb()}" },
                 )
             },
             edit = { s -> s.withRule(app) { it.copy(strength = strength.value ?: it.strength, softenDb = soften.value ?: it.softenDb) } },
@@ -211,7 +216,7 @@ class SettingsTools(private val apps: List<KnownApp>) {
         return Parsed.Good(
             words = { s ->
                 val now = s.quietHours
-                listOf(if (enabled) "Quiet hours: ${now.startMinute.asClock()} to ${now.endMinute.asClock()}, everything turned down by ${now.softenDb.asDb()}" else "Quiet hours: off")
+                listOf(if (now.enabled) "Quiet hours: ${now.startMinute.asClock()} to ${now.endMinute.asClock()}, everything turned down by ${now.softenDb.asDb()}" else "Quiet hours: off")
             },
             edit = { s ->
                 s.copy(
@@ -239,15 +244,16 @@ class SettingsTools(private val apps: List<KnownApp>) {
         if (language != null && !spoken && !LANGUAGE_TAG.matches(language)) return Parsed.Bad("translate_to must be a language tag such as es or fr-CA, or off.")
         return Parsed.Good(
             words = { s ->
+                val now = s.subtitles
                 listOfNotNull(
-                    enabled?.let { if (it) "Subtitles: on" else "Subtitles: off" },
-                    s.protection.liftQuietSpeechDb.takeIf { it > 0 && enabled == true }?.let { "Quiet speech is raised by up to ${it.asDb()} while they are on" },
-                    size?.let { "Subtitle size: ${it.roundToInt()}%" },
-                    position.value?.let { if (it) "Subtitles at the top" else "Subtitles at the bottom" },
-                    pace.value?.let { if (it == CaptionPace.CALM) "Subtitles appear in whole phrases" else "Subtitles appear word by word" },
-                    language?.let { if (spoken) "Subtitles in the spoken language" else "Subtitles translated to $language" },
-                    sounds?.let { if (it) "Sounds are described in words" else "Sounds are not described" },
-                    fix?.let { if (it) "Misheard words are repaired" else "Misheard words are left alone" },
+                    enabled?.let { if (now.enabled) "Subtitles: on" else "Subtitles: off" },
+                    s.protection.liftQuietSpeechDb.takeIf { it > 0 && enabled != null && now.enabled }?.let { "Quiet speech is raised by up to ${it.asDb()} while they are on" },
+                    size?.let { "Subtitle size: ${(now.textScale * 100).roundToInt()}%" },
+                    position.value?.let { if (now.atTop) "Subtitles at the top" else "Subtitles at the bottom" },
+                    pace.value?.let { if (now.pace == CaptionPace.CALM) "Subtitles appear in whole phrases" else "Subtitles appear word by word" },
+                    language?.let { now.translateTo?.let { "Subtitles translated to $it" } ?: "Subtitles in the spoken language" },
+                    sounds?.let { if (now.describeSounds) "Sounds are described in words" else "Sounds are not described" },
+                    fix?.let { if (now.polish) "Misheard words are repaired" else "Misheard words are left alone" },
                 )
             },
             edit = { s ->

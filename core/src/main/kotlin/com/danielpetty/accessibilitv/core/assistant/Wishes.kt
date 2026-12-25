@@ -4,6 +4,7 @@ import com.danielpetty.accessibilitv.core.guard.Headline
 import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.meansTheSameAs
+import com.danielpetty.accessibilitv.core.settings.withoutIdleRules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +15,7 @@ data class WishState(
     val isBusy: Boolean = true,
     /** In the words of the assistant. */
     val reply: String = "",
-    /** What is different now. */
+    /** Every change that was made. */
     val done: List<SettingsChange> = emptyList(),
     /** What could let more sound through, and waits for the person to agree. */
     val needAgreement: List<SettingsChange> = emptyList(),
@@ -23,8 +24,11 @@ data class WishState(
     val before: Settings? = null,
     val after: Settings? = null,
 ) {
-    /** Only while nothing else has been changed since. */
-    fun canBeUndone(settings: Settings) = before != null && before != after && after == settings
+    /** How everything is set now that this has changed, each thing once. */
+    fun inWords(settings: Settings): List<String> = done.flatMap { it.asSetIn(settings) }.distinct()
+
+    /** Only while nothing else that a wish can change has been changed since. */
+    fun canBeUndone(settings: Settings) = before != null && before != after && after?.withRestOf(settings) == settings
 
     /** Nothing came of the wish but words. A small language model now and then says that it has changed something when it has not. */
     val isOnlyAnswer get() = !isBusy && problem == null && done.isEmpty() && needAgreement.isEmpty()
@@ -48,20 +52,21 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
      * Hands the wish and the settings that it starts from to [ask], and makes the changes that are safe. An earlier wish that is
      * still being worked on is given up.
      *
-     * When the same wish has done something before and then broke off, or is still being worked on, it starts from where it began
-     * then, so that "a little quieter" does not count twice. What it has done already stays as it is all the time, because taking
-     * that back could let more sound through.
+     * When the person tries a wish [again] that has done something and then broke off, or says the same while it is still being
+     * worked on, it starts from where it began then, so that "a little quieter" does not count twice. What it has done already
+     * stays as it is all the time, because taking that back could let more sound through. Whoever says the same some time later
+     * was not content with that, so then it starts from what is set now.
      */
-    suspend fun fulfil(wish: String, ask: suspend (Settings) -> WishOutcome) {
+    suspend fun fulfil(wish: String, again: Boolean = false, ask: suspend (Settings) -> WishOutcome) {
         val now = changed { it }
-        val halfway = latest.value?.takeIf { it.wish == wish && (it.isBusy || it.problem != null) && it.canBeUndone(now) }
+        val halfway = latest.value?.takeIf { it.wish == wish && (it.isBusy || again && it.problem != null) && it.canBeUndone(now) }
         val begun = WishState(wish, done = halfway?.done.orEmpty(), before = halfway?.before, after = halfway?.after)
         val mine = Any()
         working = mine
         latest.value = begun
         var outcome = WishOutcome("", emptyList(), emptyList(), WishProblem.INCOMPLETE_ANSWER)
         try {
-            outcome = ask(begun.before ?: now)
+            outcome = ask(begun.before?.withRestOf(now) ?: now)
         } finally {
             if (working === mine) latest.value = begun.with(outcome)
         }
@@ -71,7 +76,11 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
         val answered = copy(isBusy = false, reply = outcome.reply, needAgreement = outcome.needAgreement, problem = outcome.problem)
         if (outcome.changes.isEmpty()) return answered
         var edit = SafeEdit(Settings(), emptyList())
-        val before = changed { now -> now.makeSafely(outcome.changes).also { edit = it }.settings }
+        val before = changed { now ->
+            val next = now.makeSafely(outcome.changes)
+            edit = next.copy(settings = next.settings.withoutIdleRules(now))
+            edit.settings
+        }
         return answered.with(outcome.changes - edit.needAgreement.toSet(), before, edit.settings).copy(needAgreement = edit.needAgreement + outcome.needAgreement)
     }
 
@@ -85,9 +94,9 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
 
     /** [changes] have led from the settings [before] to the settings [after]. */
     private fun WishState.with(changes: List<SettingsChange>, before: Settings, after: Settings) = copy(
-        done = (done + changes).filter { it.isIn(after) }.distinctBy { it.inWords(after) },
+        done = done + changes,
         // Undoing leads back to where the wish began, unless something else has been changed since.
-        before = if (this.after == before) this.before else before,
+        before = this.before?.withRestOf(before)?.takeIf { this.after?.withRestOf(before) == before } ?: before,
         after = after,
     )
 
@@ -95,7 +104,7 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
     fun undo() {
         val wish = latest.value ?: return
         working = null
-        changed { now -> wish.before.takeIf { wish.canBeUndone(now) } ?: now }
+        changed { now -> wish.before?.withRestOf(now)?.takeIf { wish.canBeUndone(now) } ?: now }
         latest.value = null
     }
 
@@ -109,6 +118,9 @@ class Wishes(private val change: ((Settings) -> Settings) -> Unit) {
         return before
     }
 }
+
+/** No wish changes what is taken from [now] here. Somebody may choose a faster model, for example, and then go on with the wish. */
+private fun Settings.withRestOf(now: Settings) = copy(assistant = now.assistant, hub = now.hub, learning = now.learning, adjustments = now.adjustments)
 
 /** What has become of a wish, for the first thing on the screen. [atHome] says whether a computer in the home was asked. */
 fun WishState.headline(atHome: Boolean): Headline {

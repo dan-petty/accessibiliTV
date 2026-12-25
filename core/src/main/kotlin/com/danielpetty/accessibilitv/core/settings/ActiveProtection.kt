@@ -81,6 +81,25 @@ fun Settings.meansTheSameAs(other: Settings): Boolean =
     copy(apps = other.apps) == other && situationsWith(other).all { protectionIn(it) == other.protectionIn(it) }
 
 /**
+ * The same without what is new in the rules for single apps since [before] and makes no difference. It would only keep an app out
+ * of what somebody chooses for every app later.
+ */
+fun Settings.withoutIdleRules(before: Settings): Settings {
+    var settings = this
+    for (app in apps.keys) {
+        val old = before.apps[app] ?: AppRule()
+        fun leaveOut(part: AppRule.() -> AppRule) {
+            val without = settings.copy(apps = settings.apps + (app to settings.apps.getValue(app).part()))
+            if (settings.meansTheSameAs(without)) settings = without
+        }
+        leaveOut { copy(strength = old.strength) }
+        leaveOut { copy(adAction = old.adAction) }
+        leaveOut { copy(adSoftenDb = old.adSoftenDb) }
+    }
+    return settings.copy(apps = settings.apps.filter { (app, rule) -> app in before.apps || rule != AppRule() })
+}
+
+/**
  * Every kind of situation that can make a difference between these settings and [others]. They only change with the time of
  * day at the edges of quiet hours, so looking once in each stretch between those edges covers the whole day.
  */

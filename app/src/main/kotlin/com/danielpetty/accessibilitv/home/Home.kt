@@ -237,13 +237,13 @@ class Home(private val context: Context) {
 
     /**
      * Hands a wish to the assistant, who goes on with it even when nobody looks at the screen. An earlier one that is still
-     * being worked on is given up.
+     * being worked on is given up. [again] says that it is the same wish once more, because the last answer was a failure.
      */
-    fun wish(text: String) {
+    fun wish(text: String, again: Boolean = false) {
         wishing?.cancel()
         // Whoever shows this wish next finds it there already.
         wishing = scope.launch(Dispatchers.Main.immediate, CoroutineStart.UNDISPATCHED) {
-            wishes.fulfil(text) { from -> withContext(Dispatchers.IO) { ask(text, from) } }
+            wishes.fulfil(text, again) { from -> withContext(Dispatchers.IO) { ask(text, from) } }
         }
     }
 
