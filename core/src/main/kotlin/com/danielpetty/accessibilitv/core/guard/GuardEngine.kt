@@ -144,8 +144,8 @@ class GuardEngine(
     private var shownStep: Int? = null
     private var steppedMs = 0L
 
-    /** A step that was there for a moment after a certain one, too short to be certain itself. */
-    private var passingStep: Int? = null
+    /** Steps that were there for a moment after a certain one, too short to be certain themselves. */
+    private val passingSteps = mutableSetOf<Int>()
 
     /** Whether Android turns the sound down ahead of the effect, by output, where it has said so itself. */
     private val saidAhead = mutableMapOf<String, Boolean>()
@@ -387,7 +387,7 @@ class GuardEngine(
             hidesTone = shownBefore?.meterAfterEffect == true
             seenStep = null
             shownStep = null
-            passingStep = null
+            passingSteps.clear()
             listenedSteps = 0
             wasHeldDown = true
             doubtedStep = null
@@ -761,11 +761,11 @@ class GuardEngine(
     private fun noticeVolume(step: Int, tv: TvState, nowMs: Long) {
         // Sound may just be moving to another output. Then it takes a moment until it shows whose step this is.
         if (!volume.isCertain) {
-            if (seenStep != null) passingStep = step
+            if (seenStep != null) passingSteps += step
             return
         }
-        val passed = passingStep ?: step
-        passingStep = null
+        val steps = passingSteps + step
+        passingSteps.clear()
         val last = seenStep
         seenStep = step
         val louderDb = volumeMoved(last, step)
@@ -794,7 +794,7 @@ class GuardEngine(
         if (step != 0) noticeWhoSetsVolume(step, last, tv)
         val before = keeper.lowered
         // Going up and straight back down is a choice as well.
-        if (before != null && (keeper.changedByPerson(step) || keeper.changedByPerson(passed))) {
+        if (before != null && steps.any(keeper::changedByPerson)) {
             rememberLowered()
             // What was turned down for nobody says nothing about the next film, whoever has turned it up again.
             if (!tv.playing && before.forNobody) return

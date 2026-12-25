@@ -1411,10 +1411,12 @@ class GuardEngineTest {
 
     @Test
     fun `going up and straight back down is a choice as well`() {
-        for (pause in listOf(0.05, 0.1, 0.2, 1.0)) {
+        for (pause in listOf(0.05, 0.1, 0.2, 1.0)) for (isMuted in listOf(false, true)) {
             val tv = playing { bypasses = true }
             tv.run(10.0)
             assertEquals(12, tv.step)
+            if (isMuted) tv.pressMute()
+            tv.run(3.0)
             tv.choose(13)
             tv.run(pause)
             tv.choose(12)
