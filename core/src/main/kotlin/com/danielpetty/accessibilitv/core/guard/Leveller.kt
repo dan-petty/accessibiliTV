@@ -27,6 +27,9 @@ class Leveller {
     var earned = 0.0
         private set
 
+    /** The gain with which the output came into use. */
+    private var brought = 0.0
+
     private var hotFor = 0.0
     private var calmFor = 0.0
     private var overFor = 0.0
@@ -38,17 +41,21 @@ class Leveller {
     val gainDb: Double get() = programme.coerceIn(LOWEST_GAIN_DB, maxGain)
 
     /** Another app or output is in use now. [known] is the gain that suited the app last time, or null. It never starts out louder. */
-    fun startOver(known: Double?) {
+    fun startOver(known: Double?, isNewOutput: Boolean) {
         earned = (known ?: 0.0).coerceIn(LOWEST_GAIN_DB, 0.0)
         programme = min(programme, earned)
+        if (isNewOutput) brought = programme
         clearTimers()
     }
 
-    /** All sound so far was [byDb] quieter than it seemed, or louder when that is below 0. So it needs that much less turning down. */
-    fun correct(byDb: Double) {
+    /**
+     * All sound on this output was [byDb] quieter than it seemed, or louder when that is below 0. So it needs that much less
+     * turning down. What the output before has shown about the app stays, and so does its [known] gain.
+     */
+    fun correct(byDb: Double, known: Double?) {
         val needless = max(0.0, byDb)
-        earned = min(0.0, earned + needless)
-        programme = min(0.0, programme + needless)
+        earned = max(min(earned, 0.0), min(earned + needless, known ?: 0.0))
+        programme = max(min(programme, 0.0), min(programme + needless, brought))
         clearTimers()
     }
 

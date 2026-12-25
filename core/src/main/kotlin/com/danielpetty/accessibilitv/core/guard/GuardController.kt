@@ -95,7 +95,7 @@ class GuardController(
 
     /** The volume is applied elsewhere, so all sound so far was [byDb] quieter than it seemed, or louder when that is below 0. */
     fun correctLoudness(byDb: Double) {
-        leveller.correct(byDb)
+        leveller.correct(byDb, app?.let(knownGains::get))
         usual.startOver()
     }
 
@@ -106,9 +106,10 @@ class GuardController(
         val seconds = ((moment.elapsedMs - (lastMs ?: moment.elapsedMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
         lastMs = moment.elapsedMs
         if (moment.app != app || moment.output != output) {
+            val isNewOutput = moment.output != output
             app = moment.app
             output = moment.output
-            leveller.startOver(app?.let(knownGains::get))
+            leveller.startOver(app?.let(knownGains::get), isNewOutput)
             usual.newProgramme()
             windows.reset()
             loudness = null

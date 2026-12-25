@@ -471,7 +471,7 @@ class GuardEngine(
 
     /** Whether [traitsOf] says more than what is usual, at least about the volume. Near full volume, that makes no difference. */
     private fun isVolumeCertain(output: String, volumeDb: Double) =
-        volumeDb > -SAME_DB || output in memory.outputs || output in saidAhead || volumeTaken[output] == true
+        volumeDb > -SAME_DB || memory.outputs[output]?.heard == true || output in saidAhead || volumeTaken[output] == true
 
     /** From now on, sound on [output] is judged by these [traits]. What came of a wrong idea of its volume is put right. */
     private fun judgeBy(traits: OutputTraits, output: String, volumeDb: Double) {

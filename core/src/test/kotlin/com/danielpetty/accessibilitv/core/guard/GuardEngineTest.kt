@@ -723,6 +723,44 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `an app that was rightly turned down before stays so on such headphones`() {
+        for (says in listOf(false, true)) {
+            val programme = speechDb + 13
+            val tv = FakeTv(GuardMemory(outputs = known), chosenStep = 12).apply {
+                reports = says
+                soundDb = programme
+            }
+            tv.run(900.0)
+            val before = tv.roomDb(programme)
+            assertEquals(speechDb + tv.dbOfStep(12), before, 3.0)
+            tv.output = "Bluetooth"
+            tv.mixer = 1
+            tv.volumePlace = headphones
+            // Android says so while it plays. Otherwise that has to wait for a quiet moment.
+            if (!says) {
+                tv.run(30.0)
+                tv.soundDb = null
+                tv.run(60.0)
+                tv.soundDb = programme
+            }
+            tv.run(60.0) { if (tv.effectInPlace) assertTrue(tv.roomDb(programme) < before + 1, "${tv.roomDb(programme) - before} dB louder, says $says") }
+            assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+            assertEquals(before, tv.roomDb(programme), 3.0)
+        }
+    }
+
+    @Test
+    fun `a guess about an output is never taken for knowledge`() {
+        val tv = FakeTv(GuardMemory(outputs = mapOf("Bluetooth" to OutputTraits())), chosenStep = 12).apply {
+            output = "Bluetooth"
+            volumePlace = headphones
+            soundDb = speechDb
+        }
+        tv.run(900.0)
+        assertEquals(emptyMap(), tv.saved.gains)
+    }
+
+    @Test
     fun `a film that seemed too loud on headphones is right on the next output`() {
         val tv = FakeTv(GuardMemory(outputs = known), chosenStep = 12).apply {
             output = "Bluetooth"
