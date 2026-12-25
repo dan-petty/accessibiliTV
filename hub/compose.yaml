@@ -49,6 +49,8 @@ services:
       LOCALAI_BACKEND_GALLERIES: '[{"name":"localai","url":"github:mudler/LocalAI/backend/index.yaml@v5.3.1"}]'
       # Otherwise it would write long questions to a language model on the disk, and keep them for a week.
       LOCALAI_PROMPT_CACHE_DISK: "false"
+      # Otherwise it looks up the sizes of 300 models at each start, for a page that nobody opens here. That loads 3 GB.
+      LOCALAI_VRAM_WARM_LIMIT: "0"
     volumes:
       - localai-models:/models
       - localai-backends:/backends
