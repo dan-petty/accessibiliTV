@@ -173,8 +173,13 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     var duringSilence: () -> Unit = {}
     var happensLate = false
 
-    /** What happens during the next step of the guard, after its first look at the volume. */
+    /** What happens during the next step of the guard, after its first look at the volume and this many other questions to the TV. */
     var duringStep: () -> Unit = {}
+    var questionsBefore = 0
+
+    private fun asked() {
+        if (questionsBefore-- <= 0) duringStep.also { duringStep = {} }()
+    }
 
     // Android keeps a volume for each output, but it can only mute all of them.
     private val chosenSteps = mutableMapOf<String, Int>().withDefault { chosenStep }
@@ -246,7 +251,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         }
 
         override fun apply(setting: EffectSetting): Boolean {
-            duringStep.also { duringStep = {} }()
+            asked()
             if (effectOn == null || effectDead && !diesQuietly) return false
             this@FakeTv.setting = setting
             return true
@@ -274,7 +279,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             return meterOn != null
         }
 
-        override fun levelDb(): Double? = read().also { shown = it ?: NOTHING_DB }
+        override fun levelDb(): Double? = read().also { shown = it ?: NOTHING_DB }.also { asked() }
 
         override fun snapshot(samples: ByteArray): Double {
             snapshotsTaken++
@@ -317,8 +322,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         override val output get() = name.removeSuffix(SURROUND)
         override val isMoving get() = name != this@FakeTv.output
         override val step get() = if (muted) 0 else steps.getValue(deviceForVolume)
-        override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep))
-        override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step)
+        override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep)).also { asked() }
+        override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step).also { asked() }
         override fun set(step: Int) {
             if (!alive) return
             if (step > 0 && muted && effectInPlace) assertTrue(nowMs + sleptMs >= effectWorksMs, "sound came back before the new effect was at work")

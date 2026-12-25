@@ -11,6 +11,7 @@ class CarefulVolumeTest {
     private class Android : MediaVolume {
         val steps = mutableMapOf("TV" to 10, "Headphones" to 4)
         var muted = false
+        var staysMuted = false
         var inUse = "TV"
         override var output = "TV"
         override val isMoving get() = output != inUse
@@ -18,6 +19,7 @@ class CarefulVolumeTest {
         override fun dbOf(step: Int) = (step - 15) * 2.0
         override fun dbAnyway(step: Int) = 0.0
         override fun set(step: Int) {
+            if (muted && staysMuted) return
             steps[inUse] = step
             muted = step == 0
         }
@@ -56,6 +58,22 @@ class CarefulVolumeTest {
     }
 
     @Test
+    fun `a new step does not count for an output that sound has just left, however slow the TV is`() {
+        look()
+        android.inUse = "Headphones"
+        repeat(50) {
+            assertEquals(4, look())
+            assertFalse(volume.isCertain)
+        }
+        android.output = "Headphones"
+        repeat(6) { look() }
+        assertTrue(volume.isCertain)
+        android.moveTo("TV")
+        look()
+        assertTrue(volume.isCertain, "its step is still 10")
+    }
+
+    @Test
     fun `an output that has the step that it had last counts at once`() {
         look()
         android.moveTo("Headphones")
@@ -83,6 +101,14 @@ class CarefulVolumeTest {
         assertEquals(mapOf("TV" to 8, "Headphones" to 4), android.steps)
         assertEquals(4, volume.step)
         assertFalse(volume.isCertain)
+    }
+
+    @Test
+    fun `a key that somebody has just pressed is not overruled`() {
+        look()
+        android.steps["TV"] = 7
+        volume.set(10)
+        assertEquals(7, android.step)
     }
 
     @Test
@@ -148,6 +174,31 @@ class CarefulVolumeTest {
         android.moveTo("TV")
         assertEquals(0, look())
         assertEquals(10, look(afterMs = 300))
+        assertEquals(OwedSound(), owed)
+    }
+
+    @Test
+    fun `volume up on headphones that connect in a moment of silence does not give them the step of the TV`() {
+        for (isNameKnown in listOf(false, true)) {
+            android.moveTo("TV")
+            look()
+            look(afterMs = 300)
+            volume.quietly {
+                android.inUse = "Headphones"
+                if (isNameKnown) android.output = "Headphones"
+                android.set(1)
+            }
+            assertEquals(1, android.step)
+        }
+    }
+
+    @Test
+    fun `sound that Android does not give back at once comes back later`() {
+        look()
+        volume.quietly { android.staysMuted = true }
+        repeat(10) { assertEquals(0, look()) }
+        android.staysMuted = false
+        assertEquals(10, look())
         assertEquals(OwedSound(), owed)
     }
 

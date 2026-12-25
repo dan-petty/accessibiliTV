@@ -89,7 +89,7 @@ class SoundbarTest {
     /** Some move by several of the TV's steps with each key press, and some take their time to say where they are. */
     @Test
     fun `evening after evening, a soundbar ends up where it was`() {
-        for ((notch, ms) in listOf(1 to 50L, 1 to 300L, 1 to 2_500L, 2 to 900L, 5 to 300L)) each { soundbar, steps, step ->
+        for ((notch, ms) in listOf(1 to 50L, 1 to 300L, 1 to 2_500L, 2 to 900L, 5 to 300L, 5 to 900L)) each { soundbar, steps, step ->
             if (steps / notch < 15 || step % notch != 0) return@each
             val tv = tv(soundbar, steps, step).apply {
                 soundbarNotch = notch

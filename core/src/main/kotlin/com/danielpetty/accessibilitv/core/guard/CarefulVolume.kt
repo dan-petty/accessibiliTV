@@ -101,21 +101,24 @@ class CarefulVolume(
             step = now
             sinceMs = nowMs
         }
-        if (hasStayed) known[output] = now
+        if (!hasStayed || known[output] == now) return
+        // On a slow TV, the name can take even longer.
+        if (hasMoved()) sinceMs = nowMs else known[output] = now
     }
 
     private val hasStayed get() = nowMs - sinceMs >= CERTAIN_MS
 
-    override fun set(step: Int) {
-        if (!isCertain) return
-        if (hasMoved()) {
-            // This was not meant for the new output, even if that has the same step.
-            movesUntilMs = nowMs + CERTAIN_MS
-        } else if (media.step == this.step) {
+    override fun set(step: Int): Boolean {
+        if (!isCertain) return false
+        // This was not meant for a new output, even if that has the same step.
+        if (hasMoved()) movesUntilMs = nowMs + CERTAIN_MS
+        val isOurs = isCertain && media.step == this.step
+        if (isOurs) {
             media.set(step)
             if (media.step == step) known[output] = step
         }
         see(media.step)
+        return isOurs
     }
 
     private fun hasMoved() = media.isMoving || media.output != output
@@ -170,7 +173,7 @@ class CarefulVolume(
     private companion object {
         val NOTHING = OwedSound()
 
-        /** The names of all outputs are up to date again long before that. */
+        /** On most TVs, the names of all outputs are up to date again long before that. */
         const val CERTAIN_MS = 250L
 
         /** Sound that Android has already mixed still has to run out. */

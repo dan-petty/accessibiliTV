@@ -87,6 +87,22 @@ class HeadphonesTest {
         }
     }
 
+    /** Where the TV or a soundbar sets the volume, everything gets to the effect at full level. */
+    @Test
+    fun `what the meter still hears of the output before says nothing about headphones`() {
+        for (step in listOf(5, 8)) {
+            val tv = tv(15, emptyList(), step, VolumePlace.ELSEWHERE).apply { output = "HDMI" }
+            tv.soundDb = -10.0
+            tv.run(10.0)
+            tv.output = "Bluetooth"
+            // Sound that moves takes its time.
+            tv.run(2.5)
+            tv.volumePlace = VolumePlace.BEFORE_EFFECT
+            tv.run(10.0)
+            assertTrue(tv.saved.outputs["Bluetooth"]?.volumePlace != headphones, "step $step")
+        }
+    }
+
     /** Android adds that after the volume, so the sound is louder there than full scale can be at this step. */
     @Test
     fun `an app that boosts its own sound does not lift the limits`() {
@@ -136,6 +152,23 @@ class HeadphonesTest {
                 tv.run(40.0)
             }
             assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace, "measured $measured")
+        }
+    }
+
+    /** Each time, the guard turns the volume down to the step that sounds the same once nothing is turned down for nothing any more. */
+    @Test
+    fun `whoever presses a second time while the guard puts new headphones right does not get everything back at once`() {
+        for (afterMs in 50L..600L step 50) for (questions in 0..12) {
+            val tv = tv(15, shares[1], 5)
+            tv.soundDb = speechDb
+            while (tv.saved.outputs["Bluetooth"]?.volumePlace != headphones) tv.run(0.05)
+            tv.pressUp()
+            val byEar = tv.roomDb(speechDb)
+            tv.run(afterMs / 1000.0)
+            tv.questionsBefore = questions
+            tv.duringStep = { tv.pressUp() }
+            tv.run(3.0) { assertTrue(tv.roomDb(speechDb) < byEar + 11, "${tv.roomDb(speechDb) - byEar} dB louder, pressed $afterMs ms later, after $questions questions") }
+            assertTrue(tv.step <= 2, "step ${tv.step}, pressed $afterMs ms later, after $questions questions")
         }
     }
 

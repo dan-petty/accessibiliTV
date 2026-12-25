@@ -68,10 +68,10 @@ interface Volume {
     fun dbAnyway(step: Int): Double
 
     /**
-     * Asks for another step. On some connections Android ignores that, so look at [step] afterwards. Does nothing when
-     * the volume has changed since the last [look], or when that was not certain.
+     * Asks for another step. On some connections Android ignores that, so look at [step] afterwards. Does nothing and
+     * returns false when the volume has changed since the last [look], or when that was not certain.
      */
-    fun set(step: Int)
+    fun set(step: Int): Boolean
 
     /**
      * Silences all sound while [block] runs, and brings it back as it was. The silence is real when [block] starts, so

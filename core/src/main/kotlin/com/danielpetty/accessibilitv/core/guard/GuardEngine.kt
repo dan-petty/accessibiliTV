@@ -642,21 +642,25 @@ class GuardEngine(
         if (left != memory.comesBack[tv.output]) keep { it.copy(comesBack = if (left == null) it.comesBack - tv.output else it.comesBack + (tv.output to left)) }
     }
 
-    /** Sets the volume. The next look does not take that for somebody's choice. */
-    private fun setVolume(step: Int) {
+    /**
+     * Sets the volume. The next look does not take that for somebody's choice. Returns false when it stays as it is, because
+     * sound has just moved to another output or somebody has just pressed a key.
+     */
+    private fun setVolume(step: Int): Boolean {
         val last = seenStep
-        volume.set(step)
+        val isSet = volume.set(step)
         noticeStep(volume.step)
         // What else Android may show now is not certain.
-        if (!volume.isCertain) return
-        seenStep = volume.step
-        volumeMoved(last, volume.step)
+        if (volume.isCertain) {
+            seenStep = volume.step
+            volumeMoved(last, volume.step)
+        }
+        return isSet
     }
 
-    /** Turns the TV down from [step] to [lower]. False when it does not take that, as far as that shows at once. */
+    /** Turns the TV down from [step] to [lower]. False when it has not, as far as that shows at once. */
     private fun turnDown(output: String, step: Int, lower: Int): Boolean {
-        if (output in stubborn) return false
-        setVolume(lower)
+        if (output in stubborn || !setVolume(lower)) return false
         turnedDown = TurnedDown(step, lower, tickMs)
         return !(volume.isCertain && volume.step == step)
     }
@@ -708,8 +712,7 @@ class GuardEngine(
 
     /** Whether Android refuses to change the volume. That is just a quick look, and [step] is back at once. */
     private fun refusesChange(step: Int): Boolean {
-        volume.set(step - 1)
-        val isRefused = volume.isCertain && volume.step == step
+        val isRefused = volume.set(step - 1) && volume.step == step
         volume.set(step)
         return isRefused
     }
@@ -744,7 +747,7 @@ class GuardEngine(
         if (isChosen && isHeard(tv)) {
             // That is a choice by ear.
             listenedSteps = maxOf(listenedSteps, LISTENED_STEPS)
-            if (needlessDb < 0 && needlessFadeDb == NEEDLESS_FADE_DB) keepAsHeard(step)
+            if (needlessDb < 0 && needlessFadeDb != QUICK_FADE_DB) keepAsHeard(step)
         }
         // Otherwise the TV is muted. Which step it has shows when the sound comes back.
         if (step != 0) noticeWhoSetsVolume(step, last, tv)
@@ -861,10 +864,15 @@ class GuardEngine(
             val now = volume.step
             val lower = keeper.lower(now, protection.lowerUnprotectedDb, ::volumeInRoomDb)
             if (lower != null && !turnDown(tv.output, now, lower)) {
-                // The soundbar may have heard a key press all the same, so once is enough.
-                if (tv.soundbar) stubborn += tv.output
-                keeper.forget()
-                settled = true
+                if (volume.isCertain) {
+                    // The soundbar may have heard a key press all the same, so once is enough.
+                    if (tv.soundbar) stubborn += tv.output
+                    keeper.forget()
+                    settled = true
+                } else {
+                    // Nothing has happened yet. The next steps will tell what there is to do.
+                    keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
+                }
             }
             rememberLowered()
         } else if (keeper.isLowered && (!allowed || protected || isOver)) {
@@ -891,10 +899,9 @@ class GuardEngine(
         }
     }
 
-    /** The volume goes back to where the person had it. When it is not certain that it has, the note of that stays. */
+    /** The volume goes back to where the person had it. When it cannot do that right now, the note of that stays. */
     private fun giveBack() {
-        setVolume(keeper.goBackTo(volume.step) ?: return)
-        if (volume.isCertain) keeper.forget()
+        if (setVolume(keeper.goBackTo(volume.step) ?: return)) keeper.forget()
     }
 
     private fun fadeCushion() {
@@ -962,8 +969,7 @@ class GuardEngine(
     private fun lowerFor(check: RunningOutputCheck) {
         val lower = check.lowerStep ?: return
         rememberLowered(LoweredVolume(check.step, lower, forNobody = true))
-        setVolume(lower)
-        check.expected = lower
+        if (setVolume(lower)) check.expected = lower else rememberLowered()
     }
 
     /** What a complete check has brought to light, or null when it takes another one to be sure. */
