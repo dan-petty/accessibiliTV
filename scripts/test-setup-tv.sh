@@ -26,6 +26,12 @@ case "$1" in
         put app yes && echo Success && exit ;;
 esac
 line=$2
+# What comes last in a line runs last, and only if the connection is still there.
+if [[ $line == *"; echo =end=" ]]; then
+    "$0" shell "${line%; echo =end=}" || [[ $line != *"|| exit 1;"* ]] || exit 1
+    while read -r broken; do [[ -n $broken && $line == $broken* ]] && exit; done < <(get breaks)
+    echo =end= && exit
+fi
 while read -r refused; do [[ -n $refused && $line == $refused* ]] && echo "Unknown command" && exit 255; done < <(get refuses)
 while read -r broken; do [[ -n $broken && $line == $broken* ]] && exit; done < <(get breaks)
 set -f
@@ -48,7 +54,6 @@ case "$1 $2" in
     "appops get") if [ -e "$TV/appops/$4" ]; then printf '%s: %s\r\n' "$4" "$(get "appops/$4")"; else printf 'No operations.\r\n'; fi ;;
     "cmd appops" | "am start") ;;
     "am get-current-user") get profile | grep . || echo 0 ;;
-    "echo "*) echo "$2" ;;
     "cmd notification") put secure/enabled_notification_listeners "$(get secure/enabled_notification_listeners):$4" ;;
     "cmd audio") put global/encoded_surround_output "$4" ;;
     "settings get") if [ -e "$TV/$3/$4" ]; then get "$3/$4"; else printf null; fi && printf '\r\n' ;;
@@ -137,6 +142,7 @@ printf 10 >"$TV/profile"
 run 192.168.1.50 "$work/app.apk"
 ends_with 0
 says "All set."
+says "It has the number 10."
 for permission in RECORD_AUDIO WRITE_SECURE_SETTINGS DUMP; do holds granted/10/android.permission.$permission yes; done
 
 begin "a TV with the profile of a child in front, which only the first one was set up for"
@@ -217,27 +223,26 @@ ends_with 1
 says "does not answer any more"
 holds secure/enabled_accessibility_services org.example/.Reader
 
-begin "a connection that breaks without a word"
-mkdir -p "$TV/secure"
-printf org.example/.Reader >"$TV/secure/enabled_accessibility_services"
-printf 'settings get secure enabled_accessibility_services\n' >"$TV/breaks"
+a_tv_with_a_screen_reader() {
+    begin "$1"
+    mkdir -p "$TV/secure"
+    printf org.example/.Reader >"$TV/secure/enabled_accessibility_services"
+}
+a_tv_with_a_screen_reader "whatever the script says to the TV"
 run 192.168.1.50 "$work/app.apk"
-ends_with 1
-says "does not answer any more"
-holds secure/enabled_accessibility_services org.example/.Reader
-
-begin "a connection that breaks without a word before anything is known about the TV"
-touch "$TV/app"
-printf 'pm list packages\n' >"$TV/breaks"
-run 192.168.1.50 --check
-ends_with 1
-says "does not answer any more. Run this again."
-
-begin "a connection that breaks without a word while the TV is looked at"
-printf 'settings get secure enabled_notification_listeners\nsettings get global\nappops get\ndumpsys media\necho\n' >"$TV/breaks"
-run 192.168.1.50 "$work/app.apk"
-ends_with 1
-says "does not answer any more"
+ends_with 0
+# The name of the TV is only there to be read.
+sed -n -e 's/; echo =end=$//' -e 's/^-s [^ ]* shell //p' "$TV/log" | grep -v '^getprop' | sort -u >"$work/lines"
+[ "$(wc -l <"$work/lines")" -gt 20 ] || wrong "says less than expected"
+while read -r line <&3; do
+    a_tv_with_a_screen_reader "a connection that breaks without a word at \"$line\""
+    printf '%s\n' "$line" >"$TV/breaks"
+    run 192.168.1.50 "$work/app.apk"
+    ends_with 1
+    says "does not answer any more. Run this again."
+    if [[ $out == *missing* ]]; then wrong "blames the TV"; fi
+    [[ $(cat "$TV/secure/enabled_accessibility_services") == org.example/.Reader* ]] || wrong "switched the screen reader off"
+done 3<"$work/lines"
 
 begin "a TV that leaves the guard out, although it is switched on"
 printf 'No services match: guard\n' >"$TV/guard"

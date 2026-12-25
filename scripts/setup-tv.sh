@@ -27,10 +27,20 @@ usage() { sed -n '2,8s/^# \{0,1\}//p' "$0" 2>/dev/null || say "Usage: setup-tv.s
 
 # Runs one line on the TV. Without /dev/null, adb would swallow whatever is left of this script.
 tv() { adb -s "$tv" shell "$1" </dev/null 2>/dev/null | tr -d '\r'; }
-quietly() { tv "$1" >/dev/null || true; }
+
+# The same, and ends the script if the connection breaks. An older adb then ends as if all were well, so what comes back has
+# to show that it is complete. Without that, a TV that is gone would seem to lack everything. The TV may refuse the line,
+# unless that ends in "|| exit 1".
+answer() {
+    local all
+    all=$(tv "$1; echo =end=") || true
+    has "$all" =end= || gone
+    printf '%s' "${all%=end=*}"
+}
+quietly() { answer "$1" >/dev/null; }
 setting() {
     local value
-    value=$(tv "settings get $1 $2") || value=
+    value=$(answer "settings get $1 $2") || exit 1
     [ "$value" = null ] || printf '%s' "$value"
 }
 
@@ -73,19 +83,23 @@ find_tv() {
    into this folder, and write PATH=./platform-tools:\$PATH in front of both commands." ;;
     esac
     # Without an address, it may just as well be a phone that is charging.
-    [ -n "$address" ] || has "$(tv 'pm list features')" android.software.leanback || fail "The device that is connected is not a TV. Give the address of the TV, for example: setup-tv.sh 192.168.1.50"
+    if [ -z "$address" ]; then
+        local features
+        features=$(answer 'pm list features')
+        has "$features" android.software.leanback || fail "The device that is connected is not a TV. Give the address of the TV, for example: setup-tv.sh 192.168.1.50"
+    fi
     say "TV: $(tv 'getprop ro.product.manufacturer') $(tv 'getprop ro.product.model'), Android $(tv 'getprop ro.build.version.release')"
+    # Some TVs keep apps and permissions of each profile apart. This is about the one in front, so commands that would mean
+    # the first one or all of them have to say so.
+    user=$(answer 'am get-current-user')
+    case $user in '' | *[!0-9]*) user=0 ;; esac
+    [ "$user" = 0 ] || say "Another profile than the main one is in front, so this is only about that one. It has the number $user."
 }
 
 # A test build can be installed next to a release, but two guards would hold everything down twice.
 find_app() {
     local all
-    # Some TVs keep apps and permissions of each profile apart. This is about the one in front, so commands that would mean
-    # the first one or all of them have to say so.
-    user=$(tv "am get-current-user") || user=
-    case $user in '' | *[!0-9]*) user=0 ;; esac
-    all=$(tv "pm list packages --user $user $APP && echo =end=") || gone
-    has "$all" =end= || gone
+    all=$(answer "pm list packages --user $user $APP || exit 1")
     all=$(printf '%s\n' "$all" | sed 's/^package://' | grep -E "^$APP(\.debug)?$") || all=
     case $(printf '%s' "$all" | grep -c .) in
         0) app= ;;
@@ -128,10 +142,8 @@ Then run this again." ;;
 # Android puts all accessibility services into one setting, and the others have to stay in it.
 guards_of_others() {
     local all
-    # An older adb ends as if all were well when the connection breaks, so the answer has to show that it is complete.
-    all=$(tv "settings get secure enabled_accessibility_services && echo =end=") || gone
-    has "$all" =end= || gone
-    printf '%s\n' "$all" | tr ':' '\n' | grep -v -e "^$app/" -e '^null$' -e '^=end=$' | paste -s -d : - || true
+    all=$(answer "settings get secure enabled_accessibility_services || exit 1") || exit 1
+    printf '%s\n' "$all" | tr ':' '\n' | grep -v -e "^$app/" -e '^null$' | paste -s -d : - || true
 }
 
 allow() {
@@ -153,10 +165,11 @@ allow() {
     quietly "cmd notification allow_listener $app/$SESSIONS"
     # Surround sound would go past the protection. The first line is for Android 13 and later, the second for the rest.
     quietly "cmd audio set-encoded-surround-mode 1"
-    [ "$(setting global encoded_surround_output)" = 1 ] || quietly "settings put global encoded_surround_output 1"
+    local surround others
+    surround=$(setting global encoded_surround_output)
+    [ "$surround" = 1 ] || quietly "settings put global encoded_surround_output 1"
 
     say "Switching the protection on ..."
-    local others
     others=$(guards_of_others)
     if [ -n "$others" ]; then
         quietly "settings put secure enabled_accessibility_services '$others'"
@@ -195,7 +208,7 @@ may() {
 guard_says() {
     local said='' try
     for try in 1 2 3 4; do
-        said=$(tv "dumpsys activity service $app/$GUARD") || said=
+        said=$(answer "dumpsys activity service $app/$GUARD") || exit 1
         if has "$said" GuardStatus && ! has "$said" coverage=NOT_WORKING; then break; fi
         [ "$try" = 4 ] || sleep "$PAUSE"
     done
@@ -205,15 +218,19 @@ guard_says() {
 check() {
     [ -n "$app" ] || fail "The app is not installed on this TV."
     missing=
-    local permissions
-    permissions=$(tv "dumpsys package $app") || gone
+    local permissions guards guard listeners surround subtitles sound
+    permissions=$(answer "dumpsys package $app")
+    guards=$(setting secure enabled_accessibility_services)
+    guard=$(guard_says)
+    listeners=$(setting secure enabled_notification_listeners)
+    surround=$(setting global encoded_surround_output)
+    subtitles=$(answer "appops get $app PROJECT_MEDIA")
+    sound=$(answer "dumpsys media.audio_policy")
     say ""
     say "$app $(printf '%s\n' "$permissions" | sed -n 's/^ *versionName=//p' | head -n 1)"
     local how="The TV did not keep it. Switch it on in the accessibility settings of the TV."
     [ -z "$only_check" ] || how="The TV may have dropped it. Run this without --check."
-    line "$(is has "$(setting secure enabled_accessibility_services)" "$app/")" "Protection switched on" "$how"
-    local guard
-    guard=$(guard_says)
+    line "$(is has "$guards" "$app/")" "Protection switched on" "$how"
     line "$(is has "$guard" GuardStatus)" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
     if has "$guard" coverage=NOT_WORKING; then
         line no "Loud sounds are held down" "This TV does not accept the sound effect. The first page of the app says more."
@@ -221,9 +238,9 @@ check() {
         line no "Loud sounds are held down" "Somebody has switched that off in the app. Switch it on there, on the page \"Protection\"."
     fi
     line "$(is may RECORD_AUDIO)" "May see how loud the TV is"
-    line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"
+    line "$(is has "$listeners" "$app/")" "May recognise advertisements"
     line "$(is may WRITE_SECURE_SETTINGS)" "May switch itself back on"
-    line "$(is test "$(setting global encoded_surround_output)" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
+    line "$(is test "$surround" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
     local apps
     if may DUMP; then
         say "  [ok]      Sees by itself which apps go past the protection"
@@ -232,18 +249,16 @@ check() {
         say "  [note]    It cannot see by itself which apps go past the protection"
         apps="Now open the app on the TV, choose \"Apps\" and check the sound of each app that you use."
     fi
-    if has "$(tv "appops get $app PROJECT_MEDIA")" "PROJECT_MEDIA: allow"; then
+    if has "$subtitles" "PROJECT_MEDIA: allow"; then
         say "  [ok]      Subtitles stay allowed"
     else
         say "  [note]    If you switch subtitles on, the TV asks for permission after every restart"
     fi
     # The report is long, and grep stops at the first hit. In a pipe, that would look like a failure.
-    if grep -qiE 'msd|ms12' <<<"$(tv "dumpsys media.audio_policy")"; then
+    if grep -qiE 'msd|ms12' <<<"$sound"; then
         say ""
         say "This device processes Dolby sound itself, and then nothing can hold it down. If its sound settings have \"Dolby audio processing\", switch that off."
     fi
-    # A TV that has stopped answering seems to lack everything.
-    has "$(tv "echo =end=")" =end= || gone
     say ""
     if [ -n "$missing" ]; then
         say "Something is missing, see above."
