@@ -198,6 +198,8 @@ check() {
     line "$(is has "$guard" GuardStatus)" "Protection running" "Switch it off and on again in the accessibility settings of the TV."
     if has "$guard" coverage=NOT_WORKING; then
         line no "Loud sounds are held down" "This TV does not accept the sound effect. The first page of the app says more."
+    elif has "$guard" enabled=false; then
+        say "  [note]    Somebody has switched the protection off in the app, on the page \"Protection\""
     fi
     line "$(is has "$permissions" "android.permission.RECORD_AUDIO: granted=true")" "May see how loud the TV is"
     line "$(is has "$(setting secure enabled_notification_listeners)" "$app/")" "May recognise advertisements"

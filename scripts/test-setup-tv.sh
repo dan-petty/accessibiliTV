@@ -208,6 +208,12 @@ ends_with 1
 says "[ok]      Protection running"
 says "[missing] Loud sounds are held down"
 
+begin "a protection that somebody has switched off in the app"
+printf '    GuardStatus(enabled=false, coverage=READY, playing=true)\n' >"$TV/guard"
+run 192.168.1.50 "$work/app.apk"
+ends_with 0
+says "[note]    Somebody has switched the protection off in the app"
+
 begin "a TV that stops answering before anything is known about it"
 touch "$TV/app"
 printf 'pm list packages\n' >"$TV/refuses"
