@@ -50,12 +50,15 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     var app: String? = "film"
     var output = "HDMI"
         set(value) {
-            if (value != field) {
-                before = field
-                movedAtMs = nowMs + sleptMs
-            }
+            if (value == field) return
+            before = field
+            movedAtMs = nowMs + sleptMs
             field = value
+            onMove(value)
         }
+
+    /** What else is different each time that sound moves to another output. */
+    var onMove: (String) -> Unit = {}
 
     /** Where the sound came out before it moved to [output], and when it moved. */
     private var before = output

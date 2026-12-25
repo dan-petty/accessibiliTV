@@ -74,6 +74,19 @@ class CarefulVolumeTest {
     }
 
     @Test
+    fun `whoever starts while sound leaves the headphones does not take the step of the TV for theirs`() {
+        android.output = "Headphones"
+        val volume = CarefulVolume(android, remember = { owed = it }, sleep = {})
+        assertFalse(volume.isCertain)
+        android.output = "TV"
+        for (atMs in 0L..500L step 50) volume.look(android.output, atMs)
+        assertTrue(volume.isCertain)
+        volume.quietly { android.moveTo("Headphones") }
+        for (atMs in 550L..1_000L step 50) volume.look(android.output, atMs)
+        assertTrue(android.step in 1..4, "the headphones are at ${android.step}, but were at 4")
+    }
+
+    @Test
     fun `an output that has the step that it had last counts at once`() {
         look()
         android.moveTo("Headphones")

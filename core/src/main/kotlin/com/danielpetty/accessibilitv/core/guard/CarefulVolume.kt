@@ -69,8 +69,8 @@ class CarefulVolume(
     override var step = media.step
         private set
 
-    /** The last step of each output that was certain. The first one is, because nothing has moved yet since this app asked. */
-    private val known = mutableMapOf(output to step)
+    /** The last step of each output that was certain. The first one is, unless sound moves just as this app starts. */
+    private val known = if (media.isMoving) mutableMapOf() else mutableMapOf(output to step)
 
     /** Sound was seen moving. Until then, a step that has not changed says nothing. */
     private var movesUntilMs = 0L

@@ -1739,14 +1739,17 @@ class GuardEngineTest {
         for (seed in 0 until 150) {
             val random = Random(seed)
             val tv = FakeTv(chosenStep = random.nextInt(1, 21))
-            tv.volumePlace = VolumePlace.entries.random(random)
+            val place = VolumePlace.entries.random(random)
+            tv.volumePlace = place
+            // Headphones can set their volume themselves one time and leave it to Android the next time.
+            tv.onMove = { tv.volumePlace = if (it == "Bluetooth") listOf(VolumePlace.BEFORE_EFFECT, VolumePlace.AFTER_EFFECT).random(random) else place }
             if (random.nextBoolean()) tv.dbAnyway = { listOf(-17.0, -8.5, -5.7).getOrElse(it - 1) { 0.0 } }
             tv.meterAfterEffect = random.nextInt(4) == 0
             tv.diesQuietly = random.nextBoolean()
             tv.reports = random.nextBoolean()
             tv.happensLate = random.nextBoolean()
             repeat(25) {
-                when (random.nextInt(24)) {
+                when (random.nextInt(25)) {
                     0 -> tv.soundDb = null
                     1, 2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4 -> tv.choose(random.nextInt(0, 21))
@@ -1785,6 +1788,7 @@ class GuardEngineTest {
                     }
                     22 -> tv.duringSilence = { tv.pressUp() }
                     23 -> tv.output = if (tv.output.endsWith(FakeTv.SURROUND)) "HDMI" else "HDMI" + FakeTv.SURROUND
+                    24 -> tv.awake = !tv.awake
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
             }
@@ -1794,6 +1798,7 @@ class GuardEngineTest {
             tv.duringStep = {}
             tv.bypasses = false
             tv.tunnelled = false
+            tv.awake = true
             tv.app = "calm"
             tv.soundDb = speechDb
             for (output in listOf("Bluetooth", "HDMI")) {
