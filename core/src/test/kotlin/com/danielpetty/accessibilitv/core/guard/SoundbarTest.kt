@@ -131,6 +131,30 @@ class SoundbarTest {
 
     /** Whoever finds the TV too loud must never get it louder. */
     @Test
+    fun `when the TV wakes up, it shows again who turns the sound down`() = each { soundbar, steps, step ->
+        val tv = tv(soundbar, steps, step)
+        // What Android turns down that far, the meter hardly hears any more.
+        if (tv.dbOfStep(step) < -40) return@each
+        tv.run(60.0)
+        for (place in listOf(VolumePlace.BEFORE_EFFECT, behind)) {
+            tv.awake = false
+            tv.run(5.0)
+            tv.awake = true
+            tv.volumePlace = place
+            tv.run(90.0)
+            tv.soundDb = speechDb
+            tv.run(30.0)
+            val case = "$soundbar, step $step of $steps, $place"
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, case)
+            // Close to full volume nothing can tell, and it makes hardly any difference.
+            val mostDb = 6 + minOf(-tv.dbOfStep(step), OutputCheck.CLEAR_DB)
+            assertTrue(tv.roomDb(speechDb + 22) < tv.roomDb(speechDb) + mostDb, "$case: ${tv.roomDb(speechDb + 22) - tv.roomDb(speechDb)} dB above speech")
+            tv.soundDb = null
+        }
+        assertEquals(0, tv.timesSet)
+    }
+
+    @Test
     fun `volume down stays down`() = each { soundbar, steps, step ->
         for (afterMs in listOf(100, 400, 800, 1_500, 5_000)) {
             val tv = tv(soundbar, steps, step)

@@ -49,6 +49,7 @@ class GuardEngine(
     private var outputSinceMs = 0L
     private var app: String? = null
     private var wasTunnelled = false
+    private var wasAwake = false
     private var idleSinceMs: Long? = null
 
     // The effect.
@@ -152,6 +153,12 @@ class GuardEngine(
     /** For how many steps sound was louder than it can be when Android turns it down ahead of the effect, and from when on that counts. */
     private var tooLoudSteps = 0
     private var tooLoudFromMs = 0L
+
+    /** For how many steps everything was softer than speech since the output in use has connected. Null once that is settled. */
+    private var softSteps: Int? = 0
+
+    /** The step at which the guard has stopped to believe what it knew. Until somebody changes it, nobody has settled for what came of that. */
+    private var doubtedStep: Int? = null
 
     // Loud moments.
     private val spikes = SpikeDetector()
@@ -276,7 +283,7 @@ class GuardEngine(
         if (isHeard(tv)) {
             if (protection.enabled != wasHeldDown) listenedSteps = 0
             wasHeldDown = protection.enabled
-            listenedSteps++
+            if (step != doubtedStep) listenedSteps++
         }
         // The guard may have to start again before it knows better.
         if (!isVolumeCertain && listenedSteps >= LISTENED_STEPS && (tv.output in memory.chosenByEar) != wasHeldDown) {
@@ -383,6 +390,7 @@ class GuardEngine(
             passingStep = null
             listenedSteps = 0
             wasHeldDown = true
+            doubtedStep = null
             needlessDb = memory.comesBack[tv.output] ?: 0.0
             needlessFadeDb = SLOW_FADE_DB
             // Android keeps a volume for each device, so one that was left turned down is still turned down.
@@ -395,7 +403,10 @@ class GuardEngine(
             output = tv.output
             device = tv.device
             isSoundbar = tv.soundbar
+            wasAwake = false
         }
+        if (tv.awake && !wasAwake) doubt(tv, nowMs)
+        wasAwake = tv.awake
         if (tv.app != app) {
             app = tv.app
             settled = false
@@ -411,6 +422,22 @@ class GuardEngine(
         // Nothing plays while someone walks through the menus either, but the clicks can be heard.
         val quiet = tv.awake && !tv.playing && (level == null || hearsNothing())
         idleSinceMs = if (quiet) idleSinceMs ?: nowMs else null
+    }
+
+    /**
+     * Headphones and soundbars can set their volume themselves on one evening, and leave it to Android on the next. So what is
+     * known about them has to show again each time they connect, and when the TV wakes up.
+     */
+    private fun doubt(tv: TvState, nowMs: Long) {
+        outputSinceMs = nowMs
+        softSteps = 0
+        if (!mayTakeVolume(tv)) return
+        checkedOutputs -= tv.output
+        outputCheckTries = 0
+        // Nobody has heard yet what comes of that when it is wrong now.
+        listenedSteps = 0
+        saidAhead -= tv.output
+        finder.askAgain(nowMs)
     }
 
     // ---- Effect
@@ -625,6 +652,7 @@ class GuardEngine(
     /** At this moment, [output] is judged rightly. */
     private fun forgetListener(output: String) {
         listenedSteps = 0
+        doubtedStep = null
         keep { it.copy(chosenByEar = it.chosenByEar - output) }
     }
 
@@ -800,7 +828,10 @@ class GuardEngine(
      * Whether it makes sense to look if Android refuses to change the volume. Soundbars would take that for a key press, and
      * headphones always follow.
      */
-    private fun canRefuse(tv: TvState) = !tv.soundbar && !tv.wireless && tv.output !in leftAlone
+    private fun canRefuse(tv: TvState) = !mayTakeVolume(tv) && tv.output !in leftAlone
+
+    /** Headphones and soundbars may set their volume themselves. It takes them a moment to say so. */
+    private fun mayTakeVolume(tv: TvState) = tv.wireless || tv.soundbar
 
     /**
      * No film is louder than full scale. So what reaches the effect louder than that can be at this [step] was not turned down
@@ -813,10 +844,11 @@ class GuardEngine(
         val now = level ?: return
         val traits = traitsOf(tv.output)
         if (tv.others) tooLoudFromMs = maxOf(tooLoudFromMs, nowMs + GONE_MS)
-        if (!tv.wireless || traits.volumePlace != VolumePlace.BEFORE_EFFECT || !tv.playing || step == 0 || nowMs < tooLoudFromMs) return
+        if (!tv.wireless || !tv.playing || step == 0 || nowMs < tooLoudFromMs) return
         val loudestDb = volume.dbOf(step)
         // Near full volume there is little to put right, and nothing that could tell when this is wrong.
         if (loudestDb > -OutputCheck.CLEAR_DB) return
+        if (traits.volumePlace != VolumePlace.BEFORE_EFFECT) return noticeSoftness(now, step, traits, tv.output)
         if (now <= loudestDb + SAME_DB || hearsOnlyClicks() || ++tooLoudSteps < TOO_LOUD_STEPS) return
         tooLoudSteps = 0
         when {
@@ -826,6 +858,25 @@ class GuardEngine(
             traits.heard -> checkedOutputs -= tv.output
             else -> judgeBy(traits.copy(volumePlace = VolumePlace.AFTER_EFFECT), tv.output, step)
         }
+    }
+
+    /**
+     * The other way round: headphones that are known to set their volume themselves have connected without doing so. Then
+     * everything arrives far quieter than films are, and the limits are far too high to hold anything down. Some films begin
+     * softly, so this takes a while. When it is wrong, the first few sentences show that. At a higher volume they would not,
+     * nor would they to a meter that only hears what the limits leave of them.
+     */
+    private fun noticeSoftness(now: Double, step: Int, traits: OutputTraits, output: String) {
+        val steps = softSteps?.takeUnless { traits.meterAfterEffect } ?: return
+        val usualDb = volume.dbAnyway(step)
+        val loudestDb = volume.dbOf(step) + SAME_DB
+        if (output in saidAhead || loudestDb > usualDb + SOFT_SPEECH_DB || hearsNothing() || hearsOnlyClicks()) return
+        softSteps = if (now > minOf(loudestDb, usualDb + SOFT_DB)) null else steps + 1
+        if (steps < SOFT_STEPS) return
+        softSteps = null
+        listenedSteps = 0
+        doubtedStep = step
+        judgeBy(OutputTraits(), output, step)
     }
 
     /**
@@ -946,7 +997,8 @@ class GuardEngine(
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             // Below step 1 there is only silence.
             val hasRoom = if (canRefuse(tv)) step > 1 && !keeper.isLowered else step > 0
-            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && hasRoom && volume.isCertain
+            val hasSpoken = !mayTakeVolume(tv) || nowMs - outputSinceMs >= NEW_OUTPUT_MS
+            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && hasRoom && hasSpoken && volume.isCertain
             if (idle && ready && tv.output !in checkedOutputs && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, tv, nowMs)
             return 0.0
         }
@@ -1089,6 +1141,13 @@ class GuardEngine(
         const val MOVED_MS = 3_000L
 
         const val TOO_LOUD_STEPS = (2_000 / GuardController.TICK_MS).toInt()
+
+        /** Hardly any film stays below this level for so long. */
+        const val SOFT_DB = -35.0
+
+        /** Voices are hardly ever softer than this. */
+        const val SOFT_SPEECH_DB = -30.0
+        const val SOFT_STEPS = (30_000 / GuardController.TICK_MS).toInt()
 
         /** By then, somebody has settled in, and what they hear has to stay as it is. Android has been asked again before that. */
         const val LISTENED_STEPS = (15_000 / GuardController.TICK_MS).toInt()

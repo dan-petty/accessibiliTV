@@ -17,10 +17,13 @@ class HeadphonesTest {
     /** What Android leaves of the highest step at the steps 1, 2 and 3: in the versions 10 and 11, from 12 to 14, and later. */
     private val shares = listOf(listOf(0.5, 0.7, 0.85), listOf(0.6, 0.8, 0.9), emptyList())
 
-    private fun tv(steps: Int, share: List<Double>, step: Int, place: VolumePlace = headphones, says: Boolean = false, known: Boolean = false) =
-        FakeTv(GuardMemory(outputs = if (known) mapOf("Bluetooth" to OutputTraits(place, heard = true)) else emptyMap()), step, steps).apply {
+    private fun tv(
+        steps: Int, share: List<Double>, step: Int, place: VolumePlace = headphones, says: Boolean = false, known: Boolean = false, meterAfter: Boolean = false,
+    ) =
+        FakeTv(GuardMemory(outputs = if (known) mapOf("Bluetooth" to OutputTraits(place, meterAfter, heard = true)) else emptyMap()), step, steps).apply {
             output = "Bluetooth"
             volumePlace = place
+            meterAfterEffect = meterAfter
             reports = says
             dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else mediaDb(100.0 * it / steps) }
             dbAnyway = { share.getOrNull(it - 1)?.let { part -> mediaDb(100.0 * (steps * part).toInt() / steps) } ?: 0.0 }
@@ -84,6 +87,69 @@ class HeadphonesTest {
             val case = "step $step of $steps, $share, says $says, restarts $restarts, switched on $switchedOn"
             assertEquals(step, tv.step, case)
             assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.5, case)
+        }
+    }
+
+    /** Android turns the sound down ahead of the effect then, so the limits have to follow the volume. */
+    @Test
+    fun `headphones that connect without setting the volume themselves are found out as well`() = each { steps, share, says ->
+        for (step in 1..steps) for (quietS in listOf(0, 40)) {
+            val tv = tv(steps, share, step, says = says, known = true)
+            tv.output = "TV speakers"
+            tv.soundDb = speechDb.takeIf { quietS == 0 }
+            tv.run(20.0)
+            tv.output = "Bluetooth"
+            tv.volumePlace = VolumePlace.BEFORE_EFFECT
+            tv.run(quietS.toDouble())
+            tv.soundDb = speechDb
+            tv.run(35.0)
+            val volumeDb = tv.dbOfStep(step)
+            // Close to full volume nothing can tell, and it makes hardly any difference.
+            val mostDb = if (volumeDb > -OutputCheck.CLEAR_DB) 6 - volumeDb else 6.0
+            fun check() = (tv.roomDb(speechDb + 22) - tv.roomDb(speechDb)).let { assertTrue(it < mostDb, "step $step of $steps, $share, says $says, $quietS s of silence: $it dB above speech") }
+            // The louder they play, the less the first film can tell.
+            if (says || quietS > 0 || volumeDb < tv.dbAnyway(step) - 32) check()
+            tv.soundDb = null
+            tv.run(40.0)
+            tv.soundDb = speechDb
+            tv.run(5.0)
+            check()
+        }
+    }
+
+    /** Some of them say a few seconds later that they set the volume themselves. */
+    @Test
+    fun `nothing is measured before headphones have said what they can do`() = each { steps, share, says ->
+        for (step in 1..steps) for (known in listOf(false, true)) {
+            val tv = tv(steps, share, step, says = says, known = known)
+            tv.output = "TV speakers"
+            tv.run(60.0)
+            tv.output = "Bluetooth"
+            tv.volumePlace = VolumePlace.BEFORE_EFFECT
+            tv.run(4.0)
+            tv.volumePlace = headphones
+            tv.run(60.0) {
+                val found = tv.saved.outputs["Bluetooth"]
+                assertTrue(found == null || found.volumePlace == headphones || tv.dbOfStep(step) > -OutputCheck.CLEAR_DB, "step $step of $steps, $share, known $known")
+            }
+        }
+    }
+
+    @Test
+    fun `a film that begins softly is soon as loud as it should be`() = each { steps, share, says ->
+        for (step in 1..steps) for (softDb in listOf(-40.0, -55.0)) for (meterAfter in listOf(false, true)) {
+            val tv = tv(steps, share, step, says = says, known = true, meterAfter = meterAfter)
+            tv.soundDb = softDb
+            tv.run(120.0)
+            tv.soundDb = speechDb
+            tv.run(12.0)
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "step $step of $steps, $share, says $says, $softDb dB, meter after effect: $meterAfter")
+            if (meterAfter) continue
+            tv.soundDb = softDb
+            tv.run(120.0)
+            tv.soundDb = speechDb
+            tv.run(0.5)
+            assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.0, "the next soft scene is nothing new, step $step of $steps, $share")
         }
     }
 
