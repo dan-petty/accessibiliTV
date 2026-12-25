@@ -55,6 +55,7 @@ class PhraseCareTest {
             "and so my fellow americans ask knot" to "And so, my fellow Americans, ask not",
             "Frees!" to "Freeze!",
             "明日は飴が降るでしょう。" to "明日は雨が降るでしょう。",
+            "I do knot no where they went, I didn’t sea them." to "I do not know where they went, I didn't see them.",
         )) {
             model.answer = { line(said) }
             assertEquals(said, care.improve(heard))
@@ -83,6 +84,11 @@ class PhraseCareTest {
             "You lied to me, you son of a bitch, and I believed you." to line("You lied to me, and I believed you."),
             "Do not open that door, whatever happens." to line("Do open that door, whatever happens."),
             "明日は雨が降るでしょう。" to line("今夜は家にいてください。"),
+            "He is not a suspect in this case any more." to line("He is now a suspect in this case any more."),
+            "You can't trust anybody who works in there." to line("You can trust anybody who works in there."),
+            "Ich habe nicht auf ihn geschossen." to line("Ich habe noch auf ihn geschossen."),
+            "The train leaves at 15 past the hour." to line("The train leaves at 50 past the hour."),
+            "他不是我的朋友。" to line("他正是我的朋友。"),
             "I will never go back." to line(""),
             "I will never go back." to """{"text":["I will never go home."]}""",
             "I will never go back." to """{}""",

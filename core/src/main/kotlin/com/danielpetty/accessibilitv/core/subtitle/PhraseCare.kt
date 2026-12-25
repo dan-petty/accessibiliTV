@@ -105,12 +105,17 @@ class PhraseCare(
     /**
      * Whether [better] is the same line with some other letters in it, because words that sound alike mostly look alike as well,
      * and are about as long. A line that has become longer or shorter has an answer or the line before in it, or leaves words out.
+     * A few letters are enough to turn its meaning round, so no "not" may go and no number change.
      */
     private fun isRepair(phrase: String, better: String): Boolean {
         val heard = lettersOf(phrase)
         val repaired = lettersOf(better)
-        return better != phrase && abs(repaired.size - heard.size) <= MOST_LONGER && edits(heard, repaired) <= heard.size * 2 / 5
+        return better != phrase && abs(repaired.size - heard.size) <= MOST_LONGER && edits(heard, repaired) <= heard.size * 2 / 5 &&
+            heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && negations(better) >= negations(phrase)
     }
+
+    private fun negations(text: String) = WORD.findAll(text.lowercase().replace('’', '\''))
+        .count { it.value in NEGATIONS || it.value.endsWith("n't") || it.value.startsWith("kein") } + text.count { it in "不没" }
 
     private fun lettersOf(text: String) = text.filter(Char::isLetterOrDigit).toList()
 
@@ -122,6 +127,11 @@ class PhraseCare(
         const val OFTEN = 3
         const val REST_MS = 60_000L
         val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
+        val WORD = Regex("[\\p{L}\\p{N}']+")
+        val NEGATIONS = setOf(
+            "no", "not", "nor", "none", "nobody", "nothing", "nowhere", "never", "cannot",
+            "nicht", "nichts", "nie", "ne", "pas", "non", "não", "nem", "не", "нет", "ни",
+        )
 
         val REPAIRED = strictObject { field("text", "string", "The line as it was said and nothing else") }
         val TRANSLATED = strictObject { field("text", "string", "The translated line and nothing else") }
