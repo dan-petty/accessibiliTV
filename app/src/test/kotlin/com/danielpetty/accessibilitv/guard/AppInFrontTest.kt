@@ -39,7 +39,7 @@ class AppInFrontTest {
     @Test
     fun `some windows never count`() {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, "keys/.Service")
-        for (app in listOf("keys", "android", "com.android.systemui", context.packageName, null)) assertNull(opens(app))
+        for (app in listOf("keys", "android", "com.android.systemui", "com.android.tv.settings", context.packageName, null)) assertNull(opens(app))
         assertEquals("films", opens("films"))
     }
 }

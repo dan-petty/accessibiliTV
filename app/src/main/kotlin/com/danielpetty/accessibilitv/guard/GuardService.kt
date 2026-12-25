@@ -107,8 +107,8 @@ class GuardService : AccessibilityService() {
     }
 }
 
-/** These parts of Android only show something on top of an app. */
-private val NOT_APPS = setOf("android", "com.android.systemui")
+/** These parts of Android only show something on top of an app. The settings look like a small panel, but Android calls them a full screen. */
+private val NOT_APPS = setOf("android", "com.android.systemui", "com.android.tv.settings")
 
 /** The app that has come to the front, or null when [event] does not say so. This app itself does not count. */
 internal fun Context.appInFront(event: AccessibilityEvent): String? {
