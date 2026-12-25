@@ -43,8 +43,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
+import java.io.File
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -287,6 +289,27 @@ class KeeperServiceTest {
         note.update { it.copy(guardWanted = false) }
         shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
         assertEquals("the next guard has to know as well", 10, note.read().turnedDown.values.single().from)
+    }
+
+    /**
+     * Many TVs that end the guard end the rest of the app a moment later. But storage can be slow just then, and here whoever
+     * writes the note has to wait until somebody reads it.
+     */
+    @Test
+    fun `before the TV is turned down there is a note of it, unless that takes too long`() {
+        val fresh = File(context.filesDir, "keeper.json.new")
+        assertEquals(0, ProcessBuilder("mkfifo", fresh.path).start().waitFor())
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+        val from = System.nanoTime()
+        val turningDown = thread { note.update { context.turnDown(it) } }
+        while (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 10 && System.nanoTime() - from < 10_000_000_000) Thread.sleep(1)
+        val afterMs = (System.nanoTime() - from) / 1_000_000
+        assertTrue(fresh.inputStream().use { it.readBytes() }.isNotEmpty())
+        turningDown.join()
+        assertTrue("turned down after $afterMs ms", afterMs in 100..<10_000)
+        assertTrue(fresh.delete())
+        note.update { it.copy(guardWanted = true) }
+        assertEquals(10, AppFiles(context).keeperNote.read().turnedDown.values.single().from)
     }
 
     /** Up to Android 12L, such a soundbar takes any change of the volume for one press of a key. */

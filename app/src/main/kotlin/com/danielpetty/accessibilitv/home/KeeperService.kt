@@ -189,6 +189,11 @@ class KeeperService : Service() {
 /** Android ends the guard while another profile of the TV is in use. Only since Android 12 an app may ask for that. */
 internal val Context.isInFront get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || getSystemService(UserManager::class.java).isUserForeground
 
+internal fun Context.mediaVolume() = getSystemService(AudioManager::class.java).let { AndroidVolume(it, Outputs(it, contentResolver)) }
+
+/** Without a guard, every moment counts more than a note in the file. */
+private const val NOTE_MS = 100L
+
 /** The best that is left while nothing holds loud sounds down. The guard needs the changed [note] to undo it. */
 internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val files = AppFiles(this)
@@ -202,7 +207,9 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val onlyKnowsKeys = onlyKnowsKeys(outputs.inUse(), memory)
     val byDb = if (onlyKnowsKeys) 0.0 else protection.lowerUnprotectedDb
     val held = if (onlyKnowsKeys) emptyMap() else memory.held
-    val lowered = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read(), held)
+    val lowered = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read(), held, { fresh ->
+        home.note.update(NOTE_MS) { it.copy(turnedDown = it.turnedDown + fresh) }
+    })
     if (volume.step != before) Log.i("Keeper", "Nothing holds loud sounds down, so the volume of ${volume.output} went from $before to ${volume.step}")
     return note.copy(turnedDown = note.turnedDown + lowered)
 }

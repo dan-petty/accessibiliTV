@@ -1411,6 +1411,19 @@ class GuardEngineTest {
         play(600.0) { assertEquals(15, tv.step) }
     }
 
+    /** The meter shows nothing but clicks then, with nothing at all in between. */
+    @Test
+    fun `a game with short sounds is left alone when Android says that it goes through the guard`() {
+        for (everyMs in listOf(500, 1_000, 2_500)) {
+            val tv = playing().apply { reports = true }
+            tv.soundDb = FakeTv.NOTHING_DB
+            tv.run(60.0) {
+                if (tv.nowMs % everyMs == 0L) tv.clicksMs += tv.nowMs
+                assertEquals(15, tv.step, "every $everyMs ms")
+            }
+        }
+    }
+
     @Test
     fun `a film that goes past turns the TV down, whatever the app is called`() {
         for (says in listOf(false, true)) {
@@ -1570,6 +1583,45 @@ class GuardEngineTest {
         }
     }
 
+    /** Otherwise the TV would get quieter each time that the guard dies just then. */
+    @Test
+    fun `whenever the guard turns the TV down, there is a note of that already`() {
+        var timesDown = 0
+        for (questions in 0..60) {
+            val tv = playing { bypasses = true }.apply { reports = true }
+            tv.run(10.0) {
+                tv.questionsBefore = questions
+                tv.duringStep = {
+                    if (tv.step < 15) {
+                        timesDown++
+                        assertEquals(LoweredVolume(15, 12), tv.saved.loweredVolumes["HDMI"], "after $questions questions")
+                    }
+                }
+            }
+            assertEquals(12, tv.step)
+        }
+        assertTrue(timesDown > 0)
+    }
+
+    /** They have the same step as the TV had, so it looks as if the TV had not followed. */
+    @Test
+    fun `headphones that connect just when the TV is turned down do not keep it from coming back up`() {
+        for (questions in 0..60) {
+            val tv = playing { bypasses = true }.apply { reports = true }
+            tv.run(3.0) {
+                tv.questionsBefore = questions
+                tv.duringStep = { if (tv.step < 15) tv.output = "Bluetooth" }
+            }
+            tv.duringStep = {}
+            tv.output = "HDMI"
+            tv.run(5.0)
+            tv.bypasses = false
+            tv.app = "news"
+            tv.run(10.0)
+            assertEquals(15, tv.step, "after $questions questions")
+        }
+    }
+
     @Test
     fun `letting go leaves the TV as the person set it`() {
         val tv = playing { bypasses = true }
@@ -1653,6 +1705,86 @@ class GuardEngineTest {
         tv.run(5.0)
         assertEquals(15, tv.step)
         assertTrue(tv.saved.loweredVolumes.isEmpty())
+    }
+
+    /** The rest of the app may end right then as well. */
+    @Test
+    fun `when the TV is turned down without the guard, the note of that comes first`() {
+        val tv = playing()
+        tv.run(5.0)
+        val notes = mutableListOf<Pair<Int, Map<String, LoweredVolume>>>()
+        tv.restartGuard { tv.turnDownWithoutGuard { notes += tv.step to it } }
+        assertEquals(listOf(15 to mapOf("HDMI" to LoweredVolume(15, 12, forNobody = true))), notes)
+        assertEquals(12, tv.step)
+    }
+
+    /** Then there is nothing to bring back later, and the next try may work. */
+    @Test
+    fun `a TV that cannot be turned down without the guard gets no note of it`() {
+        val tv = playing { volumePlace = VolumePlace.ELSEWHERE }
+        tv.run(5.0)
+        tv.restartGuard { tv.turnDownWithoutGuard().also { assertEquals(emptyMap(), it) } }
+        assertEquals(15, tv.step)
+    }
+
+    /** The guard can be gone for days. Somebody may turn the TV up again in the meantime, and later down to the very same step. */
+    @Test
+    fun `what somebody chooses while the guard is gone counts`() {
+        for (isPlaying in listOf(true, false)) for (chosen in listOf(listOf(15, 12), listOf(12), listOf(9, 12), listOf(20, 15), listOf(14), listOf(0, 12), listOf(20, 0))) {
+            val tv = playing()
+            tv.run(5.0)
+            tv.restartGuard {
+                chosen.fold(tv.turnDownWithoutGuard()) { note, step ->
+                    tv.choose(step)
+                    tv.leaveAsChosen(note)
+                }
+            }
+            if (!isPlaying) tv.soundDb = null
+            tv.run(10.0)
+            // Nobody can tell a TV that is muted for a while from one whose volume went to 0, so that is no choice.
+            val expected = when (chosen) {
+                listOf(12), listOf(0, 12) -> 15
+                else -> chosen.last()
+            }
+            assertEquals(expected, tv.step, "$chosen, playing: $isPlaying")
+            assertTrue(tv.saved.loweredVolumes.isEmpty() || tv.muted)
+        }
+    }
+
+    /** For a moment, their step comes with the name of the TV, and the app may look right then. */
+    @Test
+    fun `headphones that connect while the guard is gone do not count as a new volume for the TV`() {
+        val note = mapOf("HDMI" to LoweredVolume(15, 12, forNobody = true))
+        for (connectAfter in 0..4) for (nameIsLate in listOf(true, false)) {
+            var looks = 0
+            val volume = object : MediaVolume {
+                private fun areConnected() = ++looks > connectAfter
+                override val output get() = if (areConnected() && !nameIsLate) "Bluetooth" else "HDMI"
+                override val isMoving get() = areConnected() && nameIsLate
+                override val step get() = if (areConnected()) 7 else 12
+                override fun dbOf(step: Int) = 2.0 * (step - 15)
+                override fun dbAnyway(step: Int) = 0.0
+                override fun othersDb() = 0.0
+                override fun set(step: Int) = error("it only looks")
+            }
+            assertEquals(note, leaveAsChosen(volume, note, own = emptyMap()), "after $connectAfter looks, the name comes late: $nameIsLate")
+        }
+    }
+
+    @Test
+    fun `what a guard has turned down that has died again is nobody's choice`() {
+        // It dies before anyone has told it that the TV was turned down already.
+        val tv = playing { bypasses = true }.apply { reports = true }
+        tv.tellsLateMs = 5_000
+        lateinit var note: Map<String, LoweredVolume>
+        tv.restartGuard { tv.turnDownWithoutGuard().also { note = it } }
+        tv.run(3.0)
+        assertEquals(9, tv.step)
+        tv.restartGuard { tv.leaveAsChosen(note).also { assertEquals(note, it) } }
+        tv.app = "news"
+        tv.bypasses = false
+        tv.run(10.0)
+        assertEquals(15, tv.step)
     }
 
     @Test

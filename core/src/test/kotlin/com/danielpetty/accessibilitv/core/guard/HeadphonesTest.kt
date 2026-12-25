@@ -135,15 +135,115 @@ class HeadphonesTest {
     /** Then the guard would keep a film as soft as it is on headphones that it does not know yet. */
     @Test
     fun `nobody sets the volume by the clicks in the menus`() {
-        for (hasPlayer in listOf(false, true)) {
+        // Some app has a player for something else all the time, and nothing comes out of it. Or its media player goes on, and is next to silent.
+        for (player in listOf(null, "others", "media")) {
             val tv = tv(15, shares[0], 5)
-            // Some app has a player for something else all the time, and nothing comes out of it.
-            if (hasPlayer) tv.otherDb = -150.0
+            if (player == "others") tv.otherDb = -150.0
+            if (player == "media") tv.soundDb = -95.9
             tv.run(30.0) { if (tv.nowMs % 600 < GuardController.TICK_MS) tv.clicksMs += tv.nowMs }
             tv.soundDb = speechDb
             tv.run(10.0)
             assertEquals(headphones, tv.saved.outputs["Bluetooth"]?.volumePlace)
-            assertEquals(5, tv.step, "a player: $hasPlayer")
+            assertEquals(5, tv.step, "a player: $player")
+        }
+    }
+
+    /** Some apps beep with a player that is no media, and goes on in silence for a while. */
+    private fun FakeTv.beep(seconds: Double) = run(seconds) { otherDb = if (nowMs % 1_200 < 150) -30.0 else -150.0 }
+
+    @Test
+    fun `nor by the beeps of a menu`() = each { steps, share, says ->
+        for (step in steps / 5..steps * 3 / 4 step 2) for (restS in listOf(0.0, 20.0)) {
+            val tv = tv(steps, share, step, says = says)
+            tv.run(1.0)
+            tv.beep(60.0)
+            // Long enough for the guard to find out who sets the volume, or not.
+            tv.run(restS)
+            tv.otherDb = null
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            assertEquals(step, tv.step, "$steps steps, $share, says $says, $restS s of rest")
+        }
+    }
+
+    /** It is so quiet that most people do not even notice it. But the meter goes on hearing it for half a second. */
+    @Test
+    fun `nor by the tone of the check`() = each { steps, share, says ->
+        for (step in steps / 5..steps * 3 / 4 step 2) for (then in listOf("it begins", "it ends", "the headphones connect")) for (afterS in listOf(0.1, 0.3, 0.6, 1.0, 2.0)) {
+            val tv = tv(steps, share, step, says = says)
+            // Some app has a player for something else all the time.
+            tv.otherDb = -150.0
+            if (then == "the headphones connect") tv.output = "TV speakers"
+            while (tv.toneDb == null) tv.run(0.05)
+            while (then == "it ends" && tv.toneDb != null) tv.run(0.05)
+            tv.output = "Bluetooth"
+            tv.run(afterS)
+            tv.pressDown()
+            tv.run(60.0)
+            tv.otherDb = null
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            assertEquals(step - 1, tv.step, "$steps steps, $share, says $says, step $step, $afterS s after $then")
+        }
+    }
+
+    /** On a new output, everything can be louder or softer than it was. */
+    @Test
+    fun `nor by what they have heard elsewhere just before`() = each { steps, share, says ->
+        for (output in listOf("Bluetooth", "HDMI")) for (step in steps / 5..steps * 3 / 4 step 2) {
+            val tv = tv(steps, share, step, says = says)
+            tv.output = "TV speakers"
+            tv.soundDb = speechDb
+            tv.run(20.0)
+            tv.output = output
+            tv.soundDb = null
+            tv.run(0.7)
+            tv.pressDown()
+            tv.run(60.0)
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            assertEquals(step - 1, tv.step, "$output, $steps steps, $share, says $says, step $step")
+        }
+    }
+
+    /** Then it does not matter how short the sound is by which they have set it. */
+    @Test
+    fun `whoever sets the volume by a beep does not get a film that is louder than that`() = each { steps, share, says ->
+        // The second is right between two beeps, when the meter shows nothing at all.
+        for (step in steps / 5..steps / 2 step 2) for (afterS in listOf(0.1, 0.7)) {
+            val tv = tv(steps, share, step, says = says)
+            tv.beep(6.0)
+            repeat(3) {
+                while (tv.nowMs % 1_200 != 0L) tv.beep(0.05)
+                tv.beep(afterS)
+                tv.pressUp()
+                tv.beep(0.6)
+            }
+            val byEar = tv.roomDb(speechDb)
+            tv.beep(10.0)
+            tv.run(20.0)
+            tv.otherDb = null
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            // Below step 1, there is only silence.
+            assertTrue(tv.step == 1 || tv.roomDb(speechDb) < byEar + 1, "${tv.roomDb(speechDb) - byEar} dB louder with $steps steps, $share, says $says, from step $step, now ${tv.step}")
+        }
+    }
+
+    /** Whoever plays it for a while without touching the volume has settled for that. */
+    @Test
+    fun `what comes after a game with short sounds is not louder than the game`() = each { steps, share, says ->
+        for (step in steps / 5..steps * 3 / 4 step 2) {
+            val tv = tv(steps, share, step, says = says)
+            fun play(seconds: Double) = tv.run(seconds) { tv.soundDb = if (tv.nowMs % 1_300 < 300) -25.0 else FakeTv.NOTHING_DB }
+            play(20.0)
+            val game = tv.roomDb(speechDb)
+            play(100.0)
+            tv.soundDb = null
+            tv.run(40.0)
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            assertTrue(tv.roomDb(speechDb) < game + 1, "${tv.roomDb(speechDb) - game} dB louder with $steps steps, $share, says $says, step $step, now ${tv.step}")
         }
     }
 

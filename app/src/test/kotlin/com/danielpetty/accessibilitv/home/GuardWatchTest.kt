@@ -236,6 +236,35 @@ class GuardWatchTest {
         assertEquals("whoever turns the TV up again means it", 6, volume)
     }
 
+    /** Somebody may be up again at the old volume in the meantime, and by chance go back to the very step to which the app had turned the TV down. */
+    @Test
+    fun `whoever changes the volume while the guard is gone finds it like that when the guard is back`() = runTest {
+        volume = 10
+        watch.look()
+        val lowered = volume
+        assertTrue("from 10 to $lowered", lowered in 2..9)
+        suspend fun notedAt(step: Int): LoweredVolume {
+            volume = step
+            repeat(3) {
+                minutesLater(1)
+                watch.look()
+            }
+            assertEquals(step, volume)
+            return AppFiles(context).keeperNote.read().turnedDown.values.single()
+        }
+        val turnedDown = LoweredVolume(from = 10, to = lowered, forNobody = true)
+        assertEquals("nobody has touched it", turnedDown, notedAt(lowered))
+        assertEquals("the TV is muted", turnedDown, notedAt(0))
+        assertEquals("and not any more", turnedDown, notedAt(lowered))
+
+        // A guard has lived for a moment, and has turned the TV further down for an app that goes past it.
+        val output = Outputs(audio, context.contentResolver).inUse().device
+        AppFiles(context).guardMemory.write(GuardMemory(loweredVolumes = mapOf(output to LoweredVolume(from = lowered, to = lowered - 1))))
+        assertEquals(turnedDown, notedAt(lowered - 1))
+        AppFiles(context).guardMemory.write(GuardMemory())
+        for (chosen in listOf(10, lowered, lowered - 1)) assertEquals(LoweredVolume(from = chosen, to = chosen, forNobody = true), notedAt(chosen))
+    }
+
     /** The guard does that itself when an app goes past it. If it dies then, only its own note says so. */
     @Test
     fun `a TV that the guard has turned down before is low enough, and whoever turns it up then means it`() = runTest {

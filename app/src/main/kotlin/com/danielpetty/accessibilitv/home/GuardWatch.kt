@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
+import com.danielpetty.accessibilitv.core.guard.leaveAsChosen
 import com.danielpetty.accessibilitv.guard.SessionListener
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,7 +78,13 @@ class GuardWatch(private val context: Context) {
      * Only once, because somebody who turns the TV up again means it. While the TV is silent, as some are in standby, this
      * does nothing, and the next look has to do it.
      */
-    private fun turnDown() = note.update { if (switch.guardRuns || it.turnedDown.isNotEmpty()) it else context.turnDown(it) }
+    private fun turnDown() = note.update {
+        when {
+            switch.guardRuns -> it
+            it.turnedDown.isEmpty() -> context.turnDown(it)
+            else -> it.copy(turnedDown = leaveAsChosen(context.mediaVolume(), it.turnedDown, context.home.files.guardMemory.read().loweredVolumes))
+        }
+    }
 
     private fun isTimeToTry(atOnce: Boolean): Boolean {
         val nowMs = SystemClock.elapsedRealtime()

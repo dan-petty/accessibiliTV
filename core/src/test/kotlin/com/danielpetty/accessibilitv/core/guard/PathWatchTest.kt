@@ -132,6 +132,15 @@ class PathWatchTest {
         assertEquals(Coverage.READY, watch.update(silent, 600_000))
     }
 
+    /** What Android has said is over with the next sound, but until then all was well. */
+    @Test
+    fun `only the silence after Android's word counts`() {
+        val watch = PathWatch()
+        for (ms in 0L..10_000L step 50) assertEquals(Coverage.READY, watch.update(nothing.copy(path = SoundPath.GUARDED), ms))
+        assertEquals(Coverage.READY, watch.update(nothing, 10_000 + PathWatch.MISSING_MS - 1))
+        assertEquals(Coverage.BYPASSED, watch.update(nothing, 10_000 + PathWatch.MISSING_MS))
+    }
+
     @Test
     fun `replacing effect and meter does not change anything by itself`() {
         val fresh = fine.copy(levelDb = null)

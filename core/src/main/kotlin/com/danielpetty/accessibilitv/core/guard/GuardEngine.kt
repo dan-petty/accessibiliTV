@@ -141,6 +141,13 @@ class GuardEngine(
      */
     private var listenedSteps = 0
 
+    /** For how many steps there has been sound without a break, and when there was any last. The guard's own tone is none. */
+    private var soundSteps = 0
+    private var heardAtMs = LONG_AGO
+
+    /** When that tone was over. */
+    private var toneOverMs = LONG_AGO
+
     /** Whether the protection was on when something was heard last. Otherwise nothing of that was turned down for nothing. */
     private var wasHeldDown = true
 
@@ -323,7 +330,10 @@ class GuardEngine(
         val aheadDb = volumeDb + if (finder.isHalved) HALF_DB else 0.0
         val path = findPath(tv, nowMs).takeUnless { looksForSound(it, tv, nowMs) }
         val isVolumeCertain = isVolumeCertain(tv.output, traits, volumeDb)
-        if (isHeard(tv)) {
+        val isHeard = isHeard(tv)
+        soundSteps = if (isHeard) soundSteps + 1 else 0
+        if (isHeard) heardAtMs = nowMs
+        if (isHeard && isListening(tv)) {
             if (protection.enabled != wasHeldDown) listenedSteps = 0
             wasHeldDown = protection.enabled
             listenedSteps++
@@ -427,7 +437,7 @@ class GuardEngine(
     private fun noticeChanges(tv: TvState, nowMs: Long) {
         if (tv.output != output) {
             // What the check has lowered is on the old output now. It comes back when that one is in use again.
-            if (outputCheck != null) tone.stop()
+            if (outputCheck != null) stopTone()
             outputCheck = null
             soundCheck = null
             outputCheckTries = 0
@@ -440,6 +450,7 @@ class GuardEngine(
             shownStep = null
             passingSteps.clear()
             listenedSteps = 0
+            heardAtMs = LONG_AGO
             returned = null
             heldBefore = memory.held[tv.device]
             controller.hold(heldBefore?.db ?: 0.0)
@@ -574,7 +585,16 @@ class GuardEngine(
     private fun hearsNothing(hiddenDb: Double = 0.0) = level.let { it != null && (it == PathWatch.ZERO_DB || it + hiddenDb <= PathWatch.NOTHING_DB) }
 
     /** Somebody hears what the guard makes of the sound, as far as it can tell. Clicks in the menus are not enough for that. */
-    private fun isHeard(tv: TvState, hiddenDb: Double = 0.0) = effectWorks && (tv.playing || tv.others && !hearsOnlyClicks()) && !hearsNothing(hiddenDb)
+    private fun isHeard(tv: TvState, hiddenDb: Double = 0.0) = effectWorks && (tv.playing || tv.others && !hearsOnlyClicks() && !hearsTone()) && !hearsNothing(hiddenDb)
+
+    /** The meter goes on hearing the tone for half a second. */
+    private fun hearsTone() = outputCheck != null || tickMs - toneOverMs < TONE_GONE_MS
+
+    /**
+     * Somebody listens to what [isHeard]. Some apps beep in their menus through a player that goes on in silence, so what is
+     * no media has to last for a second. Nobody settles for how loud a film is by that.
+     */
+    private fun isListening(tv: TvState) = !hearsOnlyClicks() && (tv.playing || soundSteps >= LASTING_STEPS)
 
     private fun hearsOnlyClicks() = level.let { it != null && meter.peakDb > PathWatch.ZERO_DB && meter.peakDb - it > CLICK_DB }
 
@@ -875,7 +895,8 @@ class GuardEngine(
             heldBefore = null
             controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, tv.playing)
         }
-        if (isChosen && isHeard(tv)) {
+        // What it is about may have been a short sound just before.
+        if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
             // That is a choice by ear.
             listenedSteps = maxOf(listenedSteps, LISTENED_STEPS)
             if (needlessDb < 0 && needlessFadeDb != QUICK_FADE_DB) keepAsHeard(step)
@@ -1002,9 +1023,12 @@ class GuardEngine(
         if (allowed && unprotected) {
             loweredFor = tv.app
             val now = volume.step
+            val before = keeper.lowered
             // Nothing of this sound is held either.
             val lower = keeper.lower(now, protection.lowerUnprotectedDb - controller.heldDb, ::volumeInRoomDb)
             if (lower != null) {
+                // The note comes first, in case this guard dies in the middle of it.
+                rememberLowered()
                 if (turnDown(tv.output, now, lower)) {
                     heldBefore = heldBefore ?: HeldVolume(now, controller.heldDb)
                     holdSoftly(heldAt(lower))
@@ -1015,7 +1039,7 @@ class GuardEngine(
                     settled = true
                 } else {
                     // Nothing has happened yet. The next steps will tell what there is to do.
-                    keeper = VolumeKeeper(memory.loweredVolumes[tv.device])
+                    keeper = VolumeKeeper(before)
                 }
             }
             rememberLowered()
@@ -1224,11 +1248,16 @@ class GuardEngine(
     private fun endOutputCheck() {
         val running = outputCheck ?: return
         outputCheck = null
-        tone.stop()
+        stopTone()
         if (!running.isLowered) return
         keeper = VolumeKeeper(memory.loweredVolumes[device])
         giveBack()
         rememberLowered()
+    }
+
+    private fun stopTone() {
+        tone.stop()
+        toneOverMs = tickMs
     }
 
     // ---- Memory
@@ -1295,6 +1324,16 @@ class GuardEngine(
 
         /** By then, somebody has settled in, and what they hear has to stay as it is. Android has been asked again before that. */
         const val LISTENED_STEPS = (15_000 / GuardController.TICK_MS).toInt()
+
+        /** Shorter ones are just the sounds of a menu. */
+        const val LASTING_STEPS = (1_000 / GuardController.TICK_MS).toInt()
+
+        /** After this long, the meter does not hear the tone any more. */
+        const val TONE_GONE_MS = 700L
+
+        /** Whoever presses a volume key means what they have heard within this time. */
+        const val BY_EAR_MS = 2_000L
+        const val LONG_AGO = -1_000_000L
 
         /** By then, everything that connects has said what it can do. */
         const val NEW_OUTPUT_MS = 10_000L

@@ -157,7 +157,8 @@ class CarefulVolume(
         val isOurs = isCertain && media.step == this.step
         if (isOurs) {
             media.set(step)
-            if (media.step == step) know(step)
+            // If the TV has not taken it, the look below shows that. Headphones that have come in this very moment cannot show it.
+            know(step)
         }
         see(media.step)
         return isOurs

@@ -12,6 +12,7 @@ class CarefulVolumeTest {
         val steps = mutableMapOf("TV" to 10, "Headphones" to 4)
         var muted = false
         var staysMuted = false
+        var refuses = false
         var inUse = "TV"
         override var output = "TV"
         var saysSo = true
@@ -22,7 +23,7 @@ class CarefulVolumeTest {
         override fun dbAnyway(step: Int) = 0.0
         override fun othersDb() = 0.0
         override fun set(step: Int) {
-            if (muted && staysMuted) return
+            if (refuses || muted && staysMuted) return
             steps[inUse] = step
             muted = step == 0
         }
@@ -61,6 +62,15 @@ class CarefulVolumeTest {
         assertTrue(volume.isCertain)
         volume.set(5)
         assertEquals(5, android.step)
+    }
+
+    /** So whoever wanted it can tell at once that it has not worked. */
+    @Test
+    fun `a TV that does not take a new step is certain to have the old one`() {
+        android.refuses = true
+        volume.set(5)
+        assertEquals(10, volume.step)
+        assertTrue(volume.isCertain)
     }
 
     @Test

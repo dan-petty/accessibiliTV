@@ -94,7 +94,8 @@ class PathWatch {
         if (signs.playing && signs.effectWorks) goesPast = when {
             // The ears of a person count more than what Android says.
             signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER -> true.also { proofMs = 0 }
-            signs.path == SoundPath.GUARDED -> false
+            // So the silence until now was just silence, and only what comes after this answer counts.
+            signs.path == SoundPath.GUARDED -> false.also { if (silentSinceMs != null) silentSinceMs = nowMs }
             goesPast -> !isProven(soundSinceMs.let { it != null && nowMs - it >= SHORT_MS }, nowMs - updatedMs)
             else -> silentSinceMs.let { it != null && nowMs - it >= if (signs.faint) MOST_PATIENCE_MS else patienceMs }.also { proofMs = 0 }
         }

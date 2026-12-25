@@ -13,6 +13,8 @@ fun turnDownWithoutGuard(
     lowered: Map<String, LoweredVolume>,
     owed: OwedSound,
     held: Map<String, HeldVolume> = emptyMap(),
+    /** Gets the note right before the volume changes, in case this process dies in the middle of it as well. */
+    keep: (Map<String, LoweredVolume>) -> Unit = {},
     sleep: (Long) -> Unit = Thread::sleep,
 ): Map<String, LoweredVolume> {
     // Headphones that have just connected must not get the volume of the TV. Soon it is known where the sound goes.
@@ -26,13 +28,25 @@ fun turnDownWithoutGuard(
     val lower = if (already.isNotEmpty() || goneDb <= 0) null else VolumeKeeper().lower(step, goneDb, volume::dbOf)
     if (now > 0 && lower == null) return already
     // If somebody has just pressed a key, or headphones have just connected, none of this is right any more.
-    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, held, sleep)
+    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, held, keep, sleep)
+    val note = if (lower == null) already else mapOf(output to LoweredVolume(from = step, to = lower, forNobody = true))
+    keep(note)
     volume.set(lower ?: step)
-    return when (lower) {
-        null -> already
-        volume.step -> mapOf(output to LoweredVolume(from = step, to = lower, forNobody = true))
-        else -> emptyMap()
-    }
+    return if (lower == null || volume.step == lower) note else emptyMap()
+}
+
+/**
+ * What the next guard has to undo of [lowered]. Somebody may have turned the TV up again or further down since then. That stands,
+ * also when they come back to the very step that it was turned down to. A guard that lived for a moment may have turned it further
+ * down as well, but that is in its [own] notes.
+ */
+fun leaveAsChosen(volume: MediaVolume, lowered: Map<String, LoweredVolume>, own: Map<String, LoweredVolume>): Map<String, LoweredVolume> {
+    val output = volume.output
+    val step = volume.step
+    val note = lowered[output] ?: return lowered
+    // Android also shows step 0 while the TV is muted. And while headphones connect, the step can already be theirs.
+    if (step == 0 || step == note.to || step == own[output]?.to || volume.isMoving || volume.output != output) return lowered
+    return lowered + (output to LoweredVolume(from = step, to = step, forNobody = true))
 }
 
 /** Together, that is one second. */
