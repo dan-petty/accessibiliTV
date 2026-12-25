@@ -25,6 +25,7 @@ import com.danielpetty.accessibilitv.core.settings.Hub
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.home.home
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -218,11 +219,15 @@ class AssistantScreensTest : RemoteControl() {
     @Test
     fun `a phone can read the code from the screen`() {
         show { PhonePage("A key for Claude", "You can make a key at platform.claude.com, under \"API keys\".", listOf(PhoneField("key", "Key")), InetAddress::getLoopbackAddress) { null } }
-        waitFor(hasContentDescription("Code for the camera of a phone"))
+        val code = hasContentDescription("Code for the camera of a phone")
+        waitFor(code)
         picture("phone")
         val screen = BitmapFactory.decodeFile("build/pictures/phone.png")
         val colours = IntArray(screen.width * screen.height).also { screen.getPixels(it, 0, screen.width, 0, 0, screen.width, screen.height) }
-        val address = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(screen.width, screen.height, colours)))).text
+        // Each code is different. On a whole screen, this reader misses one in eighty that newer ones read, so it gets only the code.
+        val place = rule.onNode(code).fetchSemanticsNode().boundsInWindow.deflate(8f)
+        val picture = RGBLuminanceSource(screen.width, screen.height, colours).crop(place.left.toInt(), place.top.toInt(), place.width.toInt(), place.height.toInt())
+        val address = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(picture)), mapOf(DecodeHintType.PURE_BARCODE to true)).text
         assertTrue(Regex("http://127\\.0\\.0\\.1:\\d+/#[\\w-]{43}").matches(address))
     }
 

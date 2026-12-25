@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.connect.phone
 
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.awt.image.BufferedImage
@@ -20,8 +21,21 @@ fun main(args: Array<String>) {
     System.out.flush()
 }
 
-/** What the QR code in a picture says. */
+/** What the QR code in a picture says. This reader misses one code in eighty, but not when it looks again from a slant. */
 internal fun codeIn(picture: BufferedImage): String {
-    val pixels = picture.getRGB(0, 0, picture.width, picture.height, null, 0, picture.width)
-    return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(picture.width, picture.height, pixels)))).text
+    for (degrees in listOf(0.0, 3.0, -7.0, 20.0)) {
+        val turned = BufferedImage(picture.width, picture.height, BufferedImage.TYPE_INT_RGB)
+        turned.createGraphics().apply {
+            rotate(Math.toRadians(degrees), picture.width / 2.0, picture.height / 2.0)
+            drawImage(picture, 0, 0, null)
+            dispose()
+        }
+        val pixels = turned.getRGB(0, 0, turned.width, turned.height, null, 0, turned.width)
+        try {
+            return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(RGBLuminanceSource(turned.width, turned.height, pixels)))).text
+        } catch (_: ReaderException) {
+            // Once more from another side.
+        }
+    }
+    error("There is no code in the picture.")
 }
