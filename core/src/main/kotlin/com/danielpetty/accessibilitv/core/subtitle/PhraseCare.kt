@@ -14,6 +14,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlin.math.abs
 
 /**
  * Lets a language model repair misheard words in finished phrases, or translate them.
@@ -101,16 +102,23 @@ class PhraseCare(
         return answer?.text("text")?.replace(LINE_BREAKS, " ")
     }
 
-    /** Whether [better] is the same line with some other letters in it, because words that sound alike mostly look alike as well. */
+    /**
+     * Whether [better] is the same line with some other letters in it, because words that sound alike mostly look alike as well,
+     * and are about as long. A line that has become longer or shorter has an answer or the line before in it, or leaves words out.
+     */
     private fun isRepair(phrase: String, better: String): Boolean {
-        val letters = lettersOf(phrase)
-        return better != phrase && edits(letters, lettersOf(better)) <= letters.size * 2 / 5
+        val heard = lettersOf(phrase)
+        val repaired = lettersOf(better)
+        return better != phrase && abs(repaired.size - heard.size) <= MOST_LONGER && edits(heard, repaired) <= heard.size * 2 / 5
     }
 
     private fun lettersOf(text: String) = text.filter(Char::isLetterOrDigit).toList()
 
     private companion object {
         const val CONTEXT_LINES = 6
+
+        /** Letters. Enough for "threw" and "through". */
+        const val MOST_LONGER = 2
         const val OFTEN = 3
         const val REST_MS = 60_000L
         val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
