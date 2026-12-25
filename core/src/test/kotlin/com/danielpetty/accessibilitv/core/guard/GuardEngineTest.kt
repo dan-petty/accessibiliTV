@@ -1556,6 +1556,28 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `a key that is pressed just when the TV is turned down without the guard counts`() {
+        for (questions in 0..5) {
+            for ((key, step) in listOf<Pair<FakeTv.() -> Unit, Int>>(FakeTv::pressDown to 14, FakeTv::pressUp to 16)) {
+                val tv = playing()
+                tv.run(5.0)
+                var before = 0
+                tv.restartGuard {
+                    tv.questionsBefore = questions
+                    tv.duringStep = {
+                        before = tv.step
+                        tv.key()
+                    }
+                    tv.turnDownWithoutGuard()
+                }
+                tv.run(5.0)
+                // Whoever presses it after that has heard how loud the TV is then.
+                assertEquals(if (before == 15) step else step - 3, tv.step, "after $questions questions")
+            }
+        }
+    }
+
+    @Test
     fun `a TV that is turned down already is not turned down twice`() {
         val tv = playing { bypasses = true }
         tv.run(10.0)

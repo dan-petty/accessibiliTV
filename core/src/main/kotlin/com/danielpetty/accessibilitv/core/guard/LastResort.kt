@@ -23,6 +23,8 @@ fun turnDownWithoutGuard(
     val alreadyLow = lowered[output]?.to == step
     val lower = if (alreadyLow || byDb <= 0) null else VolumeKeeper().lower(step, byDb, volume::dbOf)
     if (now > 0 && lower == null) return emptyMap()
+    // If somebody has just pressed a key, or headphones have just connected, none of this is right any more.
+    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, sleep)
     volume.set(lower ?: step)
     if (lower == null || volume.step != lower) return emptyMap()
     return mapOf(output to LoweredVolume(from = step, to = lower, forNobody = true))
