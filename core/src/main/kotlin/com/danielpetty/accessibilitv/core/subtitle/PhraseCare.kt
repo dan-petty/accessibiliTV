@@ -122,9 +122,10 @@ class PhraseCare(
         // It is no loss when one of these takes the place of the other.
         val misheard = SOUND_ALIKE.entries.sumOf { (negation, word) -> minOf(gone(negation), new(word)) }
         // "Insight" may well have been "in sight".
-        val together = repaired.joinToString("")
+        val together = repaired.zipWithNext(String::plus)
+        fun isTurnedRound(word: String) = OPPOSITE.matchEntire(word)?.let { gone(word) > 0 && new(it.groupValues[1]) > 0 && word !in together } == true
         return repaired.count(::isNegation) + misheard < heard.count(::isNegation) || better.count { it in "不没" } < phrase.count { it in "不没" } ||
-            heard.any { it !in together && OPPOSITE.matchEntire(it)?.groupValues?.get(1) in repaired }
+            heard.any(::isTurnedRound)
     }
 
     private fun wordsOf(text: String) = WORD.findAll(text.lowercase().replace('’', '\'')).map { it.value }.toList()
@@ -146,16 +147,16 @@ class PhraseCare(
             "no", "not", "nor", "none", "nobody", "nothing", "nowhere", "never", "neither", "cannot",
             "nicht", "nichts", "nie", "niemals", "weder",
             "ne", "pas", "non", "rien", "jamais",
-            "nada", "nadie", "nunca", "jamás", "tampoco",
+            "nada", "nadie", "nunca", "jamás", "tampoco", "ni",
             "não", "nem", "не", "нет", "ни",
         )
         val SOUND_ALIKE = mapOf("no" to "know", "not" to "knot", "non" to "nom")
 
         /** "Impossible" and "unschuldig" without their first letters mean the opposite. */
-        val OPPOSITE = Regex("(?:un|in|im|il|ir)(\\p{L}{4,})")
+        val OPPOSITE = Regex("(?:un|in|im|il|ir)(\\p{L}{3,})")
 
-        /** Of "keine", "niemanden", "n'ai", "aucune" and "ninguna". "Personne" is often heard where it was "personnes". */
-        val BEGINNINGS = listOf("kein", "niemand", "n'", "aucun", "personne", "ningun", "ningún")
+        /** Of "keine", "niemanden", "nirgendwo", "n'ai", "aucune" and "ninguna". "Personne" is often heard where it was "personnes". */
+        val BEGINNINGS = listOf("kein", "niemand", "nirgend", "n'", "aucun", "personne", "ningun", "ningún")
 
         val REPAIRED = strictObject { field("text", "string", "The line as it was said and nothing else") }
         val TRANSLATED = strictObject { field("text", "string", "The translated line and nothing else") }
