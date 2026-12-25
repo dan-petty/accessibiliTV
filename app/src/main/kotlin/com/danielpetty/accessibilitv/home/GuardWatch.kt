@@ -44,11 +44,6 @@ class GuardWatch(private val context: Context) {
         jobs.schedule(job.build())
     }
 
-    /** Android has forgotten the alarm when the TV was off, and some TVs do not tell an app that they have started. */
-    private fun startIfForgotten() {
-        if (alarm(PendingIntent.FLAG_NO_CREATE) == null) start()
-    }
-
     private fun stop() {
         jobs.cancel(JOB)
         alarm(PendingIntent.FLAG_NO_CREATE)?.let {
@@ -66,7 +61,8 @@ class GuardWatch(private val context: Context) {
         if (!looking.tryLock()) return
         try {
             if (!switch.guardRuns && !note.read().guardWanted) return stop()
-            startIfForgotten()
+            // Android forgets the alarm when the TV was off or somebody has stopped the app, and nobody can ask whether it has.
+            start()
             if (switch.guardRuns || !context.isInFront) return
             turnDown()
             if (!isTimeToTry(atOnce)) return

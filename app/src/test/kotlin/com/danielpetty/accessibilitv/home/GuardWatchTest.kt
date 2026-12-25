@@ -46,7 +46,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowPendingIntent
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
@@ -386,9 +385,9 @@ class GuardWatchTest {
         assertEquals(60_000L, alarm?.intervalMs)
         assertTrue(job!!.isPersisted)
 
-        // A TV that says nothing when it starts. Android has kept the job, and forgotten the alarm.
+        // A TV that says nothing when it starts. Android has kept the job, and forgotten the alarm. After "Force stop", it has
+        // forgotten the alarm as well, but can still know for a while what it was for.
         context.getSystemService(AlarmManager::class.java).cancelAll()
-        ShadowPendingIntent.reset()
         assertNull(alarm)
         val service = Robolectric.buildService(GuardJob::class.java).create().get()
         assertTrue(service.onStartJob(Shadow.newInstanceOf(JobParameters::class.java)))
