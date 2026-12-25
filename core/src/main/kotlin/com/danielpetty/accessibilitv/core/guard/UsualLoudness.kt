@@ -10,7 +10,9 @@ import kotlin.math.min
  * follow such a film down. But to a meter, a quiet scene looks the same as quiet voices. That is why this moves slowly, and
  * only within a few decibels. It never goes above normal speech, so all it can do is make the protection stronger.
  *
- * It goes on when another app plays, because by then the TV is still turned up.
+ * It goes on when another app plays, because by then the TV is still turned up. But if that one has normal voices, the limits
+ * come back up within a minute or two. So it soon shows how loud the TV is now. Otherwise it would seem right at first, and
+ * then get louder by itself for half an hour.
  */
 class UsualLoudness(db: Double = 0.0) {
     /** Relative to normal speech, from [LOWEST_DB] to 0. */
@@ -21,6 +23,12 @@ class UsualLoudness(db: Double = 0.0) {
     private var recentDb: Double? = null
     private var lastMs: Long? = null
 
+    private var app: String? = null
+    private var heardIn: String? = null
+
+    /** For this many seconds of sound, [db] comes back up faster. */
+    private var hurryS = 0.0
+
     /** The same for the last ten seconds, but never below [db]. When normal voices are back, this knows it minutes earlier. */
     val latelyDb: Double get() = max(db, min(0.0, recentDb ?: db))
 
@@ -29,10 +37,14 @@ class UsualLoudness(db: Double = 0.0) {
         val seconds = ((nowMs - (lastMs ?: nowMs)) / 1000.0).coerceIn(0.0, LONGEST_TICK_S)
         lastMs = nowMs
         if (loudnessDb <= -Leveller.SILENCE_BELOW_TARGET_DB) return
+        if (heardIn != null && app != heardIn) hurryS = if (db < NOTICEABLE_DB) LONGEST_HURRY_S else 0.0
+        heardIn = app
         val recent = recentDb ?: loudnessDb
         recentDb = recent + (loudnessDb - recent) * seconds / RECENT_S
+        val upPerSecond = if (hurryS > 0) HURRY_PER_SECOND else UP_PER_SECOND
+        hurryS -= seconds
         db = if (loudnessDb > db) {
-            minOf(loudnessDb, 0.0, db + UP_PER_SECOND * seconds)
+            minOf(loudnessDb, 0.0, db + upPerSecond * seconds)
         } else {
             maxOf(loudnessDb, LOWEST_DB, db - DOWN_PER_SECOND * seconds)
         }
@@ -44,11 +56,15 @@ class UsualLoudness(db: Double = 0.0) {
      */
     fun turnedUp(byDb: Double) {
         val recent = recentDb?.takeUnless { byDb.isNaN() } ?: return
-        db = min(db, max(db - byDb, max(recent, LOWEST_DB)))
+        val lower = max(db - byDb, max(recent, LOWEST_DB))
+        if (lower >= db) return
+        db = lower
+        hurryS = 0.0
     }
 
-    /** Something else plays now. The TV is still turned up, but whoever turns it further up does not mean what was heard before. */
-    fun newProgramme() {
+    /** This [app] is in use now, or another output. The TV is still turned up, but whoever turns it further up does not mean what was heard before. */
+    fun newProgramme(app: String?) {
+        this.app = app
         recentDb = null
     }
 
@@ -56,6 +72,7 @@ class UsualLoudness(db: Double = 0.0) {
     fun startOver() {
         db = 0.0
         recentDb = null
+        hurryS = 0.0
     }
 
     companion object {
@@ -68,6 +85,9 @@ class UsualLoudness(db: Double = 0.0) {
          */
         private const val UP_PER_SECOND = 0.03
         private const val DOWN_PER_SECOND = 0.02
+        private const val HURRY_PER_SECOND = 0.15
+        private const val LONGEST_HURRY_S = 120.0
+        private const val NOTICEABLE_DB = -1.0
         private const val RECENT_S = 10.0
         private const val LONGEST_TICK_S = 0.25
     }

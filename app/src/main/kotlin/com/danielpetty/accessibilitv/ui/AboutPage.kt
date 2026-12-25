@@ -58,8 +58,9 @@ internal fun plainText(markdown: String): List<String> = markdown.lines()
 private val PARTS = listOf(
     "It holds loud sounds down, but it is no hearing protection" to
         "The first instant of a sudden sound still stands out a little. How loud it is in your room depends on the volume of the TV, and the app cannot measure it. " +
-            "When you turn the TV up for a film with quiet voices, its loud sounds come up as well. The app needs a few seconds to notice if you do that during the film, and otherwise a few minutes. " +
-            "If loud sounds are still too much then, raise \"Extra care\" on the page \"Protection\".",
+            "When you turn the TV up for a film with quiet voices, its loud sounds come up as well. The app needs a few seconds to notice if you do that during the film, and otherwise some minutes. " +
+            "If loud sounds are still too much then, raise \"Extra care\" on the page \"Protection\". " +
+            "After such a film, turn the TV back down, even if what comes next sounds right at first.",
     "Some sound goes past it" to
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",

@@ -117,7 +117,7 @@ class GuardController(
             output = moment.output
             if (isNewOutput) gainsBefore = knownGains.toMap()
             leveller.startOver(app?.let(knownGains::get), isNewOutput)
-            usual.newProgramme()
+            usual.newProgramme(app)
             windows.reset()
             loudness = null
         }
@@ -255,8 +255,8 @@ class GuardController(
         /** A new setting reaches the effect about a tenth of a second after the reading it answers. */
         private const val ANSWER_TICKS = 2
 
-        /** The meter's half second, and as much again because on another output it has to be built first. */
-        private const val VOLUME_TICKS = 20
+        /** The meter hears the last 25 pieces of sound. On TVs that mix long ones, that is a second and a quarter. */
+        private const val VOLUME_TICKS = 26
 
         /** Relative to normal speech, which still looks louder than quiet speech behind a limiter at this level. */
         private const val LOWEST_LIMITER_BEFORE_METER_DB = -3.0

@@ -21,12 +21,12 @@ class AndroidVolume(private val audio: AudioManager, private val outputs: Output
     override fun dbOf(step: Int): Double {
         val type = outputs.last.type
         val known = step.coerceIn(0, highest)
-        return levels[type to known] ?: ask(known, type)?.also { levels[type to known] = it } ?: 0.0
+        levels[type to known]?.let { return it }
+        // Android refuses this for some kinds of outputs, and always will.
+        val db = orNull("Asking for the level of a volume step") { audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, known, type).toDouble() } ?: 0.0
+        // When its sound system has just crashed, there is no number. There is one the next time.
+        return if (db.isNaN()) 0.0 else db.also { levels[type to known] = it }
     }
-
-    /** Null when Android does not know either, because its sound system has just crashed. It does the next time. */
-    private fun ask(step: Int, type: Int) =
-        orNull("Asking for the level of a volume step") { audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC, step, type).toDouble() }?.takeUnless { it.isNaN() }
 
     /** AudioService.getAbsoluteVolumeIndex picks the level of a higher step for the three lowest ones. */
     override fun dbAnyway(step: Int): Double {

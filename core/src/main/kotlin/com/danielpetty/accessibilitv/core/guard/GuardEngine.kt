@@ -1030,8 +1030,8 @@ class GuardEngine(
         /** Long enough to find the remote control. */
         const val REACTION_MS = 10_000L
 
-        /** A loud scene or a phone call is over by then. Whoever has not turned the TV back up is used to it. */
-        const val SOON_BACK_MS = 600_000L
+        /** A loud scene is over by then. Whoever has not turned the TV back up is used to it. */
+        const val SOON_BACK_MS = 180_000L
 
         /** A new setting has reached the ears after this long. Wireless headphones hear a new volume sooner than new sound. */
         const val ARRIVE_MS = 400L
