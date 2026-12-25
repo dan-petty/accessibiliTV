@@ -140,9 +140,9 @@ class PlayerActivity : Activity() {
         else -> error("There is no sound called $kind")
     }
 
-    /** Goes up and down every three seconds. */
+    /** Goes up and down every five seconds. */
     private fun siren(second: Double): Double {
-        val turn = 2 * PI * 900 * second - 1_200 * cos(2 * PI * second / 3)
+        val turn = 2 * PI * 1_100 * second - 2_000 * cos(2 * PI * second / 5)
         return (sin(turn) + 0.5 * sin(2 * turn) + 0.3 * sin(3 * turn)) / sqrt(0.67)
     }
 

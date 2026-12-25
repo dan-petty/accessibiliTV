@@ -35,6 +35,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.system.exitProcess
@@ -71,7 +72,7 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
 
     private fun shown(pattern: String) = Regex(pattern).find(shown)?.groupValues?.get(1) ?: error("Nobody has shown $pattern")
     private val speechPort by lazy { shown("Subtitles +port (\\d+)").toInt() }
-    private val password by lazy { shown("password (\\S+)") }
+    private val password by lazy { shown("Subtitles +port \\d+, password (\\S+)") }
 
     /** With [matters] false, it is only good to know. */
     private fun check(what: String, isTrue: Boolean, found: Any?, matters: Boolean = true) {
@@ -215,7 +216,7 @@ private class Trial(private val shown: String, private val speech: ShortArray) {
     /** Exchanges the code for a key. */
     private suspend fun pair(port: Int): String {
         val pairing = LocalAiPairing(HomeNetwork(address), port)
-        val code = shown("code (\\S+)")
+        val code = shown("Sounds +port \\d+, code (\\S+)")
         val paired = pairing.pair(code, "Trial")
         check("The code gives a key", paired is PairingResult.Paired, paired::class.simpleName)
         val again = pairing.pair(code, "Trial")
@@ -276,11 +277,9 @@ private fun samplesOf(file: File): ShortArray {
     return ShortArray(sound.remaining()).also(sound::get)
 }
 
-/** Ten seconds of a tone that goes up and down. */
-private fun siren(): ShortArray {
-    var turn = 0.0
-    return ShortArray(160_000) {
-        turn += 2 * PI * (900 + 400 * sin(2 * PI * it / 48_000)) / 16_000
-        (8_000 * (sin(turn) + 0.5 * sin(2 * turn) + 0.3 * sin(3 * turn))).toInt().toShort()
-    }
+/** Ten seconds of a tone that goes up and down every five seconds. */
+private fun siren() = ShortArray(160_000) {
+    val second = it / 16_000.0
+    val turn = 2 * PI * 1_100 * second - 2_000 * cos(2 * PI * second / 5)
+    (8_000 * (sin(turn) + 0.5 * sin(2 * turn) + 0.3 * sin(3 * turn))).toInt().toShort()
 }
