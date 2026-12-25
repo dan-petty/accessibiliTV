@@ -219,6 +219,10 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** The person has pressed a key in this step of the guard that brought the sound back. */
     private var endedSilence = false
 
+    /** When the person has pressed a key last. */
+    var pressedAtMs = -1L
+        private set
+
     // What the guard did.
     var timesMuted = 0
         private set
@@ -491,6 +495,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** The key "mute". Android keeps the step and shows 0 in the meantime. */
     fun pressMute() {
+        pressedAtMs = nowMs
         endedSilence = muted
         muted = !muted
         mutedByPerson = muted
@@ -498,6 +503,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** The key "volume up". Android counts from the step that it has, and ends the silence. */
     fun pressUp() {
+        pressedAtMs = nowMs
         endedSilence = muted
         muted = false
         if (volumePlace == VolumePlace.ELSEWHERE) return
@@ -510,6 +516,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** The key "volume down". */
     fun pressDown() {
+        pressedAtMs = nowMs
         if (muted || volumePlace == VolumePlace.ELSEWHERE) return
         pressOnSoundbar(-1)
         steps[device] = if (soundbar == null || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) (step - 1).coerceAtLeast(0) else soundbarStep

@@ -1791,6 +1791,8 @@ class GuardEngineTest {
                     24 -> tv.awake = !tv.awake
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
+                // Nobody presses two keys within 50 ms, and the guard would never see the first one.
+                if (tv.pressedAtMs == tv.nowMs) tv.run(0.05)
             }
             tv.refusesEffect = false
             tv.diesWhileBuilding = false
