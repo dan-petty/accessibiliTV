@@ -67,24 +67,28 @@ class HeadphonesTest {
         }
     }
 
-    /** Without the protection, nothing of what they hear is turned down for nothing. */
+    /** Without the protection, nothing of what they hear is turned down for nothing. And a few seconds with it are too short to get used to that. */
     @Test
     fun `whoever listens without the protection keeps the volume`() = each { steps, share, says ->
-        for (step in 1..steps step 2) for (restarts in listOf(false, true)) for (switchedOn in listOf(false, true)) {
+        for (step in 1..steps step 2) for (restarts in listOf(false, true)) for (switchedOn in listOf("never", "during the film", "after it")) {
             val tv = tv(steps, share, step, says = says)
             tv.run(60.0) { tv.soundDb = speechDb }
             // Louder than it seems, because so far the guard thinks that the volume comes first.
             tv.settings = Settings(protection = Protection(enabled = false))
             tv.run(60.0)
             assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 0.5)
+            if (switchedOn == "during the film") {
+                tv.settings = Settings()
+                tv.run(5.0)
+            }
             tv.soundDb = null
             if (restarts) tv.restartGuard()
-            if (switchedOn) tv.settings = Settings()
+            if (switchedOn != "never") tv.settings = Settings()
             // Now the guard finds out.
             tv.run(60.0)
             tv.soundDb = speechDb
             tv.run(1.0)
-            val case = "step $step of $steps, $share, says $says, restarts $restarts, switched on $switchedOn"
+            val case = "step $step of $steps, $share, says $says, restarts $restarts, switched on: $switchedOn"
             assertEquals(step, tv.step, case)
             assertEquals(speechDb + tv.volumeDb(step), tv.roomDb(speechDb), 1.5, case)
         }
