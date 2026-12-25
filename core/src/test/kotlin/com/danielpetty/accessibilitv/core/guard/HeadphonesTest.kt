@@ -121,6 +121,25 @@ class HeadphonesTest {
         }
     }
 
+    /** And should Android ever stop to say so, the guard listens for itself. */
+    @Test
+    fun `what Android said the last time does not count when headphones connect again`() = each { steps, share, _ ->
+        for (step in 1..steps) {
+            val tv = tv(steps, share, step, says = true, known = true)
+            if (tv.dbOfStep(step) >= tv.dbAnyway(step) - 32) continue
+            tv.soundDb = speechDb
+            tv.run(20.0)
+            tv.output = "TV speakers"
+            tv.run(20.0)
+            tv.reports = false
+            tv.output = "Bluetooth"
+            tv.volumePlace = VolumePlace.BEFORE_EFFECT
+            tv.run(35.0)
+            val aboveDb = tv.roomDb(speechDb + 22) - tv.roomDb(speechDb)
+            assertTrue(aboveDb < 6, "step $step of $steps, $share: $aboveDb dB above speech")
+        }
+    }
+
     /** Some of them say a few seconds later that they set the volume themselves. */
     @Test
     fun `nothing is measured before headphones have said what they can do`() = each { steps, share, says ->
