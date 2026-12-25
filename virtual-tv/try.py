@@ -222,6 +222,12 @@ def set_volume(step):
     say(f"  volume {now} of {highest}{'' if now == step else f', wanted {step}: {said}'}")
 
 
+def check_volume(before, what):
+    now = volume()[0]
+    say(f"  volume {before} before, {now} now")
+    check(now == before, what)
+
+
 def version():
     """The version of Android as a number, for example 34 for Android 14."""
     return int(tv("getprop ro.build.version.sdk"))
@@ -326,7 +332,9 @@ def set_up_by_hand(app):
         if step == "loudness":
             press("DPAD_CENTER")
         else:
-            check(APP not in tv("dumpsys activity activities | grep -m 1 ResumedActivity"), f"the step \"{step}\" opens a page of the TV")
+            front = tv("dumpsys activity activities | grep -m 1 ResumedActivity").strip()
+            say(f"  {front}")
+            check(APP not in front, f"the step \"{step}\" opens a page of the TV")
             press("BACK")
         time.sleep(2)
         press("DPAD_DOWN")
@@ -510,7 +518,7 @@ def guard_crashes_twice():
         check_within(30, lambda: guard() not in ("", pid) and guard_runs(), f"the guard is back after the {crash} crash")
     say(tv(f"logcat -d | grep 'Scheduling restart of crashed service .*{APP}' | tail -n 4").rstrip())
     time.sleep(3)
-    check(volume()[0] == before, "the TV is as loud as before")
+    check_volume(before, "the TV is as loud as before")
 
 
 def end_app():
@@ -544,7 +552,7 @@ def ended_in_standby():
     if version() > 29:
         check_within(40, guard_runs, "the guard is back after standby")
         time.sleep(3)
-        check(volume()[0] == before, "the TV is as loud as before")
+        check_volume(before, "the TV is as loud as before")
     else:
         # Android 10 does not start it again before the TV does.
         check_within(40, lambda: volume()[0] < before, "the TV is turned down when nothing brings the guard back")
@@ -632,7 +640,7 @@ def restart(chosen):
     result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", "--check"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     say(result.stdout)
     check(result.returncode == 0, "nothing is missing after a restart")
-    check(volume()[0] == chosen, "the TV is as loud as before the restart")
+    check_volume(chosen, "the TV is as loud as before the restart")
     time.sleep(20)
     home = tv("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").strip().splitlines()[-1:]
     say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
