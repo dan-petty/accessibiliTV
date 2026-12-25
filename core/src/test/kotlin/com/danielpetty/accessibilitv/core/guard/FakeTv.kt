@@ -433,19 +433,30 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         engine = GuardEngine(effect, meter, volume, tone, report, saved, { loudMoments += it }) { if (media.alive) saved = it }
     }
 
+    /** What the rest of the app has turned down. A new guard hears of it that much later, and then it has a note of its own. */
+    private var turnedDown = emptyMap<String, LoweredVolume>()
+    var tellsLateMs = 0L
+
     /** The guard dies, and everything of it that was in the audio path goes with it. The volume stays as it is. */
     fun restartGuard(whileGone: () -> Map<String, LoweredVolume> = { emptyMap() }) {
         media.alive = false
         effect.release()
         meter.release()
         tone.stop()
-        val lowered = whileGone()
+        turnedDown = turnedDown + whileGone()
         startGuard()
-        engine.takeOver(lowered)
+        val guard = engine
+        val tell = {
+            if (engine === guard) {
+                guard.takeOver(turnedDown)
+                turnedDown = emptyMap()
+            }
+        }
+        if (tellsLateMs == 0L) tell() else answers += nowMs + tellsLateMs to tell
     }
 
     /** What the rest of the app does while the guard is gone. */
-    fun turnDownWithoutGuard(before: Map<String, LoweredVolume> = emptyMap()): Map<String, LoweredVolume> {
+    fun turnDownWithoutGuard(before: Map<String, LoweredVolume> = turnedDown): Map<String, LoweredVolume> {
         return before + turnDownWithoutGuard(AndroidVolume(), 6.0, before + saved.loweredVolumes, owed) { nowMs += it }
     }
 
@@ -486,6 +497,8 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
      */
     fun choose(step: Int) {
         val wanted = step.coerceIn(0, loudestStep)
+        // The guard has just muted the TV itself.
+        if (wanted == 0 && muted && !mutedByPerson) return
         muted = wanted == 0
         mutedByPerson = muted
         if (wanted == this.step) return
@@ -503,7 +516,11 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         pressedAtMs = nowMs
         endedSilence = muted
         // A soundbar can put its own number back in the meantime, and nobody sees that.
-        if (!muted) beforeZero[device] = step to chosen else if (step > 0) beforeZero -= device
+        when {
+            step == 0 -> Unit
+            muted -> beforeZero -= device
+            else -> beforeZero[device] = step to chosen
+        }
         muted = !muted
         mutedByPerson = muted
     }

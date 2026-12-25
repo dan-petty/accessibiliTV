@@ -854,6 +854,22 @@ class GuardEngineTest {
         assertTrue(tv.roomDb(speechDb + 22) < speech + 10, "a loud sound is held down again")
     }
 
+    /** The guard can turn the TV down while the answer is on its way. From full volume, that would look like headphones that set it themselves. */
+    @Test
+    fun `Android's word about the volume belongs to the step that the TV had when it was asked`() {
+        for (waitMs in 0L..1_500L step 50) {
+            val tv = playing { reports = true }
+            tv.choose(FakeTv.LOUDEST_STEP)
+            tv.run(20.0)
+            tv.app = "news"
+            tv.run(waitMs / 1_000.0)
+            tv.tunnelled = true
+            tv.run(3.0)
+            assertEquals(17, tv.step)
+            assertEquals(known, tv.saved.outputs, "turned down $waitMs ms after another app came")
+        }
+    }
+
     @Test
     fun `headphones that say late that they set the volume themselves do not stay too quiet`() {
         for (late in listOf(1.0, 1.6, 3.0, 5.0, 8.0)) {
@@ -1637,11 +1653,57 @@ class GuardEngineTest {
         val tv = playing { bypasses = true }
         tv.run(10.0)
         assertEquals(12, tv.step)
-        tv.restartGuard { tv.turnDownWithoutGuard().also { assertTrue(it.isEmpty()) } }
+        val before = tv.saved.loweredVolumes
+        tv.restartGuard { tv.turnDownWithoutGuard().also { assertEquals(before, it) } }
         assertEquals(12, tv.step)
         tv.bypasses = false
         tv.run(10.0)
         assertEquals(15, tv.step)
+    }
+
+    /** The guard knows how loud the TV was before it turned it down, but not that somebody has changed the volume since then. */
+    @Test
+    fun `what somebody chooses just when the guard dies counts, also when the TV is turned down already`() {
+        for (lateMs in listOf(0L, 100, 300)) for ((first, chosen) in listOf(15 to 13, 15 to 10, 15 to 18, 4 to 3, 4 to 2)) {
+            val tv = playing { bypasses = true }
+            tv.choose(first)
+            tv.run(60.0)
+            assertTrue(tv.step < first)
+            tv.choose(chosen)
+            tv.tellsLateMs = lateMs
+            tv.restartGuard { tv.turnDownWithoutGuard() }
+            tv.bypasses = false
+            tv.run(60.0)
+            assertEquals(chosen, tv.step, "from $first, told after $lateMs ms")
+            assertTrue(tv.saved.loweredVolumes.isEmpty())
+        }
+    }
+
+    @Test
+    fun `however late the guard hears that the TV was turned down, it ends up where it was, and is turned down when that is needed`() {
+        for (lateMs in listOf(0L, 100, 300, 1_000, 4_000)) for (isTurnedUp in listOf(false, true)) for (says in listOf(false, true)) {
+            // With Android's word, the guard may turn the TV further down before it hears of that.
+            val tv = playing { bypasses = true }.apply { reports = says }
+            tv.run(10.0)
+            assertEquals(12, tv.step)
+            // A new guard does not know that somebody wants it that way, and turns the TV down once more.
+            if (isTurnedUp) tv.choose(15)
+            tv.run(5.0)
+            tv.tellsLateMs = lateMs
+            tv.restartGuard { tv.turnDownWithoutGuard() }
+            if (!isTurnedUp) tv.bypasses = false
+            tv.run(10.0)
+            tv.bypasses = false
+            tv.app = "news"
+            tv.run(10.0)
+            assertEquals(15, tv.step, "told after $lateMs ms, turned up: $isTurnedUp, says $says")
+            // The rest of the app may have had an accident as well, and then says it again.
+            tv.engine.takeOver(mapOf("HDMI" to LoweredVolume(15, 12, forNobody = isTurnedUp)))
+            tv.run(1.0)
+            tv.bypasses = true
+            tv.run(10.0)
+            assertEquals(12, tv.step, "told after $lateMs ms, turned up: $isTurnedUp, says $says")
+        }
     }
 
     @Test
@@ -1855,6 +1917,7 @@ class GuardEngineTest {
             tv.diesQuietly = random.nextBoolean()
             tv.reports = random.nextBoolean()
             tv.happensLate = random.nextBoolean()
+            tv.tellsLateMs = listOf(0L, 50, 250, 700)[seed % 4]
             repeat(25) {
                 when (random.nextInt(25)) {
                     0 -> tv.soundDb = null

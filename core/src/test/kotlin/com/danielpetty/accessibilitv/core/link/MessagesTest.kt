@@ -26,7 +26,7 @@ class MessagesTest {
         )
         assertEquals(toGuard, toGuard.map { ToGuard.decode(it.encode()) })
         val status = GuardStatus(coverage = Coverage.PROTECTED, app = "com.example", traits = OutputTraits(heard = true), loudnessDb = -3.5, check = CheckStep.ASK, learned = Learned(7, 5, 4, 3))
-        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Loud(LoudMoment(12, "com.example", true, 14.0, 2.5, 800, "siren", expected = true)), FromGuard.Goodbye)
+        val fromGuard = listOf(FromGuard.Status(status), FromGuard.Loud(LoudMoment(12, "com.example", true, 14.0, 2.5, 800, "siren", expected = true)), FromGuard.TookOver, FromGuard.Goodbye)
         assertEquals(fromGuard, fromGuard.map { FromGuard.decode(it.encode()) })
     }
 }

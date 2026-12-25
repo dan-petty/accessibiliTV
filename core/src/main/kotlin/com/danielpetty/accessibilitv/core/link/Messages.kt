@@ -36,7 +36,7 @@ sealed interface ToGuard {
     @Serializable
     data class ForgetApp(val app: String) : ToGuard
 
-    /** The volume was turned down on these outputs while the guard was gone. The guard brings it back. */
+    /** The volume was turned down on these outputs while the guard was gone. The guard brings it back, see [FromGuard.TookOver]. */
     @Serializable
     data class TakeOver(val lowered: Map<String, LoweredVolume>) : ToGuard
 
@@ -56,6 +56,10 @@ sealed interface FromGuard {
     /** Something was loud and is over now. */
     @Serializable
     data class Loud(val moment: LoudMoment) : FromGuard
+
+    /** The guard has a note of its own now on what it was told with [ToGuard.TakeOver]. */
+    @Serializable
+    data object TookOver : FromGuard
 
     /** The person has switched the guard off, so nobody needs to bring it back. */
     @Serializable

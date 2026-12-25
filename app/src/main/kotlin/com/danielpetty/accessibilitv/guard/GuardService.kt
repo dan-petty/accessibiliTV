@@ -40,7 +40,11 @@ class GuardService : AccessibilityService() {
         // Android may call this twice.
         if (loop != null) return
         home = HomeLink(this, ::receive).apply { open() }
-        loop = GuardLoop(this, AppFiles(this), ::report, onLoud = { home.send(FromGuard.Loud(it)) }).also {
+        loop = GuardLoop(
+            this, AppFiles(this), ::report,
+            onLoud = { home.send(FromGuard.Loud(it)) },
+            onTookOver = { home.send(FromGuard.TookOver) },
+        ).also {
             overlay = Overlay(this, it::answerSoundCheck)
             it.start()
         }

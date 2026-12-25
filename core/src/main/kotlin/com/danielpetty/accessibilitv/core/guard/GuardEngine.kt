@@ -92,6 +92,9 @@ class GuardEngine(
     // The volume.
     private var keeper = VolumeKeeper()
 
+    /** What was turned down before this guard has started, as far as it knows. */
+    private var notedBefore = memory.loweredVolumes
+
     /** The app that the TV was turned down for last, or is taken to be. */
     private var loweredFor: String? = null
 
@@ -258,10 +261,20 @@ class GuardEngine(
         keep { it.without(app) }
     }
 
-    /** The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. */
+    /**
+     * The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. Somebody may have
+     * pressed a key just before that, so this counts for more than what the guard has noted itself. Call it soon after the
+     * start. By then the guard may have changed the volume as well, and it may hear the same thing twice.
+     */
     fun takeOver(lowered: Map<String, LoweredVolume>) {
-        keep { it.copy(loweredVolumes = lowered + it.loweredVolumes) }
-        if (!keeper.isLowered) keeper = VolumeKeeper(memory.loweredVolumes[device])
+        val news = lowered.filter { (output, note) -> note != notedBefore[output] }.mapValues { (output, note) ->
+            val own = memory.loweredVolumes[output]
+            // It has turned the TV further down for the app that plays.
+            if (own != null && own != notedBefore[output] && own.from == note.to) own.copy(from = note.from) else note
+        }
+        notedBefore = notedBefore + lowered
+        keep { it.copy(loweredVolumes = it.loweredVolumes + news) }
+        news[device]?.let { keeper = VolumeKeeper(it) }
     }
 
     /** One step. Call it every [GuardController.TICK_MS] while something plays. */

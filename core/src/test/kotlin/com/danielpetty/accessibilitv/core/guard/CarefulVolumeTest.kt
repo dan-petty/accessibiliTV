@@ -14,7 +14,8 @@ class CarefulVolumeTest {
         var staysMuted = false
         var inUse = "TV"
         override var output = "TV"
-        override val isMoving get() = output != inUse
+        var saysSo = true
+        override val isMoving get() = saysSo && output != inUse
         override val step get() = if (muted) 0 else steps.getValue(inUse)
         override fun dbOf(step: Int) = (step - 15) * 2.0
         override fun dbAnyway(step: Int) = 0.0
@@ -40,6 +41,9 @@ class CarefulVolumeTest {
         nowMs += afterMs
         return volume.look(android.output, nowMs)
     }
+
+    /** Long enough for a new step to be certain, also when the sound has to come back first. */
+    private fun lookOften() = repeat(15) { look() }
 
     @Test
     fun `a new step only counts once it has stayed for a while`() {
@@ -72,6 +76,85 @@ class CarefulVolumeTest {
         android.moveTo("TV")
         look()
         assertTrue(volume.isCertain, "its step is still 10")
+    }
+
+    /** Even if it was too short for the new step to be certain. */
+    @Test
+    fun `whoever turns the TV down just before sound leaves it finds it like that after a moment of silence`() {
+        for (isNameLate in listOf(false, true)) for ((steps, expected) in listOf(listOf(3) to 3, listOf(3, 7) to 7, emptyList<Int>() to 10, listOf(12) to 10)) {
+            android.steps["TV"] = 10
+            android.moveTo("TV")
+            lookOften()
+            for (step in steps) {
+                android.steps["TV"] = step
+                look()
+            }
+            if (isNameLate) {
+                android.inUse = "Headphones"
+                lookOften()
+            }
+            android.moveTo("Headphones")
+            lookOften()
+            volume.quietly {
+                assertTrue(android.muted)
+                android.moveTo("TV")
+            }
+            lookOften()
+            assertEquals(expected, android.step, "chosen: $steps, name late: $isNameLate")
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV down just before sound leaves it has not turned the headphones down`() {
+        android.moveTo("Headphones")
+        lookOften()
+        android.moveTo("TV")
+        lookOften()
+        for (step in listOf(2, 3)) {
+            android.steps["TV"] = step
+            look()
+        }
+        // They are only there for a moment.
+        android.moveTo("Headphones")
+        look()
+        android.moveTo("TV")
+        lookOften()
+        volume.quietly { android.moveTo("Headphones") }
+        lookOften()
+        assertEquals(4, android.step)
+    }
+
+    @Test
+    fun `whoever goes down and straight back up has the step of before`() {
+        look()
+        android.steps["TV"] = 3
+        look()
+        android.steps["TV"] = 10
+        lookOften()
+        android.moveTo("Headphones")
+        lookOften()
+        volume.quietly { android.moveTo("TV") }
+        lookOften()
+        assertEquals(10, android.step)
+    }
+
+    @Test
+    fun `a step that has not changed together with the name may still be that of the old output`() {
+        android.steps["Headphones"] = 10
+        android.moveTo("Headphones")
+        lookOften()
+        assertTrue(volume.isCertain)
+        // Android does not always say that sound is moving.
+        android.saysSo = false
+        android.output = "TV"
+        repeat(5) {
+            look()
+            assertFalse(volume.set(12))
+        }
+        android.inUse = "TV"
+        look()
+        assertTrue(volume.set(12))
+        assertEquals(mapOf("TV" to 12, "Headphones" to 10), android.steps)
     }
 
     @Test

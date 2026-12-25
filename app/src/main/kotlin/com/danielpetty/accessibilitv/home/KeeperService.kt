@@ -77,6 +77,8 @@ class KeeperService : Service() {
                 bringSubtitlesBack(said.status)
             }
             is FromGuard.Loud -> home.noteLoud(said.moment)
+            // Whatever a guard says that has died in the meantime is no longer right.
+            is FromGuard.TookOver -> if (guard == Guard.line) home.note.update { it.copy(turnedDown = emptyMap()) }
             is FromGuard.Goodbye -> {
                 // Some TVs switch the guard off by themselves, while they start or in standby. [GuardWatch] undoes that.
                 val byItself = SystemClock.elapsedRealtime() < JUST_STARTED_MS || !getSystemService(PowerManager::class.java).isInteractive
@@ -123,11 +125,10 @@ class KeeperService : Service() {
             return guardLost()
         }
         home.note.update {
+            // If the guard dies before it has noted that itself, nobody else would know how loud the TV was. So it stays here until then.
             if (it.turnedDown.isNotEmpty()) Guard.tell(ToGuard.TakeOver(it.turnedDown))
             it.copy(guardWanted = true, loss = GuardLoss())
         }
-        // If the guard dies before it has noted that itself, nobody else would know how loud the TV was.
-        handler.postDelayed({ home.note.update { it.copy(turnedDown = emptyMap()) } }, PENDING, TAKING_OVER_MS)
         GuardWatch(applicationContext).start()
     }
 
@@ -156,9 +157,6 @@ class KeeperService : Service() {
 
         /** Android itself brings the guard back within a second or so, if at all. */
         const val PATIENCE_MS = 4_000L
-
-        /** The guard writes such things down at once. A guard with a fault mostly dies in its first seconds. */
-        const val TAKING_OVER_MS = 5_000L
 
         /** Slow TVs need more than a minute until they are ready. */
         const val JUST_STARTED_MS = 180_000L

@@ -78,6 +78,9 @@ class CarefulVolume(
     /** The last step of each output that was certain. The first one is, unless sound moves just as this app starts. */
     private val known = if (media.isMoving) mutableMapOf() else mutableMapOf(output to step)
 
+    /** The steps that were seen since then, too short to be certain. */
+    private val passing = mutableListOf<Int>()
+
     /** Sound was seen moving. Until then, a step that has not changed says nothing. */
     private var movesUntilMs = 0L
 
@@ -92,6 +95,7 @@ class CarefulVolume(
     override fun look(output: String, nowMs: Long): Int {
         this.nowMs = nowMs
         if (output != this.output) {
+            leave(media.step)
             this.output = output
             sinceMs = nowMs
         }
@@ -104,14 +108,30 @@ class CarefulVolume(
         return step
     }
 
+    /** Sound has moved to another output, and Android shows the step [next] now. */
+    private fun leave(next: Int) {
+        // Somebody may have turned the old one down just before. The step of the new one may have come before its name.
+        val before = known[output] ?: 0
+        passing.lastOrNull { it in 1 until before && it != next }?.let { known[output] = it }
+        passing.clear()
+        // This may still be the step of the old one.
+        if (next == step) movesUntilMs = nowMs + CERTAIN_MS
+    }
+
     private fun see(now: Int) {
         if (now != step) {
             step = now
             sinceMs = nowMs
+            passing += now
         }
-        if (!hasStayed || known[output] == now) return
+        if (!hasStayed || known[output] == now && passing.isEmpty()) return
         // On a slow TV, the name can take even longer.
-        if (hasMoved()) sinceMs = nowMs else known[output] = now
+        if (hasMoved()) sinceMs = nowMs else know(now)
+    }
+
+    private fun know(step: Int) {
+        known[output] = step
+        passing.clear()
     }
 
     private val hasStayed get() = nowMs - sinceMs >= CERTAIN_MS
@@ -123,7 +143,7 @@ class CarefulVolume(
         val isOurs = isCertain && media.step == this.step
         if (isOurs) {
             media.set(step)
-            if (media.step == step) known[output] = step
+            if (media.step == step) know(step)
         }
         see(media.step)
         return isOurs

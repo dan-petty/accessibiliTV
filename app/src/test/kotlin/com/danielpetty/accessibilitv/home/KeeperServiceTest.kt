@@ -4,6 +4,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Binder
 import android.os.Build
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
@@ -54,6 +55,7 @@ class KeeperServiceTest {
     private class PretendGuard : Binder() {
         val told = CopyOnWriteArrayList<ToGuard>()
         private var heir: IBinder.DeathRecipient? = null
+        private var isDead = false
 
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             data.enforceInterface("android.os.IMessenger")
@@ -62,10 +64,14 @@ class KeeperServiceTest {
         }
 
         override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) {
+            if (isDead) throw DeadObjectException()
             heir = recipient
         }
 
-        fun die() = heir!!.binderDied()
+        fun die() {
+            isDead = true
+            heir!!.binderDied()
+        }
     }
 
     private fun say(message: FromGuard) = keeper.sendText(message.encode(), answerTo = Messenger(guard))
@@ -132,8 +138,25 @@ class KeeperServiceTest {
         waitUntil { guard.told.isNotEmpty() }
         assertEquals(listOf(ToGuard.TakeOver(lowered)), guard.told)
         shadowOf(service.handler.looper).idleFor(Duration.ofSeconds(10))
-        assertEquals("the guard has noted that by now", emptyMap<String, LoweredVolume>(), note.read().turnedDown)
+        assertEquals("if it died now, nobody else would know", lowered, note.read().turnedDown)
+        say(FromGuard.TookOver)
+        waitUntil { note.read().turnedDown.isEmpty() }
+        assertEquals(emptyMap<String, LoweredVolume>(), note.read().turnedDown)
         assertEquals("the next time, everything is tried at once again", GuardLoss(), note.read().loss)
+    }
+
+    /** Its last words can still arrive then. */
+    @Test
+    fun `what a guard has taken over that is dead already is not taken over`() {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+        say(FromGuard.Status(GuardStatus()))
+        assertWanted(true, "it runs")
+        guard.die()
+        waitUntil { note.read().turnedDown.isNotEmpty() }
+        say(FromGuard.TookOver)
+        Thread.sleep(200)
+        assertEquals(10, note.read().turnedDown.values.single().from)
+        note.update { it.copy(guardWanted = false) }
     }
 
     @Test

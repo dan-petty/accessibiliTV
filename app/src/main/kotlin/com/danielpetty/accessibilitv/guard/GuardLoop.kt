@@ -42,6 +42,8 @@ class GuardLoop(
     private val onStatus: (GuardStatus) -> Unit,
     /** Called after every loud moment, on the thread of the guard. */
     private val onLoud: (LoudMoment) -> Unit,
+    /** Called once there is a note in storage of what the rest of the app has turned down. */
+    private val onTookOver: () -> Unit,
 ) {
     private val thread = HandlerThread("guard", Process.THREAD_PRIORITY_AUDIO).apply { start() }
     private val handler = Handler(thread.looper)
@@ -149,7 +151,11 @@ class GuardLoop(
                 is ToGuard.CheckSound -> engine.startSoundCheck(message.app, now())
                 is ToGuard.HasAdBreaks -> engine.ads.confirm(message.app, message.answer)
                 is ToGuard.ForgetApp -> engine.forgetApp(message.app)
-                is ToGuard.TakeOver -> engine.takeOver(message.lowered)
+                is ToGuard.TakeOver -> {
+                    engine.takeOver(message.lowered)
+                    // The guard writes one thing after the other, so its note comes first.
+                    writer.execute { onTookOver() }
+                }
                 // Whoever hands on what the overlay shows has no wish for the guard itself.
                 is ToGuard.ShowSubtitles -> return@post run { if (message.frame.lines.any { !it.isSound }) speechMs = now() }
                 is ToGuard.ShowNotice -> return@post
