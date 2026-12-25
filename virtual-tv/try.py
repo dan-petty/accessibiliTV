@@ -30,6 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "virtual-tv"
 APP = "com.danielpetty.accessibilitv.debug"
 MAIN = f"{APP}/com.danielpetty.accessibilitv.ui.MainActivity"
+GUARD = f"{APP}/com.danielpetty.accessibilitv.guard.GuardService"
 PLAYER = "com.danielpetty.accessibilitv.player"
 
 # Speech at the level at which streaming services mix it, and sounds that are about twenty decibels louder.
@@ -221,13 +222,23 @@ def set_volume(step):
     say(f"  volume {now} of {highest}{'' if now == step else f', wanted {step}: {said}'}")
 
 
+def version():
+    """The version of Android as a number, for example 34 for Android 14."""
+    return int(tv("getprop ro.build.version.sdk"))
+
+
 def guard():
     return tv(f"pidof {APP}:guard").strip()
 
 
+def guard_runs():
+    """Its process alone proves nothing, because the access to notifications lives in it as well."""
+    return "GuardStatus(" in tv(f"dumpsys activity service {GUARD}")
+
+
 def switch_guard(on):
     if on:
-        tv(f"settings put secure enabled_accessibility_services {APP}/com.danielpetty.accessibilitv.guard.GuardService; settings put secure accessibility_enabled 1")
+        tv(f"settings put secure enabled_accessibility_services {GUARD}; settings put secure accessibility_enabled 1")
     else:
         tv("settings delete secure enabled_accessibility_services")
         time.sleep(3)
@@ -264,6 +275,24 @@ def rises(take):
     return take.level(8.2, 9.8) - take.level(4, 7.8)
 
 
+def steps(name, last):
+    """What the page "Set-up" says about its steps, up to the [last] one. They do not all fit on the screen. The focus has to be on the first."""
+    states = {}
+    for number in range(1, last + 1):
+        if number > 1:
+            press("DPAD_DOWN")
+        if number not in (1, 4, 6, 8):
+            continue
+        title = None
+        for line in read(f"{name}-{number}").splitlines():
+            if begins := re.match(r"(\d)\. ", line):
+                title = int(begins[1])
+            elif title and (state := re.search(r"\b(Done|To ?do)$", line)):
+                states[title], title = state[1], None
+    say(f"  the page \"Set-up\" says: {states}")
+    return {number: state for number, state in states.items() if number <= last}
+
+
 def set_up(app):
     result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", app], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     say(result.stdout)
@@ -273,10 +302,10 @@ def set_up(app):
     picture("protection")
     known = outputs()
     check(known and all(output["heard"] for output in known.values()), "the guard knows how this TV handles sound")
-    press(*["DPAD_DOWN"] * 6)
-    steps = read("set-up")
-    check(steps.count("Done") >= 4 and "To do" not in steps, "the page \"Set-up\" says that everything is done")
-    press(*["DPAD_UP"] * 6)
+    press(*["DPAD_DOWN"] * 6, "DPAD_RIGHT")
+    # The fifth one is a check of the apps, and never done.
+    check(steps("set-up", 8) == dict.fromkeys((1, 2, 3, 4, 6, 7, 8), "Done"), "the page \"Set-up\" says that everything is done")
+    press("BACK", *["DPAD_UP"] * 6)
 
 
 def set_up_by_hand(app):
@@ -294,7 +323,11 @@ def set_up_by_hand(app):
         time.sleep(4)
         picture(f"by-hand-{step}-opened")
         # Android itself asks about the second one, and its first answer is "Allow" or "While using the app".
-        press("DPAD_CENTER" if step == "loudness" else "BACK")
+        if step == "loudness":
+            press("DPAD_CENTER")
+        else:
+            check(APP not in tv("dumpsys activity activities | grep -m 1 ResumedActivity"), f"the step \"{step}\" opens a page of the TV")
+            press("BACK")
         time.sleep(2)
         press("DPAD_DOWN")
     check("RECORD_AUDIO: granted=true" in tv(f"dumpsys package {APP}"), "the TV lets a person allow the app to see how loud it is")
@@ -308,7 +341,7 @@ def set_up_by_hand(app):
     tv(f"am start -n {MAIN}")
     time.sleep(4)
     press(*["DPAD_UP"] * 5)
-    check(read("by-hand-done").count("Done") >= 4, "the page \"Set-up\" says that the first four steps are done")
+    check(steps("by-hand-done", 4) == dict.fromkeys((1, 2, 3, 4), "Done"), "the page \"Set-up\" says that the first four steps are done")
 
 
 def guard_says(what):
@@ -357,7 +390,7 @@ def surround_sound(stereo):
     Until version 12, it halves it on the way.
     """
     take = bang("six channels", "tone", 10, "--ez surround true")
-    halves = int(tv("getprop ro.build.version.sdk")) < 32
+    halves = version() < 32
     lower = take.level(4, 7.8) - stereo.level(4, 7.8)
     say(f"  speech from six channels compared with two: {lower:+.1f} dB")
     check(abs(lower - (-6 if halves else 0)) < 1, f"this version of Android {'halves' if halves else 'does not halve'} surround sound")
@@ -465,6 +498,71 @@ def guard_dies():
     say("  level around the end of the guard: " + " ".join(f"{rise:+.0f}" for _, rise in after))
     say(f"  louder by more than 3 dB for {len(loud) * STEP:.2f} seconds, {f'from {loud[0]:.2f} to {loud[-1]:.2f}' if loud else ''}, by {max(rise for _, rise in after):.1f} dB at most")
     check(guard() not in ("", pid), "the guard comes back after an accident")
+    check(len(loud) * STEP < 3, "the TV is turned down soon after an accident")
+
+
+def guard_crashes_twice():
+    """After a second crash in a short time, Android itself would only bring the guard back after half an hour."""
+    before = volume()[0]
+    for crash in ("first", "second"):
+        pid = guard()
+        tv(f"am crash {pid}")
+        check_within(30, lambda: guard() not in ("", pid) and guard_runs(), f"the guard is back after the {crash} crash")
+    say(tv(f"logcat -d | grep 'Scheduling restart of crashed service .*{APP}' | tail -n 4").rstrip())
+    time.sleep(3)
+    check(volume()[0] == before, "the TV is as loud as before")
+
+
+def end_app():
+    """
+    Ends all of the app at once, the way some TVs do in standby or for the sake of another app. They also keep Android from
+    starting it again. Here, Android gives a service up after its first crash.
+    """
+    tv("settings put global activity_manager_constants service_crash_max_retry=1")
+    time.sleep(1)
+    rest = tv(f"pidof {APP}").strip()
+    tv(f"run-as {APP} kill -9 {rest} 2>&1 || run-as {APP} kill {rest} 2>&1; am crash {guard()}")
+    time.sleep(3)
+    tv("settings delete global activity_manager_constants")
+    say(f"  of the app, this is left: {tv(f'pidof {APP} {APP}:guard').strip() or 'nothing'}")
+    check(not guard_runs(), "the TV ends the guard for good")
+
+
+def watch_says():
+    say(tv("logcat -d -s Watch Keeper | tail -n 8").rstrip())
+
+
+def ended_in_standby():
+    """Nothing of the app is left that could notice. So Android has it look again and again, and at once when the TV wakes up."""
+    before = volume()[0]
+    press("HOME", "SLEEP")
+    time.sleep(5)
+    end_app()
+    time.sleep(110)
+    say(f"  while the TV sleeps, the guard {'is back already' if guard_runs() else 'stays away'}")
+    press("WAKEUP")
+    if version() > 29:
+        check_within(40, guard_runs, "the guard is back after standby")
+        time.sleep(3)
+        check(volume()[0] == before, "the TV is as loud as before")
+    else:
+        # Android 10 does not start it again before the TV does.
+        check_within(40, lambda: volume()[0] < before, "the TV is turned down when nothing brings the guard back")
+    watch_says()
+
+
+def ended_without_script():
+    """Then the app may not switch the guard on, and can only turn the TV down until a person does it."""
+    before = volume()[0]
+    press("HOME")
+    time.sleep(3)
+    end_app()
+    check_within(150, lambda: volume()[0] < before, "the TV is turned down when the app cannot bring the guard back")
+    watch_says()
+    if version() > 29:
+        switch_guard(on=False)
+        switch_guard(on=True)
+        check_within(30, lambda: guard_runs() and volume()[0] == before, "whoever switches the guard off and on again has the TV as it was")
 
 
 def subtitles():
@@ -522,18 +620,19 @@ def standby():
     time.sleep(8)
 
 
-def restart():
+def restart(chosen):
     adb("reboot", seconds=60)
     time.sleep(10)
     adb("wait-for-device", seconds=300)
     booted = wait_until("the TV restarts", lambda: tv("getprop sys.boot_completed").strip() == "1", 300)
-    back = wait_until("the guard is back after a restart", guard, 120)
+    back = wait_until("the guard is back after a restart", guard_runs, 120)
     if booted is None or back is None:
         return
     say(f"  the guard runs {back:.1f} seconds after the TV says that it has started")
     result = subprocess.run([ROOT / "scripts" / "setup-tv.sh", "--check"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
     say(result.stdout)
     check(result.returncode == 0, "nothing is missing after a restart")
+    check(volume()[0] == chosen, "the TV is as loud as before the restart")
     time.sleep(20)
     home = tv("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").strip().splitlines()[-1:]
     say(f"  the home screen is {home}, in front is {tv('dumpsys activity activities | grep -m 1 ResumedActivity').strip()}")
@@ -622,14 +721,18 @@ def trial(title, run, *words):
 def keep_log(name):
     """What our own processes said, what Android said about them, and whatever crashed."""
     log = tv("logcat -d", seconds=300)
-    pids = re.findall(r"Start proc (\d+):com\.danielpetty", log)
+    pids = re.findall(r"Start proc (\d+):com\.danielpetty", log) + tv(f"pidof {APP} {APP}:guard").split()
     ours = re.compile(rf"^\S+ \S+ +(?:{'|'.join(pids) or 'none'}) ")
     words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
     noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
     lines = [line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line)]
     save_text(name, "\n".join(lines))
     # The rows below such a line begin with a tab, and say where it happened.
-    wrong = [line for line in lines if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| W Guard *: .* failed: | E AndroidRuntime: Process: com\.danielpetty", line)]
+    wrong = [
+        line for line, after in zip(lines, [*lines[1:], ""])
+        # Some of the crashes are part of the trials.
+        if re.search(r" E (?:Guard|Home|Listening) *: [^\t]| W Guard *: .* failed: | E AndroidRuntime: Process: com\.danielpetty", line) and "shell-induced crash" not in after
+    ]
     check(not wrong, "\n    ".join(["nothing goes wrong inside the app", *wrong[:6]]))
 
 
@@ -639,7 +742,7 @@ def with_computer(app, hub):
     trial("Subtitles from the home computer", subtitles_from_computer)
     trial("The name of a loud sound", name_of_a_sound)
     trial("The home computer goes away", computer_goes_away, hub)
-    keep_log("log")
+    trial("The log", keep_log, "log")
 
 
 def by_itself(app, highest):
@@ -654,18 +757,23 @@ def by_itself(app, highest):
     trial("Advertisement", advertisement)
     trial("A sound that comes again", comes_again)
     trial("An accident", guard_dies)
-    trial("At a lower volume", lower_volume, round(highest * 0.4))
+    lower = round(highest * 0.4)
+    trial("At a lower volume", lower_volume, lower)
     trial("Subtitles", subtitles)
     trial("Standby", standby)
-    keep_log("log")
+    trial("The log", keep_log, "log")
     trial("Past the guard", past_the_guard)
     trial("Clicks of the menus", clicks)
-    keep_log("log-past-the-guard")
-    trial("After a restart", restart)
-    keep_log("log-restarted")
+    trial("The log", keep_log, "log-past-the-guard")
+    trial("Two crashes in a row", guard_crashes_twice)
+    trial("An app that the TV ends in standby", ended_in_standby)
+    trial("The log", keep_log, "log-ended")
+    trial("After a restart", restart, lower)
+    trial("The log", keep_log, "log-restarted")
     tv("logcat -c")
     trial("Set up by hand", set_up_by_hand, app)
-    keep_log("log-by-hand")
+    trial("An app that the TV ends, without the script", ended_without_script)
+    trial("The log", keep_log, "log-by-hand")
     save_text("takes", json.dumps(takes))
 
 
