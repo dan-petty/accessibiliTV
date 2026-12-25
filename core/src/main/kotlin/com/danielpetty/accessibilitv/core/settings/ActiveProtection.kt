@@ -71,19 +71,27 @@ fun Settings.adActionIn(app: String?): AdAction = app?.let { apps[it] }?.adActio
  * change is safe to make without asking.
  *
  * It compares outcomes and not individual fields, so a rule that weakens protection by an indirect route, such as an
- * app rule that undercuts the general one, is found as well. The settings only change with the time of day at the edges
- * of quiet hours, so looking once in each stretch between those edges covers the whole day.
+ * app rule that undercuts the general one, is found as well.
  */
-fun Settings.weakerIn(proposed: Settings): List<Situation> {
-    val everyApp = (apps.keys + proposed.apps.keys + (adjustments + proposed.adjustments).map { it.app }) + null
-    val everyStretch = setOf(
-        quietHours.startMinute, quietHours.endMinute, proposed.quietHours.startMinute, proposed.quietHours.endMinute,
-    )
+fun Settings.weakerIn(proposed: Settings): List<Situation> =
+    situationsWith(proposed).filterNot { proposed.protectionIn(it).protectsAtLeastAsMuchAs(protectionIn(it)) }
+
+/** True when nothing is different under [other], because it only has a rule for an app that is like the general one. */
+fun Settings.meansTheSameAs(other: Settings): Boolean =
+    copy(apps = other.apps) == other && situationsWith(other).all { protectionIn(it) == other.protectionIn(it) }
+
+/**
+ * Every kind of situation that can make a difference between these settings and [others]. They only change with the time of
+ * day at the edges of quiet hours, so looking once in each stretch between those edges covers the whole day.
+ */
+private fun Settings.situationsWith(others: Settings): List<Situation> {
+    val everyApp = (apps.keys + others.apps.keys + (adjustments + others.adjustments).map { it.app }) + null
+    val everyStretch = setOf(quietHours.startMinute, quietHours.endMinute, others.quietHours.startMinute, others.quietHours.endMinute)
     return everyApp.flatMap { app ->
         everyStretch.flatMap { minute ->
             listOf(false, true).map { isAd -> Situation(app, minute, isAd) }
         }
-    }.filterNot { proposed.protectionIn(it).protectsAtLeastAsMuchAs(protectionIn(it)) }
+    }
 }
 
 /**

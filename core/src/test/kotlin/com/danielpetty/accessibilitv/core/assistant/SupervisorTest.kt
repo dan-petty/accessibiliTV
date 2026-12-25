@@ -46,6 +46,18 @@ class SupervisorTest {
     }
 
     @Test
+    fun `the model is told when its change makes no difference`() = runTest {
+        val model = Script(
+            wants("set_ad_handling", """{"app":"YouTube","action":"soften","soften_db":8}"""),
+            wants("set_ad_handling", """{"app":"YouTube","action":"soften","soften_db":14}"""),
+            says("YouTube adverts are quieter now."),
+        )
+        Supervisor(model, apps).fulfil("ads on youtube are way too loud", Settings())
+        val said = listOf("8 dB. It was like that before, so nothing sounds different.", "14 dB.").map { "Done. Advertisements in YouTube: turned down by $it" }
+        assertEquals(said, model.results.map { it.content })
+    }
+
+    @Test
     fun `a louder change waits for the person and the model is told so`() = runTest {
         val model = Script(wants("set_protection", """{"strength":"gentle","extra_care_db":null,"lift_quiet_speech_db":null}"""), says("Please confirm on the TV."))
         val outcome = Supervisor(model, apps).fulfil("I want more drama", Settings())

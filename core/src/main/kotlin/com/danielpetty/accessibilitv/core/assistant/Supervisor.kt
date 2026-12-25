@@ -2,6 +2,7 @@ package com.danielpetty.accessibilitv.core.assistant
 
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.isWeakenedBy
+import com.danielpetty.accessibilitv.core.settings.meansTheSameAs
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -64,10 +65,14 @@ class Supervisor(private val model: AssistantModel, private val apps: List<Known
 
         fun carryOut(call: ToolCall): ToolResult = when (val outcome = tools.decide(call, current)) {
             is ToolOutcome.Apply -> {
+                val before = current
                 changes += outcome.change
                 current = outcome.change.applyTo(current)
-                val isIdle = !current.protection.enabled && call.name != SettingsTools.SET_SUBTITLES
-                val remark = if (isIdle) " The protection is switched off, so this only counts once it is on again." else ""
+                val remark = when {
+                    !current.protection.enabled && call.name != SettingsTools.SET_SUBTITLES -> " The protection is switched off, so this only counts once it is on again."
+                    before.meansTheSameAs(current) -> " It was like that before, so nothing sounds different."
+                    else -> ""
+                }
                 ToolResult(call.id, "Done. ${outcome.change.inWords(current)}.$remark")
             }
             is ToolOutcome.AskFirst -> {

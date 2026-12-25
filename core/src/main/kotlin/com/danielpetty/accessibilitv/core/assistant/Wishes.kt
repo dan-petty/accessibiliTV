@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.core.assistant
 import com.danielpetty.accessibilitv.core.guard.Headline
 import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.settings.Settings
+import com.danielpetty.accessibilitv.core.settings.meansTheSameAs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,9 @@ data class WishState(
 
     /** Nothing came of the wish but words. A small language model now and then says that it has changed something when it has not. */
     val isOnlyAnswer get() = !isBusy && problem == null && done.isEmpty() && needAgreement.isEmpty()
+
+    /** Everything in [done] was like that before. A small language model now and then picks a value that counts already. */
+    val isNothingNew get() = done.isNotEmpty() && before != null && after != null && before.meansTheSameAs(after)
 }
 
 /**
@@ -114,6 +118,7 @@ fun WishState.headline(atHome: Boolean): Headline {
         isBusy -> Headline(Mood.OFF, "One moment", asked)
         problem != null -> Headline(Mood.CARE, problem.title(atHome), problem.advice(atHome, changedSomething = done.isNotEmpty()))
         needAgreement.isNotEmpty() -> Headline(Mood.CARE, "Do you agree?", "This could let more sound through.")
+        isNothingNew -> Headline(Mood.OFF, "It was like that already", asked)
         done.isNotEmpty() -> Headline(Mood.GOOD, "Done", asked)
         else -> Headline(Mood.OFF, "Nothing was changed", asked)
     }

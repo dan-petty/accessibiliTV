@@ -114,6 +114,19 @@ class ActiveProtectionTest {
     }
 
     @Test
+    fun `a rule for an app that is like the general one makes no difference`() {
+        val settings = Settings()
+        fun with(rule: AppRule) = settings.copy(apps = mapOf(player to rule))
+        for (rule in listOf(AppRule(), AppRule(adAction = settings.ads.action, adSoftenDb = settings.ads.softenDb), AppRule(settings.protection.strength, softenDb = 0.0))) {
+            assertTrue(settings.meansTheSameAs(with(rule)) && with(rule).meansTheSameAs(settings), "$rule")
+        }
+        for (rule in listOf(AppRule(adAction = AdAction.MUTE), AppRule(adSoftenDb = settings.ads.softenDb + 1), AppRule(Strength.STRONG), AppRule(softenDb = 1.0))) {
+            assertFalse(settings.meansTheSameAs(with(rule)), "$rule")
+        }
+        assertFalse(settings.meansTheSameAs(settings.copy(subtitles = settings.subtitles.copy(textScale = 1.5))))
+    }
+
+    @Test
     fun `moving quiet hours is flagged even when they get longer`() {
         val now = Settings(quietHours = QuietHours(enabled = true, startMinute = 21 * 60, endMinute = 7 * 60))
         val moved = now.copy(quietHours = now.quietHours.copy(startMinute = 22 * 60, endMinute = 12 * 60))

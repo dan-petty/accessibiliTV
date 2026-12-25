@@ -3,6 +3,7 @@ package com.danielpetty.accessibilitv.core.assistant
 import com.danielpetty.accessibilitv.core.guard.Mood
 import com.danielpetty.accessibilitv.core.settings.AdAction
 import com.danielpetty.accessibilitv.core.settings.AdHandling
+import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
@@ -60,6 +61,18 @@ class WishesTest {
             }
             assertFalse(state.isOnlyAnswer, "$other")
         }
+    }
+
+    @Test
+    fun `a change that makes no difference is not sold as one`() = runTest {
+        val sameForOne = change("Advertisements in YouTube: turned down by 8 dB") { it.copy(apps = mapOf("youtube" to AppRule(adSoftenDb = 8.0))) }
+        wishes.fulfil("adverts in YouTube are too loud") { outcome(sameForOne) }
+        assertEquals(listOf(sameForOne), state.done)
+        assertTrue(state.isNothingNew)
+        assertEquals("It was like that already", state.headline(atHome = true).title)
+        wishes.fulfil("adverts in YouTube are still too loud") { outcome(sameForOne, quieterAds) }
+        assertFalse(state.isNothingNew)
+        assertEquals("Done", state.headline(atHome = true).title)
     }
 
     @Test

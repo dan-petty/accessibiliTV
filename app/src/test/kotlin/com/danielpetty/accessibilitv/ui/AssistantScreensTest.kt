@@ -18,6 +18,7 @@ import com.danielpetty.accessibilitv.core.assistant.SettingsChange
 import com.danielpetty.accessibilitv.core.assistant.WishProblem
 import com.danielpetty.accessibilitv.core.assistant.WishState
 import com.danielpetty.accessibilitv.core.settings.Adjustment
+import com.danielpetty.accessibilitv.core.settings.AppRule
 import com.danielpetty.accessibilitv.core.settings.Assistant
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.Hub
@@ -200,6 +201,10 @@ class AssistantScreensTest : RemoteControl() {
         rule.waitForIdle()
         assertTrue("whatever the assistant claims", isThere(hasText("Nothing was changed")) && isThere(noChange))
         picture("wish-answer")
+        val sameForOne = Settings(apps = mapOf("youtube" to AppRule(adSoftenDb = Settings().ads.softenDb)))
+        rule.runOnUiThread { wish = wish.copy(reply = "Advertisements in YouTube are quieter now.", done = listOf(louder), before = Settings(), after = sameForOne) }
+        rule.waitForIdle()
+        assertTrue(isThere(hasText("nothing sounds different", substring = true)))
         rule.runOnUiThread { wish = WishState("I want more drama", isBusy = false, problem = WishProblem.NOT_REACHABLE) }
         rule.waitForIdle()
         assertFalse(isThere(noChange))
