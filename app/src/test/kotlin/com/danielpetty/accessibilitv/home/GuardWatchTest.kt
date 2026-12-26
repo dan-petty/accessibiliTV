@@ -277,6 +277,83 @@ class GuardWatchTest {
         assertEquals(10, volume)
     }
 
+    /** What the guard has noted before it died is older than that. */
+    @Test
+    fun `whoever goes back to the step that the guard had turned the TV down to means that as well`() = runTest {
+        val output = Outputs(audio, context.contentResolver).inUse().device
+        AppFiles(context).guardMemory.write(GuardMemory(loweredVolumes = mapOf(output to LoweredVolume(from = 10, to = 6))))
+        watch.look()
+        assertEquals("nobody has touched it", mapOf(output to LoweredVolume(from = 10, to = 6)), note.read().turnedDown)
+        for (chosen in listOf(10, 6, 8, 6, 8)) {
+            volume = chosen
+            watch.look()
+            val noted = mapOf(output to LoweredVolume(from = chosen, to = chosen, forNobody = true))
+            assertEquals(noted, note.read().turnedDown)
+            // The next guard has died before it has noted anything.
+            repeat(3) { note.update { context.turnDown(it) } }
+            assertEquals(chosen, volume)
+            assertEquals(noted, note.read().turnedDown)
+        }
+    }
+
+    /** The TV was turned down without a guard, and then further down by one that lived for a moment. */
+    private suspend fun turnedDownTwice(): String {
+        val output = Outputs(audio, context.contentResolver).inUse().device
+        watch.look()
+        AppFiles(context).guardMemory.write(GuardMemory(loweredVolumes = mapOf(output to LoweredVolume(from = 6, to = 2))))
+        volume = 2
+        return output
+    }
+
+    @Test
+    fun `whoever turns the TV up after a guard that lived for a moment means it`() = runTest {
+        val output = turnedDownTwice()
+        watch.look()
+        assertEquals("low enough", 2, volume)
+        volume = 5
+        watch.look()
+        repeat(3) { note.update { context.turnDown(it) } }
+        assertEquals(5, volume)
+        assertEquals(mapOf(output to LoweredVolume(from = 5, to = 5, forNobody = true)), note.read().turnedDown)
+    }
+
+    @Test
+    fun `what a guard has turned down that lived for a moment stays like that, also when somebody mutes the TV`() = runTest {
+        turnedDownTwice()
+        for (step in listOf(0, 2, 2, 0, 2)) {
+            volume = step
+            note.update { context.turnDown(it) }
+            assertEquals(step, volume)
+        }
+        // They turn it up again, and the next guards do not even live long enough to hear of it.
+        volume = 5
+        note.update { context.turnDown(it) }
+        val lowered = volume
+        assertTrue("from 5 to $lowered", lowered in 1..4)
+        repeat(3) { note.update { context.turnDown(it) } }
+        assertEquals(lowered, volume)
+    }
+
+    /** Android keeps a volume for each of them. */
+    @Test
+    fun `each output is turned down once`() = runTest {
+        watch.look()
+        val lowered = volume
+        assertTrue("from 6 to $lowered", lowered in 1..5)
+        audio.playThrough(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        volume = 9
+        watch.look()
+        assertTrue("from 9 to $volume", volume in 1..8)
+        volume = 9
+        watch.look()
+        assertEquals("somebody has turned the headphones up again", 9, volume)
+        audio.playThrough(AudioDeviceInfo.TYPE_HDMI)
+        volume = lowered
+        watch.look()
+        assertEquals(lowered, volume)
+        assertEquals(setOf(6, 9), note.read().turnedDown.values.map { it.from }.toSet())
+    }
+
     @Test
     fun `a TV that is silent in standby is turned down when it wakes up`() = runTest {
         awake(false)

@@ -27,10 +27,10 @@ fun turnDownWithoutGuard(
     val goneDb = byDb - (held[output]?.at(step, volume::dbOf) ?: 0.0)
     val lower = if (already.isNotEmpty() || goneDb <= 0) null else VolumeKeeper().lower(step, goneDb, volume::dbOf)
     if (now > 0 && lower == null) return already
-    // If somebody has just pressed a key, or headphones have just connected, none of this is right any more.
-    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, held, keep, sleep)
     val note = if (lower == null) already else mapOf(output to LoweredVolume(from = step, to = lower, forNobody = true))
     keep(note)
+    // If somebody has just pressed a key, or headphones have just connected, none of this is right any more. Storage can take a while.
+    if (volume.step != now || volume.output != output) return turnDownWithoutGuard(volume, byDb, lowered, owed, held, keep, sleep)
     volume.set(lower ?: step)
     return if (lower == null || volume.step == lower) note else emptyMap()
 }
@@ -44,8 +44,10 @@ fun leaveAsChosen(volume: MediaVolume, lowered: Map<String, LoweredVolume>, own:
     val output = volume.output
     val step = volume.step
     val note = lowered[output] ?: return lowered
+    // Whichever was noted last counts. If that is not the guard's own note, the other one goes on from there.
+    val last = own[output]?.takeIf { it.to != note.from } ?: note
     // Android also shows step 0 while the TV is muted. And while headphones connect, the step can already be theirs.
-    if (step == 0 || step == note.to || step == own[output]?.to || volume.isMoving || volume.output != output) return lowered
+    if (step == 0 || step == last.to || volume.isMoving || volume.output != output) return lowered
     return lowered + (output to LoweredVolume(from = step, to = step, forNobody = true))
 }
 

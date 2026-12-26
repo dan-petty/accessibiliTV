@@ -20,6 +20,7 @@ import android.util.Log
 import com.danielpetty.accessibilitv.core.guard.GuardLoss
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.LoweredVolume
 import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.guard.turnDownWithoutGuard
 import com.danielpetty.accessibilitv.core.link.FromGuard
@@ -202,16 +203,18 @@ internal fun Context.turnDown(note: KeeperNote): KeeperNote {
     val audio = getSystemService(AudioManager::class.java)
     val outputs = Outputs(audio, contentResolver)
     val volume = AndroidVolume(audio, outputs)
+    val version = files.guardMemory.stamp
     val memory = files.guardMemory.read()
     val before = volume.step
     val onlyKnowsKeys = onlyKnowsKeys(outputs.inUse(), memory)
     val byDb = if (onlyKnowsKeys) 0.0 else protection.lowerUnprotectedDb
     val held = if (onlyKnowsKeys) emptyMap() else memory.held
-    val lowered = turnDownWithoutGuard(volume, byDb, note.turnedDown + memory.loweredVolumes, files.owedSound.read(), held, { fresh ->
-        home.note.update(NOTE_MS) { it.copy(turnedDown = it.turnedDown + fresh) }
-    })
+    // Of two notes about the same output, the newer one counts.
+    val known = if (version == note.guardVersion) memory.loweredVolumes + note.turnedDown else note.turnedDown + memory.loweredVolumes
+    fun KeeperNote.with(lowered: Map<String, LoweredVolume>) = copy(turnedDown = turnedDown + lowered, guardVersion = version)
+    val lowered = turnDownWithoutGuard(volume, byDb, known, files.owedSound.read(), held, { fresh -> home.note.update(NOTE_MS) { it.with(fresh) } })
     if (volume.step != before) Log.i("Keeper", "Nothing holds loud sounds down, so the volume of ${volume.output} went from $before to ${volume.step}")
-    return note.copy(turnedDown = note.turnedDown + lowered)
+    return if (lowered.isEmpty()) note else note.with(lowered)
 }
 
 /**

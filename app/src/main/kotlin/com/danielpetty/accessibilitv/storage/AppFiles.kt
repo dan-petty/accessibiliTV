@@ -41,6 +41,8 @@ data class KeeperNote(
     val guardWanted: Boolean = false,
     /** Outputs that were turned down while the guard was gone. */
     val turnedDown: Map<String, LoweredVolume> = emptyMap(),
+    /** The version of the guard's own notes when that last changed. As long as it is still the same, they are older. */
+    val guardVersion: Long = 0,
     /** The number of the start of the TV that the rest belongs to. Android counts them. */
     val start: Int = 0,
     val loss: GuardLoss = GuardLoss(),

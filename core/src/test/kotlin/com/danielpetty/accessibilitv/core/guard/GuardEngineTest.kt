@@ -1772,6 +1772,31 @@ class GuardEngineTest {
     }
 
     @Test
+    fun `while the guard is gone, the note that was written last says what nobody has chosen`() {
+        val note = LoweredVolume(12, 9, forNobody = true)
+        val lastStep = mapOf(
+            null to 9,
+            // This guard has come later, and it has turned the TV further down.
+            LoweredVolume(12, 5) to 5,
+            // This one was there before, and then the TV was turned further down without it.
+            LoweredVolume(15, 12) to 9,
+        )
+        for ((own, untouched) in lastStep) for (step in 1..FakeTv.LOUDEST_STEP) {
+            val volume = object : MediaVolume {
+                override val output = "HDMI"
+                override val isMoving = false
+                override val step = step
+                override fun dbOf(step: Int) = 2.0 * (step - 15)
+                override fun dbAnyway(step: Int) = 0.0
+                override fun othersDb() = 0.0
+                override fun set(step: Int) = error("it only looks")
+            }
+            val left = leaveAsChosen(volume, mapOf("HDMI" to note), if (own == null) emptyMap() else mapOf("HDMI" to own))
+            assertEquals(mapOf("HDMI" to if (step == untouched) note else LoweredVolume(step, step, forNobody = true)), left, "step $step, the guard has noted $own")
+        }
+    }
+
+    @Test
     fun `what a guard has turned down that has died again is nobody's choice`() {
         // It dies before anyone has told it that the TV was turned down already.
         val tv = playing { bypasses = true }.apply { reports = true }
@@ -1850,6 +1875,25 @@ class GuardEngineTest {
                 // Whoever presses it after that has heard how loud the TV is then.
                 assertEquals(if (before == 15) step else step - 3, tv.step, "after $questions questions")
             }
+        }
+    }
+
+    /** Storage can be slow just then. */
+    @Test
+    fun `whatever happens while the note of a lower volume is being written counts`() {
+        for ((happens, step) in listOf<Pair<FakeTv.() -> Unit, Int>>({ tv: FakeTv -> tv.output = "Bluetooth" } to 4, FakeTv::pressDown to 14, FakeTv::pressMute to 15)) {
+            val tv = playing()
+            tv.output = "Bluetooth"
+            tv.run(1.0)
+            tv.choose(4)
+            tv.run(3.0)
+            tv.output = "HDMI"
+            tv.run(5.0)
+            var notes = 0
+            tv.restartGuard { tv.turnDownWithoutGuard { if (notes++ == 0) tv.happens() } }
+            tv.run(20.0)
+            assertEquals(step, tv.step)
+            assertEquals(step == 15, tv.muted)
         }
     }
 

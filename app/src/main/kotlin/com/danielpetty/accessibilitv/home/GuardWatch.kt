@@ -75,14 +75,21 @@ class GuardWatch(private val context: Context) {
     }
 
     /**
-     * Only once, because somebody who turns the TV up again means it. While the TV is silent, as some are in standby, this
-     * does nothing, and the next look has to do it.
+     * Only once for each output, because somebody who turns the TV up again means it. While the TV is silent, as some are in
+     * standby, this does nothing, and the next look has to do it.
      */
     private fun turnDown() = note.update {
+        val volume = context.mediaVolume()
         when {
             switch.guardRuns -> it
-            it.turnedDown.isEmpty() -> context.turnDown(it)
-            else -> it.copy(turnedDown = leaveAsChosen(context.mediaVolume(), it.turnedDown, context.home.files.guardMemory.read().loweredVolumes))
+            volume.output !in it.turnedDown -> context.turnDown(it)
+            else -> {
+                val memory = context.home.files.guardMemory
+                val version = memory.stamp
+                val own = if (version == it.guardVersion) emptyMap() else memory.read().loweredVolumes
+                val left = leaveAsChosen(volume, it.turnedDown, own)
+                if (left == it.turnedDown) it else it.copy(turnedDown = left, guardVersion = version)
+            }
         }
     }
 
