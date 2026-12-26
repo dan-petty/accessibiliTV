@@ -26,6 +26,15 @@ data class HeldVolume(val step: Int, val db: Double, val gain: Double? = null) {
 }
 
 /**
+ * The highest step up to [from] that is no louder than [goalDb], or the lowest one that can be heard at all. Silence would look
+ * like a fault. For the lowest steps of some outputs, Android knows no level, and lets nothing through.
+ */
+internal fun stepDownTo(goalDb: Double, from: Int, dbOf: (Int) -> Double): Int {
+    val heard = (from downTo 1).takeWhile { dbOf(it) > Double.NEGATIVE_INFINITY }
+    return heard.firstOrNull { dbOf(it) <= goalDb } ?: heard.lastOrNull() ?: from
+}
+
+/**
  * Lowers the TV's volume for a while and brings it back, without ever ending up louder than the person chose.
  *
  * This is for sound that the effect cannot reach. Android does not say who changed the volume, so every change that
@@ -53,9 +62,7 @@ class VolumeKeeper(
     fun lower(current: Int, byDb: Double, dbOf: (Int) -> Double): Int? {
         if (ours == null) chosen = current
         forNobody = false
-        val goal = dbOf(chosen) - byDb
-        // Never all the way to zero, which would look like a fault.
-        val step = (chosen downTo 1).firstOrNull { dbOf(it) <= goal } ?: minOf(chosen, 1)
+        val step = stepDownTo(dbOf(chosen) - byDb, chosen, dbOf)
         if (step >= current) return null
         ours = step
         return step

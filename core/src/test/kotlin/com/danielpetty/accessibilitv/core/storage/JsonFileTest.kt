@@ -1,5 +1,11 @@
 package com.danielpetty.accessibilitv.core.storage
 
+import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.HeldVolume
+import com.danielpetty.accessibilitv.core.guard.LoweredVolume
+import com.danielpetty.accessibilitv.core.guard.OutputTraits
+import com.danielpetty.accessibilitv.core.guard.QuietVoices
+import com.danielpetty.accessibilitv.core.guard.VolumePlace
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
 import org.junit.jupiter.api.io.TempDir
@@ -20,6 +26,27 @@ class JsonFileTest {
         settingsFile().write(chosen)
         assertEquals(chosen, settingsFile().read())
         assertEquals(listOf("settings.json"), File(folder, "data").list()!!.toList())
+    }
+
+    @Test
+    fun `everything that the guard has found out can be read again`() {
+        val memory = GuardMemory(
+            gains = mapOf("film" to -8.5),
+            setByEar = setOf("film"),
+            outputs = mapOf("HDMI" to OutputTraits(VolumePlace.AFTER_EFFECT, meterAfterEffect = true, heard = true)),
+            changing = setOf("Bluetooth"),
+            soundChecks = mapOf("film@HDMI" to true),
+            paths = mapOf("film@HDMI" to false),
+            loweredVolumes = mapOf("HDMI" to LoweredVolume(15, 12, forNobody = true)),
+            held = mapOf("HDMI" to HeldVolume(15, -6.0)),
+            madeUp = mapOf("film@HDMI" to HeldVolume(15, -6.0, gain = -8.0)),
+            quietVoices = QuietVoices("film", -4.5, ownDb = -2.0),
+            chosenByEar = setOf("Bluetooth"),
+            comesBack = mapOf("Bluetooth" to -12.0),
+        )
+        val file = JsonFile(File(folder, "guard.json"), GuardMemory.serializer()) { GuardMemory() }
+        file.write(memory)
+        assertEquals(memory, file.read())
     }
 
     @Test

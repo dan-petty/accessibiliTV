@@ -332,7 +332,9 @@ class GuardController(
         private const val LOWEST_LIMITER_BEFORE_METER_DB = -3.0
 
         private const val CENTRE_ONLY_DB = 3.0
-        private const val LOWEST_VOLUME_DB = -60.0
+
+        /** For the lowest steps of some outputs, Android knows no level at all. So the volume counts for no more than this. */
+        const val LOWEST_VOLUME_DB = -60.0
         private const val LONGEST_TICK_S = 0.25
         private const val FRESH_MS = 1_500L
         private const val FRESH_SOUND_DB = 6.0

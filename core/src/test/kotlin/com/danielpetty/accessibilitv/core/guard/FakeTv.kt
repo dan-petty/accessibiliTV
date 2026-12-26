@@ -436,7 +436,13 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (sleptMs > ms || !happensLate) duringSilence.also { duringSilence = {} }()
         }
         volume = CarefulVolume(media, owed, { if (media.alive) owed = it }, silence)
-        engine = GuardEngine(effect, meter, volume, tone, report, saved, { loudMoments += it }) { if (media.alive) saved = it }
+        engine = GuardEngine(effect, meter, volume, tone, report, saved, { loudMoments += it }) { if (media.alive) saved = it.also(::assertWritable) }
+    }
+
+    /** JSON knows no numbers without an end, so the file would stay as it is. */
+    private fun assertWritable(memory: GuardMemory) {
+        val levels = memory.gains.values + memory.comesBack.values + (memory.held.values + memory.madeUp.values).flatMap { listOfNotNull(it.db, it.gain) }
+        assertTrue((levels + memory.quietVoices.db + memory.quietVoices.ownDb).all { it.isFinite() }, "nobody could write this down: $memory")
     }
 
     /** What the rest of the app has turned down. A new guard hears of it that much later, and then it has a note of its own. */

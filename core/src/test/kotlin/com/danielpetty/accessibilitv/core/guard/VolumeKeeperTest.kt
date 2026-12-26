@@ -63,6 +63,11 @@ class VolumeKeeperTest {
         assertEquals(1, VolumeKeeper().lower(3, byDb = 60.0, twoPerStep))
         assertNull(VolumeKeeper().lower(1, byDb = 60.0, twoPerStep))
         assertNull(VolumeKeeper().lower(0, byDb = 60.0, twoPerStep))
+        // On some TVs, the lowest steps are silent as well.
+        val fromStepFour = { step: Int -> if (step < 4) Double.NEGATIVE_INFINITY else twoPerStep(step) }
+        assertEquals(5, VolumeKeeper().lower(8, byDb = 6.0, fromStepFour))
+        assertEquals(4, VolumeKeeper().lower(6, byDb = 6.0, fromStepFour))
+        for (step in 1..4) assertNull(VolumeKeeper().lower(step, byDb = 6.0, fromStepFour), "$step")
     }
 
     @Test

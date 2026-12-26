@@ -73,6 +73,24 @@ class HeadphonesTest {
         }
     }
 
+    /** Nobody can tell there how loud something may be, and whether nothing arrives because Android has turned it down. */
+    @Test
+    fun `a step that is silent says nothing about headphones, and whoever turns them up hears something`() {
+        for (place in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (says in listOf(false, true)) for (isKnown in listOf(false, true)) {
+            val tv = tv(15, emptyList(), 8, place, says, isKnown)
+            tv.dbOfStep = { if (it < 4) Double.NEGATIVE_INFINITY else mediaDb(100.0 * it / 15) }
+            tv.soundDb = speechDb
+            tv.run(20.0)
+            for (step in listOf(3, 8)) {
+                tv.choose(step)
+                tv.run(12.0)
+            }
+            val what = "$place, says $says, known $isKnown"
+            assertTrue(tv.step >= 4 && tv.roomDb(speechDb) > speechDb + tv.volumeDb(tv.step) - 1, "$what: ${tv.roomDb(speechDb)} dB at step ${tv.step}")
+            assertEquals(place, tv.saved.outputs["Bluetooth"]?.volumePlace ?: VolumePlace.BEFORE_EFFECT, what)
+        }
+    }
+
     /** For whom the screen is read out, that voice is often the first sound of all. */
     @Test
     fun `new headphones do not keep a voice that reads out the screen too quiet`() = each { steps, share, says ->

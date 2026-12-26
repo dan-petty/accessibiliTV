@@ -1312,6 +1312,79 @@ class GuardEngineTest {
         assertEquals(0.0, tv.setting!!.trimDb, 1e-9)
     }
 
+    /** For the lowest steps of some outputs, Android knows no level at all, and nothing can be heard there. */
+    private fun silentBelow(lowest: Int) = { step: Int -> if (step < lowest) Double.NEGATIVE_INFINITY else 2.0 * (step - FakeTv.LOUDEST_STEP) }
+
+    @Test
+    fun `for an app that goes past the guard, the TV never gets silent`() {
+        for (lowest in 11..15) {
+            val tv = playing { dbOfStep = silentBelow(lowest) }
+            tv.bypasses = true
+            tv.run(10.0)
+            assertEquals(maxOf(lowest, 12), tv.step)
+            tv.bypasses = false
+            tv.run(20.0)
+            assertEquals(15, tv.step)
+            assertEquals(0.0, tv.setting!!.trimDb, 1e-9)
+        }
+    }
+
+    @Test
+    fun `after a step that is silent, the sound comes back`() {
+        val tv = playing(GuardMemory(outputs = known, loweredVolumes = mapOf("HDMI" to LoweredVolume(15, 12)))) {
+            dbOfStep = silentBelow(13)
+            leaveTurnedDown(12)
+        }
+        tv.soundDb = null
+        tv.run(20.0)
+        assertEquals(15, tv.step)
+        tv.soundDb = speechDb
+        tv.run(20.0)
+        assertEquals(0.0, tv.setting!!.trimDb, 1e-9)
+    }
+
+    @Test
+    fun `an output is measured from the lowest step on that can be heard`() {
+        val tv = FakeTv().apply { dbOfStep = silentBelow(12) }
+        for (step in listOf(5, 10, 11)) {
+            tv.choose(step)
+            tv.run(30.0) { assertNull(tv.toneDb, "step $step") }
+        }
+        tv.choose(12)
+        tv.run(30.0)
+        assertEquals(known, tv.saved.outputs)
+    }
+
+    @Test
+    fun `whatever happens, nothing stays silent after such a step`() {
+        for (seed in 0 until 150) {
+            val random = Random(seed)
+            val lowest = random.nextInt(2, 8)
+            val tv = FakeTv(if (random.nextBoolean()) GuardMemory(outputs = known) else GuardMemory(), chosenStep = random.nextInt(1, 16)).apply {
+                dbOfStep = silentBelow(lowest)
+                volumePlace = listOf(VolumePlace.BEFORE_EFFECT, headphones).random(random)
+                output = listOf("HDMI", "Bluetooth").random(random)
+                reports = random.nextBoolean()
+            }
+            repeat(25) {
+                when (random.nextInt(8)) {
+                    0, 1 -> tv.soundDb = speechDb + random.nextDouble(-6.0, 12.0)
+                    2 -> tv.soundDb = null
+                    3, 4 -> tv.choose(random.nextInt(1, 10))
+                    5 -> tv.bypasses = !tv.bypasses
+                    6 -> tv.restartGuard { if (random.nextBoolean()) tv.turnDownWithoutGuard() else emptyMap() }
+                    7 -> tv.output = listOf("HDMI", "Bluetooth").random(random)
+                }
+                tv.run(random.nextDouble(0.3, 30.0))
+            }
+            tv.bypasses = false
+            tv.choose(12)
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            assertTrue(tv.setting!!.trimDb > -30, "seed $seed, no level below $lowest: ${tv.setting!!.trimDb} dB")
+        }
+    }
+
     @Test
     fun `mute does not make it permanent that the TV was turned down`() {
         val tv = playing { bypasses = true }

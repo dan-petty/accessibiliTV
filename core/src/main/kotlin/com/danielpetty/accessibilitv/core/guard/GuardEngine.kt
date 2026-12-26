@@ -726,9 +726,9 @@ class GuardEngine(
     /** Whether the tone has shown who sets the volume of [output], and nothing has happened since then that could change it. */
     private fun isMeasured(output: String) = traitsOf(output).heard && output !in doubtful
 
-    /** How far Android turns the sound down at [step] before it reaches the effect. */
+    /** How far Android turns the sound down at [step] before it reaches the effect, as far as that counts. */
     private fun volumeAheadDb(step: Int, traits: OutputTraits) = when (traits.volumePlace) {
-        VolumePlace.BEFORE_EFFECT -> volume.dbOf(step)
+        VolumePlace.BEFORE_EFFECT -> maxOf(volume.dbOf(step), GuardController.LOWEST_VOLUME_DB)
         VolumePlace.AFTER_EFFECT -> volume.dbAnyway(step)
         VolumePlace.ELSEWHERE -> 0.0
     }
@@ -782,8 +782,7 @@ class GuardEngine(
      * may not follow, and Android would not say so.
      */
     private fun keepAsHeard(step: Int) {
-        val heardDb = volumeInRoomDb(step) + needlessDb
-        val lower = (step downTo 1).firstOrNull { volumeInRoomDb(it) <= heardDb } ?: 1
+        val lower = stepDownTo(volumeInRoomDb(step) + needlessDb, step, ::volumeInRoomDb)
         val isLower = !isSoundbar && !keeper.isLowered && turnDown(output.orEmpty(), step, lower)
         needlessFadeDb = if (isLower) QUICK_FADE_DB else SLOW_FADE_DB
     }
@@ -1001,7 +1000,7 @@ class GuardEngine(
         if (tv.others) othersUntilMs = nowMs + GONE_MS
         val hasOthers = nowMs < othersUntilMs
         if (!tv.wireless || traits.volumePlace != VolumePlace.BEFORE_EFFECT || !tv.playing && !hasOthers || step == 0 || nowMs < tooLoudFromMs) return
-        val loudestDb = volume.dbOf(step)
+        val loudestDb = volumeAheadDb(step, traits)
         // Near full volume there is little to put right, and nothing that could tell when this is wrong.
         if (loudestDb > -OutputCheck.CLEAR_DB || now <= loudestDb + SAME_DB || hearsOnlyClicks()) return
         // Android lets some sounds be louder than any film.
@@ -1107,7 +1106,8 @@ class GuardEngine(
     private fun raiseVolume(step: Int, nowMs: Long) {
         val goal = keeper.lowered?.from ?: return
         if (step == 0) return
-        val rise = volumeInRoomDb(goal) - volumeInRoomDb(step)
+        // What has no end would never come back.
+        val rise = minOf(volumeInRoomDb(goal) - volumeInRoomDb(step), -GuardController.LOWEST_VOLUME_DB)
         val since = cushionedAtMs
         if (since == null && effectWorks && rise > 0) {
             cushion -= rise
@@ -1216,8 +1216,8 @@ class GuardEngine(
             // Clicks can spoil every try. After the next film there is another chance.
             if (tv.playing) outputCheckTries = 0
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
-            // Below step 1 there is only silence.
-            val hasRoom = if (canRefuse(tv)) step > 1 && !keeper.isLowered else step > 0
+            // Below step 1 there is only silence, and for the lowest steps of some outputs Android knows no level. A tone tells nothing there.
+            val hasRoom = volume.dbOf(step).isFinite() && if (canRefuse(tv)) step > 1 && !keeper.isLowered else step > 0
             // During the check nothing is held, and the next sound may come before it is over. What is known already can wait.
             val canWait = controller.isDownForNow && controller.heldDb < 0 && isMeasured(tv.output)
             val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && returned == null && !isSeen(nowMs) && !canWait && hasRoom && hasSpoken(tv, nowMs) && volume.isCertain
@@ -1304,7 +1304,9 @@ class GuardEngine(
     }
 
     /** The next step below [step] that makes a clear difference. Null when that is too low to tell, or Android helps only there. */
-    private fun lowerStep(step: Int): Int? = (step - 1 downTo 1).firstOrNull { volume.dbOf(step) - volume.dbOf(it) >= OutputCheck.CLEAR_DB }?.takeIf { volume.dbAnyway(it) == volume.dbAnyway(step) }
+    private fun lowerStep(step: Int): Int? =
+        (step - 1 downTo 1).firstOrNull { volume.dbOf(step) - volume.dbOf(it) >= OutputCheck.CLEAR_DB }
+            ?.takeIf { volume.dbOf(it).isFinite() && volume.dbAnyway(it) == volume.dbAnyway(step) }
 
     /** The volume goes back to what it was, unless somebody has changed it in the meantime. Until that is certain, it waits. */
     private fun endOutputCheck() {
