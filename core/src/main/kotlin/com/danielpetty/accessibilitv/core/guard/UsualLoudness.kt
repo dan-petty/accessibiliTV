@@ -24,8 +24,8 @@ data class QuietVoices(val app: String? = null, val db: Double = 0.0, val ownDb:
  * come back up once people have talked for a minute or two. So it soon shows how loud the TV is now. Otherwise it would seem
  * right at first, and then get louder by itself for half an hour. Whoever soon goes back to the film finds it as it was.
  *
- * What the guard turns down ahead of the limits sounds quiet as well, so they follow that too. But as soon as that is over, they
- * come back up to where they would be without it. Where the volume has to make up for that, all that is loud gets louder by as
+ * What the guard turns down ahead of the limits sounds quiet as well, so they follow that too. But as soon as some of that is
+ * over, they come back up as far as the voices do. Where the volume has to make up for it, all that is loud gets louder by as
  * much, so there they go down at once.
  */
 class UsualLoudness(known: QuietVoices = QuietVoices()) {
@@ -93,19 +93,20 @@ class UsualLoudness(known: QuietVoices = QuietVoices()) {
         val isNew = lastMs == null || elapsedMs > GAP_MS
         lastMs = nowMs
         if (isNew) {
-            // What was heard or pressed before that says little about what plays now. A silent scene is no such pause.
+            // What was heard before that says little about what plays now. A silent scene is no such pause.
             isKnown = false
             earlyDb = 0.0
-            wantedS = 0.0
         }
-        val heardDb = loudnessDb + gainDb
-        val isSilent = heardDb <= -Leveller.SILENCE_BELOW_TARGET_DB
+        val isSilent = loudnessDb <= -Leveller.SILENCE_BELOW_TARGET_DB
         if (isNew || isSilent) soundMs = null
         if (isSilent) return
         val sinceMs = soundMs ?: nowMs
         soundMs = sinceMs
         app?.let(::hearIn)
-        gainChanged(gainDb)
+        // What is not turned down any more gets louder, but no louder than [gainDb] leaves it. After a loud scene, it was there before.
+        db = max(db, min(db + (gainDb - this.gainDb), ownDb + gainDb))
+        this.gainDb = gainDb
+        // Later on, the volume may be down again, and it is only known that this would be missing.
         if (madeUpDb > this.madeUpDb) db = min(db, max(ownDb - madeUpDb, LOWEST_DB))
         this.madeUpDb = madeUpDb
         heardS += seconds
@@ -114,11 +115,11 @@ class UsualLoudness(known: QuietVoices = QuietVoices()) {
         if (isKnown || isWhole) hearVoices(loudnessDb, isWhole, seconds)
         val upPerSecond = if (hurryS > 0) HURRY_PER_SECOND else UP_PER_SECOND
         // Many films open with a minute or two of soft sound, and that says little about their voices.
-        hurryS -= if (heardDb > SOFT_DB) seconds else seconds / 3
+        hurryS -= if (loudnessDb > SOFT_DB) seconds else seconds / 3
         fun follow(fromDb: Double, toDb: Double) =
             if (toDb > fromDb) minOf(toDb, 0.0, fromDb + upPerSecond * seconds) else maxOf(toDb, LOWEST_DB, fromDb - DOWN_PER_SECOND * seconds)
         ownDb = follow(ownDb, loudnessDb)
-        db = min(ownDb, follow(db, heardDb))
+        db = follow(db, loudnessDb + gainDb)
     }
 
     private fun hearIn(app: String) {
@@ -136,25 +137,16 @@ class UsualLoudness(known: QuietVoices = QuietVoices()) {
         ownDb = db + known.ownDb - known.db
     }
 
-    private fun gainChanged(gainDb: Double) {
-        val backDb = gainDb - this.gainDb
-        this.gainDb = gainDb
-        if (backDb <= 0) return
-        db = min(ownDb, db + backDb)
-        wantedDb += backDb
-    }
-
     private fun hearVoices(loudnessDb: Double, isWhole: Boolean, seconds: Double) {
         // What is much louder than speech is no voice.
-        val loudestDb = LOUDEST_VOICES_DB - gainDb
-        val now = min(loudnessDb, loudestDb)
-        val before = recentDb?.takeIf { isKnown }?.coerceAtMost(loudestDb) ?: now
+        val now = min(loudnessDb, LOUDEST_VOICES_DB - gainDb)
+        val before = recentDb?.takeIf { isKnown } ?: now
         val recent = before + (now - before) * seconds / RECENT_S
         recentDb = recent
         calmS = if (loudnessDb > ownDb + LOUD_DB) 0.0 else calmS + seconds
         // Right after a loud scene, only the last three seconds show how quiet the voices are. At any other time, these seem
         // quieter than they are whenever there is a pause.
-        voicesDb = if (calmS < LONG_CALM_S && isWhole && now > SOFT_DB) min(now, recent) else recent
+        voicesDb = if (calmS < LONG_CALM_S && isWhole) min(now, recent) else recent
         isKnown = true
         if (earlyDb > 0) turnedUp(earlyDb)
         earlyDb = 0.0
@@ -223,7 +215,6 @@ class UsualLoudness(known: QuietVoices = QuietVoices()) {
         isKnown = false
         earlyDb = 0.0
         wantedS = 0.0
-        calmS = LONG_CALM_S
         soundMs = null
     }
 

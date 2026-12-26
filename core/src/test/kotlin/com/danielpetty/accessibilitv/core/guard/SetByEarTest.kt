@@ -96,6 +96,30 @@ class SetByEarTest {
         }
     }
 
+    /** The guard turns these voices down further for a while, or not at all. After that they are as loud as before. */
+    @Test
+    fun `once something loud is over, a scream is no louder than before it`() {
+        val detours = mapOf<String, FakeTv.() -> Unit>(
+            "a loud scene" to { play(speechDb + 14, 15.0) },
+            "a moment without the protection" to {
+                settings = Settings(Protection(enabled = false))
+                play(speechDb, 10.0)
+                settings = Settings()
+            },
+        )
+        for ((what, detour) in detours) for (isSoundbar in listOf(false, true)) for (keys in 1..5) {
+            val tv = if (isSoundbar) tv(knownSoundbar) { connect(Soundbar.GETS_A_KEY) } else tv()
+            tv.press(keys)
+            tv.play(speechDb, 300.0)
+            val (voices, scream) = tv.heard()
+            tv.detour()
+            tv.play(speechDb, 3.0)
+            val (voicesNow, screamNow) = tv.heard()
+            val name = "$what, soundbar $isSoundbar, $keys keys: voices and a scream at $voicesNow and $screamNow dB instead of $voices and $scream"
+            assertTrue(abs(voicesNow - voices) < 0.3 && screamNow < scream + 0.6, name)
+        }
+    }
+
     /** For the lowest steps of some outputs, Android knows no level at all. Then nobody can say how much a key press has changed. */
     @Test
     fun `steps without a level change nothing`() {

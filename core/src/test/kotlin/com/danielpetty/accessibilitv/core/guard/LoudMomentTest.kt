@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.core.guard
 
 import com.danielpetty.accessibilitv.core.settings.AppRule
+import com.danielpetty.accessibilitv.core.settings.Protection
 import com.danielpetty.accessibilitv.core.settings.QuietHours
 import com.danielpetty.accessibilitv.core.settings.Settings
 import com.danielpetty.accessibilitv.core.settings.Strength
@@ -143,6 +144,22 @@ class LoudMomentTest {
             assertEquals(usual, leftDb(Settings(quietHours = QuietHours(enabled = true, startMinute = 0, endMinute = 0, softenDb = db))), 0.1, "quiet hours")
             assertEquals(usual, leftDb(Settings(apps = mapOf("film" to AppRule(softenDb = db)))), 0.1, "an app that is turned down")
         }
+    }
+
+    /** Somebody has set these voices by ear, so the guard would turn them down. */
+    @Test
+    fun `while the protection is switched off, a loud moment is compared with the voices as they are then`() {
+        val tv = FakeTv(known.copy(gains = mapOf("film" to -5.0), setByEar = setOf("film"))).apply { soundDb = speechDb }
+        tv.run(300.0)
+        tv.settings = Settings(Protection(enabled = false))
+        tv.run(10.0)
+        tv.soundDb = speechDb + 18
+        tv.run(2.0)
+        tv.soundDb = speechDb
+        tv.run(3.0)
+        val moment = tv.loudMoments.single()
+        assertEquals(18.0, moment.loudDb, 0.5)
+        assertEquals(18.0, moment.leftDb, 0.5)
     }
 
     @Test

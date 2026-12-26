@@ -239,16 +239,21 @@ class GuardController(
         val beforeDb = volumes.max() - volumeDb
         // The limits take minutes to come back up after something quiet. The list does not have to wait for that.
         val lateDb = min(usual.latelyDb - usual.db, -speechDb)
+        // Until the protection is switched on again, the voices are louder than the limits expect.
+        val moreDb = inputGain - usualGainDb
         // What turns the voices down as well brings nothing closer to them.
         val withVoicesDb = max(trim, -protection.softenVoicesDb)
         momentDb = nowDb?.minus(beforeDb)
-        voicesDb = min(0.0, speechDb + lateDb - inputGain)
-        leftDb = limitedDb - beforeDb - lateDb + trim - withVoicesDb
+        voicesDb = min(0.0, speechDb + lateDb + moreDb - inputGain)
+        leftDb = limitedDb - beforeDb - lateDb - moreDb + trim - withVoicesDb
     }
+
+    /** The gain ahead of the limits. While the protection is switched off, this is the one that will be back after that. */
+    private val usualGainDb get() = min(inputGain, leveller.gainDb)
 
     /** About how loud speech in this programme goes into the compressor, relative to normal speech and never above that. */
     private fun speechDb(moment: Moment, heard: Loudness?): Double {
-        if (heard != null && moment.playing && !moment.isAd) usual.hear(moment.elapsedMs, heard.lastThreeSeconds - SPEECH_LUFS, min(0.0, inputGain), leveller.missingDb)
+        if (heard != null && moment.playing && !moment.isAd) usual.hear(moment.elapsedMs, heard.lastThreeSeconds - SPEECH_LUFS, min(0.0, usualGainDb), leveller.missingDb)
         // To a meter behind the effect, everything that is held down a lot looks quiet. So the limits could get stuck down there.
         val limiterDb = SoundProfile.of(moment.protection.strength).limiterDb - moment.protection.extraCareDb
         val lowest = if (moment.meterAfterEffect) LOWEST_LIMITER_BEFORE_METER_DB - limiterDb else UsualLoudness.LOWEST_DB

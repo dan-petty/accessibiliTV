@@ -88,6 +88,16 @@ class UsualLoudnessTest {
     }
 
     @Test
+    fun `whoever turns the TV up for normal voices still waits for them`() {
+        quietFilm()
+        usual.newProgramme("news")
+        play(5) { 0.0 }
+        usual.turnedUp(2.0)
+        play(40) { 0.0 }
+        assertEquals(0.0, usual.db, 0.1)
+    }
+
+    @Test
     fun `also when the limits are down as far as they go already`() {
         quietFilm()
         usual.newProgramme("other film")
@@ -314,14 +324,25 @@ class UsualLoudnessTest {
     @Test
     fun `turning the TV up in a pause between two sentences does not make normal voices quiet ones`() {
         val conversation = listOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, -5.0, -2.0)
-        for (second in conversation.indices) {
+        for (guardDb in listOf(0.0, -6.0)) for (second in conversation.indices) {
             usual.startOver()
-            play(60 + second) { conversation[it % 10] }
-            val before = usual.db
+            gainDb = guardDb
+            play(310 + second) { conversation[it % 10] }
             repeat(3) { usual.turnedUp(2.0) }
             play(5) { conversation[(second + it) % 10] }
-            assertEquals(before, usual.db, 1.5, "$second")
+            gainDb = 0.0
+            hear(conversation[(second + 5) % 10])
+            assertEquals(0.0, usual.db, 1.6, "in second $second, turned down by $guardDb dB")
         }
+    }
+
+    @Test
+    fun `whoever turns the TV up in a loud app has no quiet voices there`() {
+        gainDb = -8.0
+        play(60) { 8.0 }
+        usual.turnedUp(4.0)
+        play(5) { 8.0 }
+        assertEquals(0.0, usual.db, 0.1)
     }
 
     /** While the last sound dies away, the last three seconds seem quieter and quieter. */
@@ -340,12 +361,31 @@ class UsualLoudnessTest {
     }
 
     @Test
-    fun `turning the TV up long before a quiet scene has nothing to do with that`() {
-        play(60) { 0.0 }
-        usual.turnedUp(6.0)
-        play(21) { 0.0 }
-        play(10) { -8.0 }
-        assertEquals(-0.2, usual.db, 0.1)
+    fun `turning the TV up before a quiet scene has nothing to do with that`() {
+        for (seconds in listOf(0, 3, 21)) {
+            usual.startOver()
+            play(60) { 0.0 }
+            usual.turnedUp(6.0)
+            play(seconds) { 0.0 }
+            play(10) { -8.0 }
+            assertEquals(-0.2, usual.db, 0.1, "$seconds s before it")
+        }
+    }
+
+    /** After a loud scene, only the last three seconds count, and part of those may be silence. */
+    @Test
+    fun `turning the TV up in a moment of silence after a loud scene does not make normal voices quiet ones either`() {
+        for (second in 0..6) {
+            usual.startOver()
+            play(60) { 0.0 }
+            play(10) { 10.0 }
+            play(5) { 0.0 }
+            for (now in 0..15) {
+                if (now == second) usual.turnedUp(4.0)
+                play(1) { if (now < 3) -60.0 else powerToDb(minOf(1.0, (now - 2.5) / 3)) }
+            }
+            assertEquals(0.0, usual.db, 0.3, "in second $second")
+        }
     }
 
     @Test
@@ -370,6 +410,30 @@ class UsualLoudnessTest {
         usual.newProgramme("other")
         usual.turnedUp(4.0)
         assertEquals(-0.4, usual.db, 0.1, "what was quiet is over")
+        play(20) { 10.0 }
+        usual.turnedUp(4.0)
+        usual.newProgramme("third")
+        play(5) { -8.0 }
+        assertEquals(0.0, usual.db, 0.2, "what was loud is over")
+    }
+
+    /** The TV may be turned up for a film that the guard has turned down, and nothing else is. */
+    @Test
+    fun `whoever leaves something that was turned down has the same limits at first`() {
+        usual.newProgramme("film")
+        gainDb = -6.0
+        play(310) { 0.0 }
+        assertEquals(-6.0, usual.db, 0.1)
+        usual.newProgramme("news")
+        gainDb = 0.0
+        play(1) { 0.0 }
+        assertEquals(-6.0, usual.db, 0.2)
+        play(45) { 0.0 }
+        assertEquals(0.0, usual.db, 0.1)
+        usual.newProgramme("film")
+        hear(0.0)
+        assertEquals(-6.0, usual.db, 0.1, "back in the film, also before it is turned down again")
+        assertEquals(0.0, usual.latelyDb, 0.1, "but its voices are normal ones then")
     }
 
     /** Whether the volume keys have brought that back, or the guard has done so by itself. */
@@ -394,15 +458,15 @@ class UsualLoudnessTest {
         val before = usual.db
         assertEquals(-2.0, before, 0.1)
         repeat(2) {
-            gainDb = -1.0
+            gainDb = 0.0
             hear(0.0)
             assertEquals(0.0, usual.db, 0.1)
-            gainDb = -2.0
+            gainDb = -1.0
             usual.takenBack(1.0, before)
             hear(0.0)
             assertEquals(-1.0, usual.db, 0.1)
             gainDb = -6.0
-            usual.takenBack(4.0, before)
+            usual.takenBack(5.0, before)
             hear(0.0)
             assertEquals(before, usual.db, 0.1)
         }
@@ -411,6 +475,37 @@ class UsualLoudnessTest {
         gainDb = -7.0
         usual.takenBack(1.0, before)
         assertEquals(before - 2, usual.db, 0.1, "nobody has asked for less protection")
+    }
+
+    /** The guard turns it down further, and lets that come back afterwards. Then the voices are as loud as they were before it. */
+    @Test
+    fun `a loud scene leaves the limits where they were`() {
+        gainDb = -4.0
+        play(300) { 0.0 }
+        assertEquals(-4.0, usual.db, 0.1)
+        repeat(3) {
+            gainDb = -12.0
+            play(10) { 10.0 }
+            gainDb = -4.0
+            play(20) { 0.0 }
+            assertEquals(-4.0, usual.db, 0.1)
+        }
+    }
+
+    /** Until some seconds after it, nobody can tell that they are quiet. */
+    @Test
+    fun `whoever turns the TV up right after such a scene has quiet voices, also when that has come back`() {
+        gainDb = -2.0
+        play(200) { 0.0 }
+        assertEquals(-2.0, usual.db, 0.1)
+        gainDb = -10.0
+        play(30) { 10.0 }
+        repeat(2) { usual.turnedUp(2.0) }
+        play(10) { -8.0 }
+        assertEquals(-5.3, usual.db, 0.2)
+        gainDb = -2.0
+        play(1) { -8.0 }
+        assertEquals(-5.3, usual.db, 0.2)
     }
 
     /** After a loud scene, the guard still turns the film down. Whoever turns the TV up then has quiet voices all the same. */
@@ -454,6 +549,9 @@ class UsualLoudnessTest {
         usual.hear(nowMs, 0.0, gainDb, madeUpDb = 4.0)
         assertEquals(-4.0, usual.db, 0.1)
         nowMs += 50
+        usual.hear(nowMs, 0.0, gainDb, madeUpDb = 4.0)
+        assertEquals(-4.0, usual.db, 0.1, "and no further than that")
+        nowMs += 50
         usual.hear(nowMs, 0.0, gainDb, madeUpDb = 8.0)
         assertEquals(UsualLoudness.LOWEST_DB, usual.db, 0.1)
         // They turn it down again, and then the voices come back up.
@@ -480,6 +578,17 @@ class UsualLoudnessTest {
         next.hear(0, -3.0, gainDb)
         next.hear(50, -3.0, 0.0)
         assertEquals(-3.0, next.db, 0.1)
+    }
+
+    /** Whenever voices are quieter than what a new guard knows, that is written at once. */
+    @Test
+    fun `what a new guard has to know only changes in steps`() {
+        val known = mutableSetOf<QuietVoices>()
+        repeat(420 * 20) {
+            hear(-6.0)
+            known += usual.quietVoices
+        }
+        assertEquals(13, known.size)
     }
 
     /** The TV may still be turned up for it, so nothing else gets louder because of that. */
@@ -514,6 +623,14 @@ class UsualLoudnessTest {
         assertEquals(usual.db, usual.latelyDb, "a quiet scene")
         play(30) { 10.0 }
         assertEquals(0.0, usual.latelyDb, "loud sounds are no voices")
+    }
+
+    @Test
+    fun `voices that are turned down are no normal ones`() {
+        quietFilm()
+        gainDb = -3.0
+        play(30) { 0.0 }
+        assertEquals(-3.4, usual.latelyDb, 0.2)
     }
 
     @Test

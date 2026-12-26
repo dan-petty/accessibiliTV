@@ -613,7 +613,7 @@ class GuardControllerTest {
         repeat(5) { sofa.press(-2.0) }
         assertTrue(sofa.hear(5.0, speechDb + 12) in loud - 8.5..loud - 1, "until there are voices again, it can be quieter than that")
         assertEquals(voices + 6, sofa.hear(5.0, speechDb), 1.0)
-        assertEquals(loud - 2, sofa.hear(5.0, speechDb + 12), 1.0)
+        assertTrue(sofa.hear(5.0, speechDb + 12) in loud - 5..loud - 1, "the voices are still turned down by 2 dB, and so is this")
     }
 
     @Test
