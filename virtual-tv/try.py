@@ -365,6 +365,26 @@ def set_up(app):
     press("BACK", *["DPAD_UP"] * 6)
 
 
+def choose(name):
+    """
+    Presses the middle key and waits until something covers the page. That can take ten seconds on a busy computer. Whatever
+    leaves a key without an answer for five seconds gets closed by Android, together with the page behind it.
+    """
+    picture(name)
+    before = (OUT / f"{name}.png").read_bytes()
+
+    def is_covered():
+        picture(f"{name}-opened")
+        return (OUT / f"{name}-opened.png").read_bytes() != before
+
+    press("DPAD_CENTER")
+    # The page itself shows for a moment that somebody has pressed the key.
+    time.sleep(4)
+    wait_until(f"something opens for {name}", is_covered, 60)
+    time.sleep(2)
+    picture(f"{name}-opened")
+
+
 def set_up_by_hand(app):
     """Not everybody has a computer that runs the script. Then some things stay forbidden, and what a person can allow has to do."""
     adb("uninstall", APP)
@@ -375,10 +395,7 @@ def set_up_by_hand(app):
     press(*["DPAD_DOWN"] * 6, "DPAD_RIGHT")
     # What the TV shows for each step differs from one version of Android to the next.
     for step in ("accessibility", "loudness", "notifications", "surround"):
-        picture(f"by-hand-{step}")
-        press("DPAD_CENTER")
-        time.sleep(4)
-        picture(f"by-hand-{step}-opened")
+        choose(f"by-hand-{step}")
         # Android itself asks about the second one, and its first answer is "Allow" or "While using the app".
         if step == "loudness":
             press("DPAD_CENTER")
@@ -918,7 +935,7 @@ def keep_log(name):
     log = tv("logcat -d", seconds=300)
     pids = re.findall(r"Start proc (\d+):com\.danielpetty", log) + tv(f"pidof {APP} {APP}:guard").split()
     ours = re.compile(rf"^\S+ \S+ +(?:{'|'.join(pids) or 'none'}) ")
-    words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
+    words = re.compile(r" E AndroidRuntime| F DEBUG|Fatal signal|danielpetty|ANR in |Force finishing|(?:audioserver|surfaceflinger).*(?:died|kill|exit)|avc: +denied.*audio", re.I)
     noise = re.compile(r"ziparchive|StorageService: Copy|eglCodecCommon|HostConnection|GraphicsEnvironment|CompatibilityChangeReporter|EGL_emulation")
     lines = [line for line in log.splitlines() if (ours.match(line) or words.search(line)) and not noise.search(line)]
     save_text(name, "\n".join(lines))
