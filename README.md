@@ -24,8 +24,8 @@ Ten decibels more sound about twice as loud. This is how far sounds stand out ab
 
 | | Without the app | With it |
 | --- | --- | --- |
-| A sudden tone | 23 dB | 1 to 3 dB, its first moment 4 to 8 dB |
-| A sudden noise | 22 dB | 3 to 5 dB, its first moment 7 to 9 dB |
+| A sudden tone | 23 dB | 1 to 3 dB, its first moment 2 to 8 dB |
+| A sudden noise | 22 dB | 3 to 5 dB, its first moment 6 to 10 dB |
 | An advertisement that is 10 dB louder than the film | 10 dB | 4 dB for two seconds, then about 2 dB on average |
 | 2,000 recordings of everyday sounds ([ESC-50](https://github.com/karolpiczak/ESC-50)), loudest 0.4 seconds | 17 dB for half of them, 20 dB at most | 1 dB for half of them, 6 dB at most |
 | The sharpest hundredth of a second in the same recordings | 22 dB for half of them, 29 dB at most | 6 dB for half of them, 8 dB at most |
