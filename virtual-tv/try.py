@@ -420,19 +420,24 @@ def guard_says(what):
 
 def questions():
     """The guard asks Android's sound system where sound goes. While that answers, it holds its mixers still."""
-    start_player(f"tone:16:{SPEECH}")
-    time.sleep(6)
-    check(guard_says(" GUARDED:"), "Android says that the sound goes through the guard")
-    save_text("mixer-playing", mixer_report())
-    recorder = Recorder()
-    tv("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do dumpsys media.audio_flinger >/dev/null; done")
-    recorder.run(4)
-    levels = recorder.take("questions").levels(0, 4)
+    # Now and then an answer takes ten seconds, and the tone is over by then. So it plays once more.
+    for _ in range(3):
+        start_player(f"tone:16:{SPEECH}")
+        time.sleep(6)
+        is_guarded = guard_says(" GUARDED:")
+        recorder = Recorder()
+        tv("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do dumpsys media.audio_flinger >/dev/null; done")
+        recorder.run(4)
+        levels = recorder.take("questions").levels(0, 4)
+        time.sleep(6)
+        if len(levels) * STEP > 3:
+            break
+    check(is_guarded, "Android says that the sound goes through the guard")
+    save_text("mixer-playing", recorder.report)
     jump = max((abs(a - b) for a, b in zip(levels, levels[1:])), default=math.inf)
     say(f"  a steady tone while the report was read twenty times: {len(levels)} levels, the biggest step between two of them is {jump:.2f} dB")
     # A gap of five milliseconds would show up as half a decibel.
     check(jump < 0.5, "reading the report leaves no mark in the sound")
-    time.sleep(6)
 
 
 def with_protection(plain):
