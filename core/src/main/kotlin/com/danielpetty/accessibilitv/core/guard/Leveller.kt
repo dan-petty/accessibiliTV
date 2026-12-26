@@ -8,9 +8,9 @@ import kotlin.math.min
 
 /**
  * Somebody has set an app by ear on this output. So it keeps that [gain] here, and the volume makes up for [db] of it, see
- * [Leveller.missingDb]. [isOnlyHere] says that this has nothing to do with other outputs.
+ * [Leveller.missingDb]. [isOnlyHere] says that this has nothing to do with other outputs. By now, the volume is [lowerDb] lower.
  */
-data class MadeUp(val gain: Double?, val db: Double, val isOnlyHere: Boolean)
+data class MadeUp(val gain: Double?, val db: Double, val isOnlyHere: Boolean, val lowerDb: Double = 0.0)
 
 /**
  * The slow half of the guard. It turns loud programmes and advertisements down to the loudness of normal speech, so
@@ -44,9 +44,6 @@ class Leveller {
     /** How much of the gain the keys have brought back so far. Only the difference between two numbers means anything. */
     private var broughtBackDb = 0.0
 
-    /** What was said last, see [volumeMakesUpFor]. */
-    private var madeUp: MadeUp? = null
-
     val gainDb get() = level.gainDb
 
     /** See [Level.eventDb]. */
@@ -67,6 +64,9 @@ class Leveller {
     /** See [Level.missingDb]. */
     val missingDb get() = level.missingDb
 
+    /** See [Level.madeUp]. */
+    val madeUp get() = level.madeUp
+
     /**
      * Another app or output is in use now. [known] is the gain that suited the app last time, or null, and [isByEar] says where
      * that came from. The volume may make up for some of it, see [volumeMakesUpFor]. It never starts out louder.
@@ -75,26 +75,38 @@ class Leveller {
         level.earned = (known ?: 0.0).coerceIn(LOWEST_GAIN_DB, 0.0)
         level.isByEar = isByEar
         level.isOnlyHere = false
+        level.clearTimers()
         rest()
         volumeMakesUpFor(madeUp)
         level.programme = min(level.programme, level.earned)
         if (isNewOutput) level.brought = level.programme
-        level.clearTimers()
     }
 
     /**
-     * With the number that the volume has now, it makes up for that, whatever the gain was at another number or on another
-     * output. Null when nobody has set this app by ear on this one.
+     * This is what the volume makes up for, whatever the gain was at another number or on another output. Null when nobody has
+     * set this app by ear on this one.
+     *
+     * If the TV was turned down since then, that was for something else. The volume makes up for as much less, so the gain has to
+     * come back by as much, or this app would be too quiet from then on. But whoever goes back up to the old number hears what
+     * they heard there.
      */
     fun volumeMakesUpFor(madeUp: MadeUp?) {
-        if (madeUp == this.madeUp) return
-        this.madeUp = madeUp
-        level.missingDb = madeUp?.db ?: 0.0
+        if (madeUp == level.madeUp) return
+        level.madeUp = madeUp
         level.isOnlyHere = madeUp?.isOnlyHere ?: false
-        if (madeUp == null) return
-        level.isSet = true
-        level.earned = min(madeUp.gain ?: level.earned, -madeUp.db)
-        level.programme = min(level.programme, level.earned)
+        if (madeUp == null) {
+            level.missingDb = 0.0
+            return
+        }
+        if (madeUp.lowerDb > 0 && knownNumbers.none { abs(it.byDb + madeUp.lowerDb) < TINY }) {
+            val then = VolumeNumber(level.copy(), broughtBackDb)
+            then.level.madeUp = madeUp.copy(lowerDb = 0.0)
+            then.level.setByEar(madeUp.gain, madeUp.db)
+            then.byDb = -madeUp.lowerDb
+            knownNumbers += then
+        }
+        val lessDb = min(madeUp.lowerDb, madeUp.db)
+        level.setByEar(madeUp.gain?.plus(lessDb), madeUp.db - lessDb)
     }
 
     /**
@@ -207,7 +219,7 @@ class Leveller {
     private fun forgetKeys() {
         level.enough = NO_LIMIT
         level.missingDb = 0.0
-        madeUp = null
+        level.madeUp = null
         volumeReturned()
     }
 

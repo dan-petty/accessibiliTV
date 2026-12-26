@@ -46,6 +46,9 @@ internal data class Level(
     /** How far the volume makes up for the gain because that could not be given back, see [Leveller.volumeChosen]. */
     var missingDb: Double = 0.0,
 
+    /** What was said last about that with this number, see [Leveller.volumeMakesUpFor]. */
+    var madeUp: MadeUp? = null,
+
     /** Somebody has turned down what plays now. So the gain does not come back before something quieter follows. */
     var isTooLoud: Boolean = false,
 
@@ -149,6 +152,15 @@ internal data class Level(
         earned = max(earned, programme)
         enough = max(enough, programme)
         programme = programme.coerceIn(LOWEST_GAIN_DB, liftDb)
+    }
+
+    /** Somebody has set the app by ear. This [gain] was right with that, and the volume makes up for [db] of it. */
+    fun setByEar(gain: Double?, db: Double) {
+        enough += missingDb - db
+        missingDb = db
+        isSet = true
+        earned = min(gain ?: earned, -db)
+        programme = min(programme, earned)
     }
 
     /** Nobody hears a loud event go on, so it is over soon. */

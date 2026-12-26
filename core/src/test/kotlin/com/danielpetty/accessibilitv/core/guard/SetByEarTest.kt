@@ -68,6 +68,17 @@ class SetByEarTest {
     /** How loud voices and a sudden scream are in the room right now. */
     private fun FakeTv.heard() = listOf(speechDb, speechDb + 22).map(::roomDb)
 
+    /** The same once they have gone to this [step] on the home screen, and back to the app. */
+    private fun FakeTv.heardAt(step: Int): List<Double> {
+        val before = app
+        play(null, 2.0)
+        app = "home"
+        press(step - this.step)
+        app = before
+        play(speechDb, 10.0)
+        return heard()
+    }
+
     /** For the guard, these voices are a little quiet. So it holds a scream down further and further, by up to 2 dB in some minutes. */
     private fun assertSame(expected: List<Double>, tv: FakeTv, what: String) {
         val (voices, scream) = tv.heard()
@@ -540,6 +551,25 @@ class SetByEarTest {
         }
     }
 
+    /** At most 12 dB are held. With the volume lower by that much, it still makes up for the rest. */
+    @Test
+    fun `nor louder, when they had to make up for more than can be held`() {
+        val tv = FakeTv(known, chosenStep = 8)
+        tv.play(speechDb + 22, 600.0)
+        tv.play(speechDb, 4.0)
+        tv.press(8)
+        tv.run(5.0)
+        val (before) = tv.heard()
+        for (step in listOf(12, 10)) {
+            tv.restartGuard {
+                tv.choose(step)
+                emptyMap()
+            }
+            tv.run(5.0)
+            assertEquals(before, tv.heard()[0], 0.5, "step $step")
+        }
+    }
+
     @Test
     fun `a TV that is muted while the guard starts comes back as loud as before`() {
         val tv = tv().turnUp()
@@ -990,9 +1020,8 @@ class SetByEarTest {
         val tv = tv().turnUp()
         tv.run(20.0)
         tv.play(null, 0.5)
-        for (steps in listOf(-1, 1, 1, -1)) {
+        for ((steps, step) in listOf(-1 to 11, 1 to 12, 1 to 13, -1 to 12)) {
             tv.press(steps)
-            val step = tv.step
             tv.run(3.0)
             assertEquals(step, tv.step)
         }
@@ -1003,20 +1032,27 @@ class SetByEarTest {
     /** During the check nothing is held, and the film may go on before it is over. There will be a better moment. */
     @Test
     fun `an output that is known is not checked while the volume makes up for something`() {
+        fun FakeTv.isCheckedAfter(steps: Int): Boolean {
+            play(speechDb, 5.0)
+            press(steps)
+            run(5.0)
+            soundDb = null
+            var isChecked = false
+            run(60.0) {
+                if (toneDb != null) isChecked = true
+            }
+            return isChecked
+        }
         val tv = tv().turnUp()
         tv.run(20.0)
         for ((steps, step) in listOf(-6 to 6, 6 to 8)) {
-            tv.play(speechDb, 5.0)
-            tv.press(steps)
-            tv.run(5.0)
-            tv.soundDb = null
-            var isChecked = false
-            tv.run(60.0) {
-                if (tv.toneDb != null) isChecked = true
-            }
+            assertEquals(step == 8, tv.isCheckedAfter(steps), "at step $step")
             assertEquals(step, tv.step)
-            assertEquals(step == 8, isChecked, "at step $step")
         }
+        // On a soundbar nothing is held, so nothing has to wait.
+        val bar = tv(knownSoundbar) { connect(Soundbar.SHOWS_ITS_NUMBER) }.turnUp()
+        bar.run(20.0)
+        assertTrue(bar.isCheckedAfter(-6))
     }
 
     /** To some of them, each new number is one key press. So nothing can go back there, and nothing is held. */
@@ -1576,7 +1612,7 @@ class SetByEarTest {
             tv.run(5.0)
             tv.app = "film"
             tv.play(speechDb, 60.0)
-            assertEquals(voices - 4, tv.heard()[0], 0.3, "$soundbar, with a lower number")
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar, with a lower number")
         }
     }
 
@@ -1597,7 +1633,7 @@ class SetByEarTest {
         tv.run(10.0)
         tv.app = "film"
         tv.play(speechDb, 120.0)
-        assertEquals(voices - 4, tv.heard()[0], 0.3)
+        assertEquals(voices, tv.heard()[0], 0.3)
         tv.play(speechDb + 12, 10.0)
         // To the guard, these voices are quiet, so it holds what is loud down by up to 6 dB more.
         assertTrue(tv.roomDb(speechDb + 12) - loud in -2.5..4.5, "a loud video at ${tv.roomDb(speechDb + 12)} instead of $loud dB")
@@ -1605,11 +1641,86 @@ class SetByEarTest {
             tv.pressDown()
             tv.run(0.3)
         }
-        // Two of the four presses were about what the volume made up for. After the others, all of it is quieter.
+        // Two of the four presses were about what the volume still made up for. After the others, all of it is quieter.
         tv.run(10.0)
         assertTrue(tv.roomDb(speechDb + 12) - loud in -10.5..-3.5, "a loud video at ${tv.roomDb(speechDb + 12)} instead of $loud dB")
         tv.play(speechDb, 5.0)
-        assertEquals(voices - 8, tv.heard()[0], 0.3)
+        assertEquals(voices - 4, tv.heard()[0], 0.3)
+    }
+
+    /**
+     * The gain is still low then, so they need a number that is too high for everything else. When they are back at the usual one,
+     * the volume no longer makes up for that gain, and nothing else would ever bring it back.
+     */
+    @Test
+    fun `on a soundbar, a video that was turned up right after something loud is not too quiet at the usual number from then on`() {
+        val events = mapOf<String, (FakeTv) -> Unit>(
+            "with another app" to { tv ->
+                tv.app = "news"
+                tv.play(speechDb, 10.0)
+                tv.press(-6)
+                tv.run(20.0)
+                tv.play(null, 2.0)
+                tv.app = "clips"
+            },
+            "between two videos" to { tv ->
+                tv.play(null, 2.0)
+                tv.press(-6)
+            },
+            "on the next evening, before anything plays" to { tv ->
+                tv.play(null, 2.0)
+                tv.awake = false
+                tv.run(3_600.0)
+                tv.restartGuard()
+                tv.awake = true
+                repeat(6) {
+                    tv.press(-1)
+                    tv.run(5.0)
+                }
+            },
+        )
+        for (soundbar in Soundbar.entries) for ((name, happens) in events) {
+            val tv = FakeTv(knownSoundbar, chosenStep = 8).apply { connect(soundbar) }
+            tv.app = "clips"
+            tv.play(null, 45.0)
+            tv.play(speechDb, 60.0)
+            val usual = tv.heard() + tv.roomDb(speechDb - 9)
+            tv.play(speechDb + 13, 40.0)
+            tv.play(speechDb - 9, 5.0)
+            tv.press(6)
+            tv.run(20.0)
+            happens(tv)
+            tv.play(null, 5.0)
+            tv.play(speechDb - 9, 10.0)
+            assertEquals(usual[2], tv.roomDb(speechDb - 9), 0.3, "$soundbar, $name: quiet voices")
+            // After quiet voices, it takes the guard some minutes to expect normal ones again.
+            tv.play(speechDb, 200.0)
+            assertSame(usual.take(2), tv, "$soundbar, $name")
+            // From there, each key does what it says.
+            tv.press(2)
+            tv.run(2.0)
+            assertEquals(usual[0] + 4, tv.heard()[0], 0.3, "$soundbar, $name: turned up")
+        }
+    }
+
+    /** Nobody hears then what the keys do to the gain. And some soundbars have only been turned down in the eyes of Android, so the next key takes that back. */
+    @Test
+    fun `on a soundbar, keys pressed while sound goes past the guard change nothing about what was set by ear`() {
+        // Nobody knows the number of a soundbar that says nothing.
+        for (soundbar in Soundbar.entries - Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) for (keys in listOf(listOf(-1, 1), listOf(1, -1), listOf(-1, -1), listOf(-1, -1, -1))) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }.turnUp()
+            tv.run(20.0)
+            val before = listOf(12, 10).associateWith { tv.heardAt(it) }
+            tv.bypasses = true
+            tv.play(speechDb, 60.0)
+            for (key in keys) tv.press(key)
+            tv.play(null, 5.0)
+            tv.bypasses = false
+            for ((step, heard) in before.toSortedMap()) {
+                tv.heardAt(step)
+                assertSame(heard, tv, "$soundbar at step $step after the keys $keys")
+            }
+        }
     }
 
     /** That would come on top of what the volume already makes up for. */

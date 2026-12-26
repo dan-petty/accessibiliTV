@@ -320,10 +320,10 @@ class UsualLoudnessTest {
         }
     }
 
-    /** When two of the last three seconds were a pause, everybody seems to speak 5 dB more quietly. */
+    /** When two of the last three seconds were a pause, everybody seems to speak 5 dB more quietly. And no voice is a loud scene, however far it is turned down. */
     @Test
     fun `turning the TV up in a pause between two sentences does not make normal voices quiet ones`() {
-        val conversation = listOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, -5.0, -2.0)
+        val conversation = listOf(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -4.0, -1.0)
         for (guardDb in listOf(0.0, -6.0)) for (second in conversation.indices) {
             usual.startOver()
             gainDb = guardDb
@@ -558,6 +558,24 @@ class UsualLoudnessTest {
         gainDb = 0.0
         hear(0.0)
         assertEquals(0.0, usual.db, 0.1)
+        // After some minutes of turning it down, the limits are as low as that already.
+        gainDb = -4.0
+        play(310) { 0.0 }
+        nowMs += 50
+        usual.hear(nowMs, 0.0, gainDb, madeUpDb = 4.0)
+        assertEquals(-4.0, usual.db, 0.1)
+        // These voices were loud enough to bring the limits back up. With the next app, it may make up for just as much.
+        for (next in listOf({ usual.newProgramme("next") }, { usual.startOver() })) {
+            repeat(6_000) {
+                nowMs += 50
+                usual.hear(nowMs, 4.0, gainDb, madeUpDb = 4.0)
+            }
+            assertEquals(0.0, usual.db, 0.1)
+            next()
+            nowMs += 50
+            usual.hear(nowMs, 0.0, gainDb, madeUpDb = 4.0)
+            assertEquals(-4.0, usual.db, 0.1)
+        }
     }
 
     /** While it is turned down, a loud scene does not make them seem normal, and a new guard knows as much. */

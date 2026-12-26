@@ -152,6 +152,9 @@ class GuardController(
     /** The volume makes up for that in the app in use now, although nobody has just set it by ear. */
     fun volumeMakesUpFor(madeUp: MadeUp?) = leveller.volumeMakesUpFor(madeUp)
 
+    /** Whether the gain at this number goes by that already. */
+    fun goesBy(madeUp: MadeUp?) = leveller.madeUp == madeUp
+
     /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
     fun hold(db: Double) {
         val before = heldDb

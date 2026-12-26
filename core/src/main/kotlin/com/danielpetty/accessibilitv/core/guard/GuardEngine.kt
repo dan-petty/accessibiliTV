@@ -937,8 +937,12 @@ class GuardEngine(
             val isAboutGain = tv.playing && wasHeldDown && nowMs - listenedAtMs <= BY_EAR_MS
             val earnedBefore = controller.earnedDb
             val missingBefore = controller.missingDb
-            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, isAboutGain, mostHeldDb)
-            if (isAboutGain || controller.earnedDb != earnedBefore || controller.missingDb != missingBefore) isMadeUpAnew = true
+            // Without anything to hear, it is only about the number, and that has been another one while the TV is turned down.
+            val from = if (isAboutGain) last else before?.from ?: last
+            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(from), louderDb, isAboutGain, mostHeldDb)
+            // At a number that they know, all is as it was there. That can be just what the note says.
+            val isKnown = controller.earnedDb != earnedBefore || controller.missingDb != missingBefore
+            if (isAboutGain || isKnown && !controller.goesBy(app?.let { madeUp(it, step) })) isMadeUpAnew = true
         }
         // What it is about may have been a short sound just before.
         if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
@@ -1365,11 +1369,15 @@ class GuardEngine(
         keep { it.copy(madeUp = if (madeUp == null) it.madeUp - key else it.madeUp + (key to madeUp), gains = gains.toMap(), setByEar = setByEar.toSet()) }
     }
 
-    /** What the volume still makes up for in [app]. Until the step is certain, it counts as the same as then. */
-    private fun madeUp(app: String): MadeUp? {
+    /** How somebody has set [app] by ear here, if they have, and what that means at [step]. Until it is certain, it counts as the same as then. */
+    private fun madeUp(app: String, step: Int = chosenStep): MadeUp? {
         val note = memory.madeUp[GuardMemory.checkKey(app, device)] ?: return null
-        val now = if (volume.isCertain && volume.step != 0) chosenStep else note.step
-        return MadeUp(note.gain, -note.at(now, ::volumeInRoomDb), isOnlyHere = staysUp())
+        val now = if (volume.isCertain && volume.step != 0) step else note.step
+        // Elsewhere, the number may be lower only because as much less is held.
+        if (!staysUp()) return MadeUp(note.gain, -note.at(now, ::volumeInRoomDb), isOnlyHere = false)
+        // Android may not know how loud a step is.
+        val lowerDb = (volumeInRoomDb(note.step) - volumeInRoomDb(now)).takeIf { it > 0 } ?: 0.0
+        return MadeUp(note.gain, -note.db, isOnlyHere = true, lowerDb)
     }
 
     /** The step that the person has chosen, also while the guard has turned the TV down. */
