@@ -28,6 +28,8 @@ class Outputs(private val audio: AudioManager, private val resolver: ContentReso
     /** Keeps to the last answer when Android gives none. The guard asks at every step, and has to go on in any case. */
     fun inUse(): Output {
         orNull("Asking where sound goes") { device()?.let { last = describe(it) } }
+        // As soon as that is over, the next move has all the time that it needs again.
+        if (movingSinceMs != null) isMoving()
         return last
     }
 

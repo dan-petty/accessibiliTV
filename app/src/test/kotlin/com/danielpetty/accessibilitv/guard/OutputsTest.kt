@@ -120,6 +120,25 @@ class OutputsTest {
     }
 
     @Test
+    fun `the next move has as much time as the first one`() {
+        pretend(30)
+        list(AudioDeviceInfo.TYPE_HDMI)
+        repeat(3) {
+            audio.isBluetoothA2dpOn = true
+            assertTrue(outputs.isMoving())
+            list(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            // The guard looks for the output all the time, but only asks about a move while something is unclear.
+            assertEquals("Bluetooth", outputs.inUse().device)
+            ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
+            audio.isBluetoothA2dpOn = false
+            assertTrue(outputs.isMoving())
+            list(AudioDeviceInfo.TYPE_HDMI)
+            assertEquals("HDMI", outputs.inUse().device)
+            ShadowSystemClock.advanceBy(Duration.ofMinutes(10))
+        }
+    }
+
+    @Test
     fun `a TV whose list never fits does not wait for ever`() {
         pretend(30)
         list(AudioDeviceInfo.TYPE_HDMI)

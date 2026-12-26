@@ -310,6 +310,22 @@ class GuardEngineTest {
         assertTrue(tv.step < 16)
     }
 
+    /** A TV that wants to keep its number puts it back in one go. Keys leave the steps in between, however quick somebody is. */
+    @Test
+    fun `whoever quickly turns the volume back up is not taken for the TV`() {
+        for (afterMs in listOf(100, 300, 600)) for (gapMs in listOf(50, 100, 200, 300)) for (presses in 1..3) {
+            val tv = playing { bypasses = true }
+            tv.run(30.0) {
+                val sinceMs = tv.nowMs - tv.setAtMs - afterMs
+                if (tv.step < tv.chosen && sinceMs >= 0 && sinceMs % gapMs == 0L && sinceMs / gapMs < presses) tv.pressUp()
+            }
+            assertEquals(12 + presses, tv.step, "first key after $afterMs ms, then every $gapMs ms")
+            tv.app = "other"
+            tv.run(30.0)
+            assertTrue(tv.step < 12 + presses, "$presses keys, the first one after $afterMs ms, then every $gapMs ms")
+        }
+    }
+
     @Test
     fun `a volume key on the home screen says nothing about the film`() {
         val tv = playing { bypasses = true }
@@ -1004,6 +1020,25 @@ class GuardEngineTest {
             assertEquals(speechDb + tv.dbOfStep(12), tv.roomDb(speechDb), 2.0, "$late s late")
             tv.run(600.0)
             assertTrue(tv.questions - before <= 6, "${tv.questions - before} questions")
+        }
+    }
+
+    /** Android's first answer is about a moment in which they had not said that yet. The second one is no news about them. */
+    @Test
+    fun `headphones that say late that they set the volume themselves are not taken for ones that sometimes do`() {
+        for (lateMs in listOf(1_000, 2_500, 4_000)) for (seconds in listOf(2.0, 5.0, 9.0)) for (pause in listOf(5.0, 20.0, 40.0)) {
+            val tv = FakeTv(GuardMemory(outputs = known + ("Bluetooth" to OutputTraits(headphones, heard = true))), chosenStep = 12)
+            tv.reports = true
+            tv.soundDb = speechDb
+            tv.run(20.0)
+            tv.output = "Bluetooth"
+            val connectedMs = tv.nowMs
+            for ((db, s) in listOf(speechDb to seconds, null to pause, speechDb to 60.0)) {
+                tv.soundDb = db
+                tv.run(s) { if (tv.nowMs - connectedMs >= lateMs) tv.volumePlace = headphones }
+            }
+            assertEquals(headphones, tv.saved.outputs.getValue("Bluetooth").volumePlace)
+            assertEquals(emptySet(), tv.saved.changing, "$lateMs ms late, a pause of $pause s after $seconds s")
         }
     }
 

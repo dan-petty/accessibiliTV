@@ -169,6 +169,29 @@ class SoundbarTest {
         }
     }
 
+    /** Then it looks as if the soundbar had put its own number back. */
+    @Test
+    fun `whoever turns a soundbar up right after the guard has turned it down is taken for the soundbar for one evening at most`() {
+        val tv = tv(Soundbar.GETS_A_KEY_AND_SAYS_NOTHING, steps = 25, step = 10)
+        tv.run(40.0)
+        tv.bypasses = true
+        tv.soundDb = speechDb
+        while (tv.timesSet == 0 && tv.nowMs < 60_000) tv.run(0.05)
+        tv.run(0.3)
+        tv.pressUp()
+        tv.run(5.0)
+        fun isLoweredFor(app: String): Boolean {
+            tv.app = app
+            tv.run(20.0)
+            return tv.status.volumeLowered
+        }
+        assertFalse(isLoweredFor("clips"), "the same evening")
+        tv.awake = false
+        tv.run(10.0)
+        tv.awake = true
+        assertTrue(isLoweredFor("series"), "the next evening")
+    }
+
     /** Keys pressed while the soundbar answers the guard look a lot like that answer. */
     @Test
     fun `a soundbar never ends up louder than the last key says, however quick somebody is`() {

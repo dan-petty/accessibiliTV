@@ -188,6 +188,9 @@ class GuardEngine(
     /** Whether Android turns the sound down ahead of the effect, by output, where it has said so itself. */
     private val saidAhead = mutableMapOf<String, Boolean>()
 
+    /** The last word on that came right after the output had connected. It may be different by now, and a check would show that. */
+    private var saidEarly = false
+
     /** What Android has just said about that, until it is certain which output it is about. */
     private var said: VolumeSaid? = null
 
@@ -453,7 +456,8 @@ class GuardEngine(
     }
 
     private fun noticeChanges(tv: TvState, nowMs: Long) {
-        if (tv.output != output) {
+        val isNew = tv.output != output
+        if (isNew) {
             // What the check has lowered is on the old output now. It comes back when that one is in use again.
             if (outputCheck != null) stopTone()
             outputCheck = null
@@ -485,9 +489,10 @@ class GuardEngine(
             output = tv.output
             device = tv.device
             isSoundbar = tv.soundbar
-            wasAwake = false
         }
-        if (tv.awake && !wasAwake) doubt(tv, nowMs)
+        if (tv.awake && (isNew || !wasAwake)) doubt(tv, nowMs)
+        // Somebody who was quick with the volume keys looks the same as a TV that goes its own way. Another evening will tell.
+        if (tv.awake && !wasAwake) stubborn.clear()
         wasAwake = tv.awake
         if (tv.app != app) {
             app = tv.app
@@ -514,6 +519,8 @@ class GuardEngine(
      */
     private fun doubt(tv: TvState, nowMs: Long) {
         outputSinceMs = nowMs
+        val known = memory.outputs[tv.output]
+        if (known == null) usualTraits -= tv.output else usualTraits.putIfAbsent(tv.output, known)
         if (!mayTakeVolume(tv)) return
         if (tv.output in memory.changing) keep { it.copy(outputs = it.outputs - tv.output) }
         doubtful += tv.output
@@ -710,6 +717,9 @@ class GuardEngine(
     private fun traitsOf(output: String): OutputTraits =
         memory.outputs[output] ?: OutputTraits(if (volumeTaken[output] == true) VolumePlace.ELSEWHERE else VolumePlace.BEFORE_EFFECT)
 
+    /** The same, but without anything that has only been true for the first seconds. */
+    private val usualTraits = mutableMapOf<String, OutputTraits>()
+
     /** Whether the tone has shown who sets the volume of [output], and nothing has happened since then that could change it. */
     private fun isMeasured(output: String) = traitsOf(output).heard && output !in doubtful
 
@@ -750,9 +760,10 @@ class GuardEngine(
 
     /** Whether somebody else sets the volume of [output] now than before. When it has just connected, the last word on that is not spoken yet. */
     private fun hasChanged(traits: OutputTraits, output: String): Boolean {
-        val before = memory.outputs[output] ?: return false
+        if (tickMs - outputSinceMs < NEW_OUTPUT_MS) return false
+        val before = usualTraits.put(output, traits) ?: return false
         val wasGuess = before.volumePlace == VolumePlace.BEFORE_EFFECT && !before.heard
-        return before.volumePlace != traits.volumePlace && !wasGuess && tickMs - outputSinceMs >= NEW_OUTPUT_MS
+        return before.volumePlace != traits.volumePlace && !wasGuess
     }
 
     /** At this moment, [output] is judged rightly. */
@@ -893,7 +904,8 @@ class GuardEngine(
         if (step != 0 && (last == null || last == 0)) controller.hold(heldAt(step))
         val louderDb = volumeMoved(last, step)
         val asked = turnedDown
-        if (asked != null && isPutBack(asked, step, last, tv)) {
+        // A TV does that all at once, and keys leave the steps in between.
+        if (asked != null && isPutBack(asked, if (tv.soundbar) step else steps.first(), last, tv)) {
             // That was nobody's choice, and it would be the same next time.
             stubborn += tv.output
             turnedDown = null
@@ -1026,7 +1038,8 @@ class GuardEngine(
         saidAhead[output] = isAhead
         if (isAhead && traitsOf(output).volumePlace == VolumePlace.BEFORE_EFFECT) forgetListener(output)
         // Headphones that have just connected may tell Android a little later that they set the volume themselves.
-        if (askedMs - outputSinceMs < NEW_OUTPUT_MS) finder.askAgain(askedMs)
+        saidEarly = askedMs - outputSinceMs < NEW_OUTPUT_MS
+        if (saidEarly) finder.askAgain(askedMs)
         val traits = traitsOf(output)
         val corrected = traits.where(isAhead)
         if (corrected == traits) return
@@ -1223,7 +1236,7 @@ class GuardEngine(
 
     /** What the [check] has shown so far about [output], or null when that does not fit together. */
     private fun shownBy(check: RunningOutputCheck, output: String): OutputTraits? =
-        check.check.result()?.let { traitsOf(output).with(it, check.isVolumeTaken && output !in movingVolumes).where(saidAhead[output]) }
+        check.check.result()?.let { traitsOf(output).with(it, check.isVolumeTaken && output !in movingVolumes).where(saidAhead[output].takeUnless { saidEarly }) }
 
     /** Then there is no need to change the volume as well. */
     private fun tellsNothingNew(check: RunningOutputCheck, output: String) = shownBy(check, output).let { it != null && it.heard && (it == shownBefore || output in saidAhead) }
