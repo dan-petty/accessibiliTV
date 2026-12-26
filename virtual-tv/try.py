@@ -184,8 +184,12 @@ class Take:
         return max(self.levels(start, end), default=math.nan)
 
     def is_whole(self, seconds):
-        """Whether nothing is missing of a sound that is this long, and nothing else is on the recording."""
-        return len(self.steps) * STEP > seconds - 1 and self.steps[-1][0] < seconds + 1
+        """
+        Whether nothing is missing of a sound that is this long, and nothing else is on the recording. Android leaves complete
+        silence out of its history, so a hole can also mean that somebody has muted the TV.
+        """
+        hole = max((after[0] - before[0] for before, after in zip(self.steps, self.steps[1:])), default=math.inf)
+        return hole < 0.5 and abs(self.steps[-1][0] - seconds) < 1
 
 
 class Recorder:
@@ -199,8 +203,11 @@ class Recorder:
 
     def run(self, seconds):
         end = time.monotonic() + seconds
-        while time.monotonic() < end:
+        asked = 0
+        # Now and then a report takes ten seconds, and it only holds what came out before that. So the last one is asked for after the end.
+        while asked < end:
             time.sleep(min(2.0, max(0.0, end - time.monotonic())))
+            asked = time.monotonic()
             self.report = mixer_report()
             for at, level in mixer_log(self.report):
                 # Times are not exact to the millisecond, so half a step decides what is new.
@@ -235,7 +242,10 @@ def play(name, parts, *more, tries=2):
         return take
     say(f"  {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured instead of {seconds:.0f}, see report-{name}.txt")
     save_text(f"report-{name}", recorder.report)
-    return play(name, parts, *more, tries=tries - 1) if tries > 1 else take
+    if tries > 1:
+        return play(name, parts, *more, tries=tries - 1)
+    check(False, f"all of \"{name}\" can be heard")
+    return take
 
 
 def volume():
@@ -255,9 +265,9 @@ def set_volume(step):
 
 
 def check_volume(before, what):
-    now = volume()[0]
-    say(f"  volume {before} before, {now} now")
-    check(now == before, what)
+    """A guard that comes back first has to hear how loud the TV was. While a TV starts, that can take some seconds."""
+    check_within(20, lambda: volume()[0] == before, what)
+    say(f"  volume {before} before, {volume()[0]} now")
 
 
 def version():
@@ -512,8 +522,7 @@ def set_by_ear():
     say(f"  volume {before} at first, {higher} after {presses} on the remote, {after} in the next pause, {volume()[0]} in the end")
     check(higher == before + presses and after == before == volume()[0], "in a pause, the volume goes back to where it was")
     if not take.is_whole(160):
-        say(f"  only {len(take.steps) * STEP:.1f} seconds were measured, so nothing is said about how loud all that was")
-        return
+        return check(False, f"all of it can be heard, and not only {len(take.steps) * STEP:.1f} seconds")
     # The voice begins again every eleven seconds, so these are the same words each time.
     loud, quiet = take.level(99, 110), take.level(113, 117)
     louder, loud_again, afterwards = take.level(135, 139) - quiet, take.level(149, 160) - loud, later.level(3, 7) - take.level(135, 139)
@@ -874,12 +883,23 @@ def trial(title, run, *words):
     return None
 
 
+# What keeps the emulator busy when the TV does not answer. Then comes a new connection to it, in case only that has broken.
+STATE = """
+exec 2>&1
+timeout 20 adb emu avd status
+top -H -b -n 2 -d 5 -w 120 | awk '/^top/ { looks++ } looks == 2' | head -n 20
+timeout 20 adb reconnect
+timeout 40 adb wait-for-device
+"""
+
+
 def answers():
-    try:
-        return "here" in tv("echo here", seconds=60)
-    except subprocess.TimeoutExpired:
-        say(subprocess.run("timeout 20 adb emu avd status; ps -eo pid,pcpu,stat,args --sort=-pcpu | head -n 6 | cut -c 1-150", shell=True, text=True, capture_output=True, check=False).stdout)
-        return False
+    for _ in range(2):
+        try:
+            return "here" in tv("echo here", seconds=60)
+        except subprocess.TimeoutExpired:
+            say(subprocess.run(STATE, shell=True, text=True, capture_output=True, check=False).stdout)
+    return False
 
 
 def keep_log(name):
