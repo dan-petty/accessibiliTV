@@ -32,6 +32,11 @@ class SetByEarTest {
         run(4.0)
     }
 
+    private fun FakeTv.press(steps: Int) = repeat(abs(steps)) {
+        if (steps > 0) pressUp() else pressDown()
+        run(0.3)
+    }
+
     /** Somebody makes up for 8 of the 12 dB. */
     private fun FakeTv.turnUp() = apply {
         repeat(4) {
@@ -101,6 +106,22 @@ class SetByEarTest {
         tv.choose(12)
         tv.play(speechDb, 5.0)
         assertSame(higher, tv, "back at the higher step")
+    }
+
+    /** Sums of such levels are off by a hair. */
+    @Test
+    fun `in a pause, the volume goes back to the very number from before, whatever a step is worth`() {
+        for (stepDb in listOf(0.7, 17 / 12.0, 23 / 12.0)) {
+            val tv = tv { dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else stepDb * (it - FakeTv.LOUDEST_STEP) } }
+            repeat(10) {
+                tv.app = "app $it"
+                tv.play(speechDb + 12, 300.0)
+                tv.play(speechDb, 4.0)
+                tv.press(1 + it % 5)
+                tv.play(null, 5.5)
+                assertEquals(8, tv.step, "$stepDb dB a step, app $it")
+            }
+        }
     }
 
     /** Neither in the same app nor in another one, and however often loud and quiet videos take turns. */
@@ -611,7 +632,7 @@ class SetByEarTest {
     /** A key says how loud the voices should be, and each loud scene used to take a little of that away again. */
     @Test
     fun `after a key press, loud scenes do not make the voices quieter and quieter`() {
-        for ((soundbar, presses) in listOf(null to -1, null to 1, Soundbar.SHOWS_ITS_NUMBER to 2)) for (quietDb in listOf(-4.0, -10.0)) {
+        for ((soundbar, presses) in listOf(null to 1, Soundbar.SHOWS_ITS_NUMBER to 2)) for (quietDb in listOf(-4.0, -10.0)) {
             val tv = FakeTv(if (soundbar == null) known else knownSoundbar, chosenStep = 8)
             if (soundbar != null) tv.connect(soundbar)
 
@@ -619,8 +640,8 @@ class SetByEarTest {
             fun minuteOfFilm(loudDb: Double, presses: Int = 0): List<Double> {
                 tv.play(speechDb + loudDb, 10.0)
                 tv.play(speechDb + quietDb, 3.0)
-                repeat(abs(presses)) {
-                    if (presses > 0) tv.pressUp() else tv.pressDown()
+                repeat(presses) {
+                    tv.pressUp()
                     tv.run(0.4)
                 }
                 tv.run(3.0)
@@ -634,6 +655,45 @@ class SetByEarTest {
             for (minute in later) for ((now, atFirst) in minute.zip(chosen)) {
                 assertEquals(atFirst, now, 1.0, "$presses presses, soundbar: $soundbar, voices at $quietDb dB: $chosen and later ${later.first()} to ${later.last()}")
             }
+        }
+    }
+
+    /** Many people need a moment to find the key. It is not about the voices after the scene, which can hardly be heard yet. */
+    @Test
+    fun `whoever turns the TV down just after a loud scene has changed nothing but the volume`() {
+        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) for (memory in listOf(GuardMemory(), setBefore)) for (quietDb in listOf(0.0, -4.0, -10.0)) for (seconds in listOf(0.5, 1.3, 2.0, 5.0, 20.0)) {
+            val (pressed, not) = listOf(-3, 0).map { steps ->
+                FakeTv(memory.copy(outputs = (if (soundbar == null) known else knownSoundbar).outputs), chosenStep = 10).apply {
+                    if (soundbar != null) connect(soundbar)
+                    play(speechDb + quietDb, 60.0)
+                    play(speechDb + 20, 20.0)
+                    play(speechDb + quietDb, seconds)
+                    press(steps)
+                    if (steps == 0) run(0.9)
+                }
+            }
+            for (after in listOf(5.0, 300.0)) {
+                for (tv in listOf(pressed, not)) tv.run(after)
+                for ((now, before) in pressed.heard() zip not.heard()) assertEquals(before - 6, now, 0.5, "soundbar: $soundbar, ${memory.gains}, voices at $quietDb dB, $seconds s after the scene and $after s after that")
+            }
+        }
+    }
+
+    /** Quiet voices only come back as far as somebody has set them. Normal ones must not get stuck down there. */
+    @Test
+    fun `whoever presses a key while somebody speaks quietly hears normal voices after that as before`() {
+        for (soundbar in listOf(null, Soundbar.SHOWS_ITS_NUMBER)) for (presses in listOf(-2, -1, 1, 3)) for (quietS in listOf(5.0, 28.0, 40.0, 300.0)) {
+            val tv = FakeTv(if (soundbar == null) known else knownSoundbar, chosenStep = 8)
+            if (soundbar != null) tv.connect(soundbar)
+            tv.play(speechDb, 60.0)
+            val (before) = tv.heard()
+            tv.play(speechDb + 12, 20.0)
+            tv.play(speechDb - 8, 4.0)
+            tv.press(presses)
+            tv.play(speechDb - 8, quietS)
+            tv.play(speechDb, 5.0)
+            // Turning up only makes up for what was turned down. A loud scene is remembered for longer, by 1 dB after 20 s.
+            assertEquals(before + minOf(0, 2 * presses), tv.heard()[0], 1.3, "soundbar: $soundbar, $presses presses, then $quietS s of quiet voices")
         }
     }
 
@@ -665,46 +725,137 @@ class SetByEarTest {
         assertEquals(emptyMap(), tv.saved.held)
     }
 
+    /** An evening after somebody has turned up something that lacked 4 dB. */
+    private val setBefore = GuardMemory(gains = mapOf("film" to -4.0), setByEar = setOf("film"))
+
+    /** What else can happen before somebody goes back to the old number. */
+    private val alsoHappens = listOf(
+        "nothing", "a try", "a pause", "a mute", "a break", "a choice", "a new choice", "a lower number", "a quiet scene", "a quick hand",
+        "a stop on the way", "a quick stop", "a step too far",
+        "a choice after a loud scene", "a choice after a loud scene and a stop", "a choice after a loud scene and normal voices",
+    )
+
     /** After a loud scene or a phone call, many people just go back to the number they know. */
     @Test
     fun `whoever goes back to the old number hears what they heard there before`() {
-        val setBefore = GuardMemory(gains = mapOf("film" to -4.0), setByEar = setOf("film"))
-        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) for (memory in listOf(GuardMemory(), setBefore)) for (quietDb in listOf(-3.0, -7.0, -10.0)) for (seconds in listOf(5.0, 600.0)) for (also in listOf("nothing", "a try", "a pause", "a mute", "a break", "a choice")) {
-            // On a soundbar, turning down something loud can mean that they had turned it up too far. Then the number means something else now.
-            if (also == "a choice" && soundbar != null) continue
-            fun FakeTv.press(steps: Int) = repeat(abs(steps)) {
-                if (steps > 0) pressUp() else pressDown()
-                run(0.3)
-            }
+        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) for (memory in listOf(GuardMemory(), setBefore)) for (quietDb in listOf(-3.0, -7.0, -10.0)) for (seconds in listOf(5.0, 600.0)) for (also in alsoHappens) {
+            // The louder the scene was, the longer it takes until the voices are back.
+            val loudDb = if (also == "a quick stop") 20 else 12
             fun evening(steps: Int) = FakeTv(memory.copy(outputs = (if (soundbar == null) known else knownSoundbar).outputs), chosenStep = 10).apply {
                 if (soundbar != null) connect(soundbar)
                 play(speechDb + quietDb, 60.0)
-                if (also == "a try" || also == "a choice") press(2)
+                if ("after a loud scene" in also) {
+                    play(speechDb + loudDb, 20.0)
+                    play(speechDb + quietDb, 3.0)
+                    press(2)
+                }
+                if (also == "a try" || also == "a choice" || also == "a quick hand") press(2)
+                if (also == "a lower number" || also == "a step too far") press(-2)
                 run(if (also == "a try") 3.0 else 20.0)
                 if (also == "a try") press(-2)
                 run(20.0)
-                play(speechDb + 12, 20.0)
+                play(speechDb + loudDb, 20.0)
                 if (also == "a pause") play(null, 2.0)
+                if (also == "a quiet scene") play(speechDb + quietDb, 3.0)
+                // Before the voices are back at where they belong.
+                if (also == "a quick hand") play(speechDb + quietDb, 0.5)
+                // From now on, the same number means something else.
+                if (also == "a new choice") {
+                    play(speechDb + quietDb, 3.0)
+                    press(2)
+                    run(20.0)
+                    press(-2)
+                    run(20.0)
+                }
                 press(-steps)
                 run(seconds)
+                if ("normal voices" in also) play(speechDb, 10.0)
                 if (also == "a mute") repeat(2) {
                     pressMute()
                     run(5.0)
                 }
-                play(speechDb + quietDb, 5.0)
-                for (i in 1..steps) {
-                    soundDb = if (also == "a break" && i == 2) null else speechDb + quietDb
-                    press(1)
+                play(speechDb + quietDb, if (also == "a quick stop") 1.3 else 5.0)
+                for (i in 1..4) {
+                    if (steps == 0) {
+                        run(0.3)
+                    } else {
+                        soundDb = if (also == "a break" && i == 2) null else speechDb + quietDb
+                        press(1)
+                    }
+                    if ("stop" in also && i == 2) run(20.0)
                 }
-                run(300.0)
+                if (also == "a step too far" && steps > 0) {
+                    press(1)
+                    press(-1)
+                }
+                run(2.0)
             }
             val name = "soundbar: $soundbar, ${memory.gains}, voices at $quietDb dB, turned down for $seconds s, also $also"
             val tv = evening(4)
             val expected = evening(0)
-            assertEquals(expected.heard()[0], tv.heard()[0], 0.3, "$name: voices")
-            assertEquals(expected.heard()[1], tv.heard()[1], 0.3, "$name: a scream")
+            assertEquals(expected.heard()[0], tv.heard()[0], 1.0, "$name: voices right after that")
+            for (each in listOf(tv, expected)) each.run(300.0)
+            for ((now, before) in tv.heard() zip expected.heard()) assertEquals(before, now, 0.3, "$name: voices and a scream")
+            for (each in listOf(tv, expected)) {
+                each.play(speechDb + 12, 20.0)
+                each.play(speechDb + quietDb, 5.0)
+            }
+            for ((now, before) in tv.heard() zip expected.heard()) assertEquals(before, now, 0.3, "$name: after the next loud scene")
             for (each in listOf(tv, expected)) each.play(null, 3.0)
             assertEquals(expected.step, tv.step, name)
+            assertEquals(expected.saved.setByEar, tv.saved.setByEar, "$name: on later evenings")
+        }
+    }
+
+    /** They come from a higher number that was too loud for them. So this one is no way back, but what they want to hear now. */
+    @Test
+    fun `whoever comes down to the old number because it is too loud does not find it louder again later`() {
+        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) {
+            val tv = tv(if (soundbar == null) known else knownSoundbar) { if (soundbar != null) connect(soundbar) }
+            tv.play(speechDb - 7, 5.0)
+            tv.press(4)
+            tv.run(60.0)
+            tv.press(-4)
+            tv.run(2.0)
+            val (voices) = tv.heard()
+            tv.run(300.0)
+            assertEquals(voices, tv.heard()[0], 0.3, "soundbar: $soundbar")
+        }
+    }
+
+    /** Then nobody has chosen anything, although the TV has only been at that number for a moment. */
+    @Test
+    fun `whoever tries a key after a loud scene and takes it back has changed nothing`() {
+        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) for (memory in listOf(GuardMemory(), setBefore)) for (seconds in listOf(0.5, 1.3, 2.0)) {
+            fun evening(tries: Boolean) = FakeTv(memory.copy(outputs = (if (soundbar == null) known else knownSoundbar).outputs), chosenStep = 10).apply {
+                if (soundbar != null) connect(soundbar)
+                play(speechDb - 10, 60.0)
+                play(speechDb + 20, 20.0)
+                press(-2)
+                play(speechDb - 10, seconds)
+                if (tries) for (steps in listOf(1, -1)) press(steps)
+                run(300.0)
+            }
+            assertEquals(evening(false).heard()[0], evening(true).heard()[0], 0.3, "soundbar: $soundbar, ${memory.gains}, $seconds s after the scene")
+        }
+    }
+
+    /** It was there when the app came into use, so somebody knows that number. */
+    @Test
+    fun `whoever turns a video down right at its start and goes back to the old number hears what they heard there before`() {
+        for (soundbar in listOf(null, Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) {
+            fun evening(steps: Int) = FakeTv(if (soundbar == null) known else knownSoundbar, chosenStep = 10).apply {
+                if (soundbar != null) connect(soundbar)
+                play(speechDb, 60.0)
+                app = "channel"
+                play(speechDb + 12, 5.0)
+                press(-steps)
+                run(20.0)
+                play(speechDb - 10, 5.0)
+                press(steps)
+                run(300.0)
+            }
+            assertEquals(evening(0).heard()[0], evening(4).heard()[0], 0.3, "soundbar: $soundbar")
         }
     }
 
@@ -876,6 +1027,48 @@ class SetByEarTest {
                 tv.restartGuard()
                 tv.awake = true
             },
+            "a lower number that nobody has heard" to { tv ->
+                tv.app = "home"
+                tv.press(-3)
+                tv.run(10.0)
+                tv.app = "film"
+                tv.run(10.0)
+                tv.press(3)
+            },
+            "a lower number for the night" to { tv ->
+                tv.press(-3)
+                tv.awake = false
+                tv.run(3_600.0)
+                tv.restartGuard()
+                tv.awake = true
+                tv.run(10.0)
+                tv.press(3)
+            },
+            "a while without protection" to { tv ->
+                tv.settings = Settings(Protection(enabled = false))
+                tv.play(speechDb, 20.0)
+                tv.press(1)
+                tv.press(-1)
+                tv.play(null, 5.0)
+                tv.settings = Settings()
+            },
+            "a lower number for another app" to { tv ->
+                tv.app = "clips"
+                tv.play(speechDb + 6, 60.0)
+                tv.press(-3)
+                tv.run(60.0)
+                tv.press(3)
+                tv.run(5.0)
+                tv.app = "film"
+            },
+            "a lower number while the guard is gone" to { tv ->
+                tv.restartGuard {
+                    repeat(3) { tv.pressDown() }
+                    emptyMap()
+                }
+                tv.run(10.0)
+                tv.press(3)
+            },
         )
         for (soundbar in Soundbar.entries) for ((name, happens) in events) {
             val tv = tv(knownSoundbar) { connect(soundbar) }
@@ -907,6 +1100,99 @@ class SetByEarTest {
         }
     }
 
+    /** On an earlier evening, somebody has set the voices by ear with the higher number. Nobody hears any difference before something plays. */
+    @Test
+    fun `on a soundbar, whoever looks at a higher number while nothing plays and goes back hears what they heard there before`() {
+        for (soundbar in Soundbar.entries) for (seconds in listOf(1.0, 60.0)) {
+            val memory = knownSoundbar.copy(madeUp = mapOf("film@HDMI" to HeldVolume(12, -8.0)))
+            val tv = FakeTv(memory, chosenStep = 8).apply { connect(soundbar) }
+            tv.play(speechDb, 60.0)
+            val before = tv.heard()
+            tv.play(null, 5.0)
+            tv.press(4)
+            tv.run(seconds)
+            tv.press(-4)
+            tv.play(speechDb, 5.0)
+            assertSame(before, tv, "$soundbar, $seconds s")
+        }
+    }
+
+    /** A setting of the TV can be enough for that. The number is the same as before, and nobody has touched it. */
+    @Test
+    fun `on a soundbar, voices stay as somebody has set them when Android turns the sound down from now on`() {
+        for (soundbar in Soundbar.entries) {
+            val memory = knownSoundbar.copy(gains = mapOf("film" to -8.0), madeUp = mapOf("film@HDMI" to HeldVolume(12, -8.0)))
+            val tv = FakeTv(memory, chosenStep = 12).apply { connect(soundbar) }
+            tv.volumePlace = VolumePlace.BEFORE_EFFECT
+            tv.play(speechDb, 60.0)
+            val (voices) = tv.heard()
+            tv.play(null, 40.0)
+            assertEquals(VolumePlace.BEFORE_EFFECT, tv.saved.outputs.getValue("HDMI").volumePlace, "$soundbar")
+            tv.restartGuard()
+            tv.play(null, 40.0)
+            tv.play(speechDb, 60.0)
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar")
+        }
+    }
+
+    /** There, the app finds out that the film needs no turning down any more. But with the old number, the volume still makes up for that. */
+    @Test
+    fun `on a soundbar, a film is about as loud as before after a long time with headphones or a lower number`() {
+        val events = mapOf<String, (FakeTv) -> Unit>(
+            "headphones" to { tv ->
+                val soundbar = tv.soundbar
+                tv.soundbar = null
+                tv.output = "Bluetooth"
+                tv.choose(8)
+                // As long as nobody knows who sets their volume, the gain stays as it is.
+                tv.play(null, 30.0)
+                tv.play(speechDb, 600.0)
+                tv.output = "HDMI"
+                tv.soundbar = soundbar
+            },
+            "a lower number" to { tv ->
+                tv.play(null, 5.0)
+                tv.press(-4)
+                tv.restartGuard()
+                tv.play(null, 30.0)
+                tv.play(speechDb, 600.0)
+                tv.play(null, 5.0)
+                tv.press(4)
+            },
+        )
+        for (soundbar in Soundbar.entries) for ((name, happens) in events) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.turnUp()
+            // Whoever goes back sooner has only tried it.
+            tv.run(15.0)
+            val (voices) = tv.heard()
+            happens(tv)
+            tv.play(null, 30.0)
+            tv.play(speechDb, 120.0)
+            // They have made up for 8 of the 10 dB. Nobody remembers the rest.
+            assertEquals(voices + 2, tv.heard()[0], 0.3, "$soundbar after $name")
+        }
+    }
+
+    /** At most 12 dB can be held. The volume makes up for the rest, and it still does when it has gone back by itself. */
+    @Test
+    fun `whoever turns a loud video down that is louder than before a pause has the voices after it as before`() {
+        val tv = FakeTv(known, chosenStep = 8)
+        tv.play(speechDb + 22, 600.0)
+        tv.play(speechDb, 4.0)
+        tv.press(8)
+        tv.run(5.0)
+        val (voices) = tv.heard()
+        tv.play(null, 3.0)
+        assertEquals(10, tv.step)
+        tv.play(speechDb, 60.0)
+        assertEquals(voices, tv.heard()[0], 0.3)
+        tv.play(speechDb + 22, 10.0)
+        tv.press(-2)
+        tv.play(speechDb, 20.0)
+        assertEquals(voices, tv.heard()[0], 0.3)
+    }
+
     /** Then the volume makes up for as much as before, and it is no accident that they are back at that number. */
     @Test
     fun `on a soundbar that was turned down for another app, whoever turns it back up hears what they had set`() {
@@ -930,6 +1216,96 @@ class SetByEarTest {
             tv.run(120.0)
             assertEquals(before[0], tv.heard()[0], 0.3, "$soundbar: voices")
             assertNoLouder(before, tv, "$soundbar")
+        }
+    }
+
+    /** They know the number of the call as well. But now they have not gone back to it, only away from what is too loud. */
+    @Test
+    fun `on a soundbar, whoever turns a loud video down right after a phone call has the voices after it as before`() {
+        for (soundbar in Soundbar.entries) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.turnUp()
+            tv.run(20.0)
+            val (voices) = tv.heard()
+            tv.press(-4)
+            tv.run(60.0)
+            tv.press(4)
+            tv.run(3.0)
+            tv.play(speechDb + 12, 4.0)
+            tv.press(-4)
+            tv.run(10.0)
+            tv.play(speechDb, 5.0)
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar")
+        }
+    }
+
+    /** The voices were too quiet at that number when they turned them up. They have not forgotten that, so nor has the app. */
+    @Test
+    fun `on a soundbar, whoever has turned a loud video down has the voices as set at the number where they were too quiet`() {
+        for (soundbar in Soundbar.entries) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.turnUp()
+            tv.run(20.0)
+            val (voices) = tv.heard()
+            tv.play(speechDb + 12, 4.0)
+            tv.press(-6)
+            tv.run(10.0)
+            tv.play(speechDb, 5.0)
+            tv.press(2)
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar")
+        }
+    }
+
+    /** They may have meant only the call. So the old number means what it did, also when nothing plays while they go back to it. */
+    @Test
+    fun `on a soundbar, whoever turns a loud video down for a while and goes back to the old number has everything as before`() {
+        for (soundbar in Soundbar.entries) for (isHeard in listOf(true, false)) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.turnUp()
+            tv.run(15.0)
+            val before = tv.heard()
+            val name = "$soundbar, heard: $isHeard"
+            tv.play(speechDb + 12, 10.0)
+            tv.press(-4)
+            tv.run(60.0)
+            if (!isHeard) tv.play(null, 3.0)
+            tv.press(4)
+            tv.play(speechDb, 120.0)
+            assertEquals(before[0], tv.heard()[0], 0.3, "$name: voices")
+            assertNoLouder(before, tv, name)
+            // The next time, it is the video that they find too loud.
+            tv.play(speechDb + 12, 10.0)
+            tv.press(-4)
+            tv.play(null, 30.0)
+            tv.play(speechDb, 5.0)
+            assertEquals(before[0], tv.heard()[0], 0.3, "$name: voices after that")
+        }
+    }
+
+    /** What the guard still finds quiet can be too loud for somebody who has turned the TV up. That must not add up. */
+    @Test
+    fun `on a soundbar, the volume never makes up for more than what was turned down`() {
+        for (soundbar in Soundbar.entries) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.turnUp()
+            val (voices) = tv.heard()
+            repeat(4) {
+                tv.play(speechDb + 6, 20.0)
+                tv.press(-3)
+                tv.run(5.0)
+                tv.restartGuard()
+                tv.play(speechDb, 20.0)
+                tv.press(3)
+                tv.run(5.0)
+                assertEquals(voices, tv.heard()[0], 0.3, "$soundbar")
+            }
+            tv.app = "home"
+            tv.play(null, 5.0)
+            tv.press(-2)
+            tv.run(5.0)
+            tv.app = "film"
+            tv.play(speechDb, 60.0)
+            assertEquals(voices - 4, tv.heard()[0], 0.3, "$soundbar, with a lower number")
         }
     }
 
@@ -992,6 +1368,7 @@ class SetByEarTest {
                     val loudest = if (liftDb == 0.0) atFirst else maxOf(usual, atFirst + minOf(liftDb, -quietDb))
                     val name = "$soundbar, words at $quietDb dB, lifted by $liftDb dB, $presses presses"
                     assertTrue(later in atFirst - 0.3..loudest + 0.5, "$name: from $atFirst to $later dB instead of $loudest at most")
+                    if (liftDb > 0) assertTrue(later > usual - 0.5, "$name: $later dB, and $usual dB without the presses")
                 }
             }
         }

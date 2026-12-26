@@ -130,6 +130,9 @@ class GuardEngine(
     /** The pause in which it has come back by a single step. That can be the TV or somebody with a remote control, so it stays there. */
     private var leftAloneSinceMs: Long? = null
 
+    /** The note about what the volume makes up for is out of date, see [rememberMadeUp]. */
+    private var isMadeUpAnew = false
+
     /** Extra trim that hides a big jump between two volume steps. It is there before the jump and fades afterwards. */
     private var cushion = 0.0
     private var cushionedAtMs: Long? = null
@@ -914,9 +917,11 @@ class GuardEngine(
         if (isChosen) {
             heldBefore = null
             val mostHeldDb = if (staysUp()) 0.0 else GuardController.MOST_HELD_DB
-            // Keys pressed for sound that goes past the guard say nothing about its gain.
-            val isAboutGain = tv.playing && nowMs - listenedAtMs <= BY_EAR_MS
+            // Keys pressed for sound that goes past the guard say nothing about its gain, and neither do those without protection.
+            val isAboutGain = tv.playing && wasHeldDown && nowMs - listenedAtMs <= BY_EAR_MS
+            val missingBefore = controller.missingDb
             controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, isAboutGain, mostHeldDb)
+            if (isAboutGain || controller.missingDb != missingBefore) isMadeUpAnew = true
         }
         // What it is about may have been a short sound just before.
         if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
@@ -1145,7 +1150,8 @@ class GuardEngine(
         if (controller.heldDb >= 0 || staysUp()) return null
         val step = volume.step
         val wantedDb = (volumeInRoomDb(step) + controller.heldDb).takeIf { it.isFinite() } ?: return null
-        val lower = (step downTo 1).takeWhile { volumeInRoomDb(it) >= wantedDb }.lastOrNull() ?: return null
+        // What is held is a sum of several steps, which can be off by a hair.
+        val lower = (step downTo 1).takeWhile { volumeInRoomDb(it) > wantedDb - Leveller.TINY }.lastOrNull() ?: return null
         if (lower == step) return null
         if (turnDown(output.orEmpty(), step, lower)) return turnedDown
         if (volume.isCertain) keepsVolume += output.orEmpty()
@@ -1157,6 +1163,8 @@ class GuardEngine(
         returned = null
         heldBefore = null
         holdSoftly(controller.heldDb + volumeInRoomDb(back.from) - volumeInRoomDb(step))
+        // For what it makes up for besides, nothing has changed.
+        isMadeUpAnew = true
     }
 
     private fun fadeCushion() {
@@ -1312,9 +1320,16 @@ class GuardEngine(
         keep { it.copy(held = if (held == null) it.held - device else it.held + (device to held), gains = gains.toMap(), setByEar = setByEar.toSet()) }
     }
 
-    /** Where that much cannot be held, the app keeps its gain instead. So the guard has to know the next time that this was no accident. */
+    /**
+     * Where that much cannot be held, the app keeps its gain instead. So the guard has to know the next time that this was no
+     * accident. Only somebody who hears the app can change that. Until then, the note stays as it is and says what each number
+     * makes up for, whatever happens to the volume, to the guard or to the gain in the meantime.
+     */
     private fun rememberMadeUp() {
-        val key = GuardMemory.checkKey(app ?: return, device)
+        val app = app ?: return
+        if (!isMadeUpAnew) return controller.volumeMakesUpFor(madeUpDb(app))
+        isMadeUpAnew = false
+        val key = GuardMemory.checkKey(app, device)
         val madeUp = HeldVolume(chosenStep, -controller.missingDb).takeIf { it.db < 0 }
         if (madeUp == memory.madeUp[key]) return
         keep { it.copy(madeUp = if (madeUp == null) it.madeUp - key else it.madeUp + (key to madeUp), gains = gains.toMap(), setByEar = setByEar.toSet()) }

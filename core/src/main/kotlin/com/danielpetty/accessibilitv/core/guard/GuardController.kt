@@ -139,6 +139,9 @@ class GuardController(
         if (louderDb > backDb) usual.turnedUp(louderDb - backDb)
     }
 
+    /** The volume makes up for [db] of the gain of the app in use now, although nobody has set that by ear, see [missingDb]. */
+    fun volumeMakesUpFor(db: Double) = leveller.volumeMakesUpFor(db)
+
     /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
     fun hold(db: Double) {
         val before = heldDb

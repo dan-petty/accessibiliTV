@@ -472,7 +472,8 @@ class GuardEngineTest {
             tv.choose(10)
             tv.run(600.0)
             tv.soundDb = speechDb.takeIf { isPlaying }
-            tv.run(3.0)
+            // Right after the loud programme, they would mean that one.
+            tv.run(if (chosen > 10) 3.0 else 40.0)
             tv.choose(chosen)
             tv.run(1.0)
             tv.soundDb = speechDb
