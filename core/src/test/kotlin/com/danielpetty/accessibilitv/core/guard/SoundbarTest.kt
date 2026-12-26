@@ -169,6 +169,26 @@ class SoundbarTest {
         }
     }
 
+    /** Keys pressed while the soundbar answers the guard look a lot like that answer. */
+    @Test
+    fun `a soundbar never ends up louder than the last key says, however quick somebody is`() {
+        // At the highest step, one key up changes nothing, and the next one down does.
+        for (soundbar in Soundbar.entries) for (step in listOf(10, 25)) for (gapMs in listOf(50, 150)) for (afterMs in 50..1_200 step 50) {
+            val tv = tv(soundbar, steps = 25, step)
+            tv.run(40.0)
+            val timesBefore = tv.timesSet
+            tv.bypasses = true
+            tv.soundDb = speechDb
+            while (tv.timesSet == timesBefore && tv.nowMs < 60_000) tv.run(0.05)
+            tv.run(afterMs / 1000.0)
+            tv.pressUp()
+            tv.run(gapMs / 1000.0)
+            tv.pressDown()
+            // This looks at every moment.
+            tv.run(10.0)
+        }
+    }
+
     @Test
     fun `it is no doubt that a soundbar gets quieter when Android itself turns the sound down`() {
         for (says in listOf(false, true)) {

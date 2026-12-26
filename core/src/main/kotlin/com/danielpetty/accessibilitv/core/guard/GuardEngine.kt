@@ -895,8 +895,9 @@ class GuardEngine(
             stubborn += tv.output
             turnedDown = null
             if (needlessDb < 0) needlessFadeDb = SLOW_FADE_DB
-            // To such a soundbar it was one key press, whatever the number. One in the other direction takes that back.
-            if (tv.soundbar && step < asked.from) setVolume(asked.from)
+            // To such a soundbar it was one key press, whatever the number. One in the other direction takes that back, unless
+            // somebody has done that already.
+            if (tv.soundbar && steps.none { it >= asked.from }) setVolume(asked.from)
             keeper.forget()
             rememberLowered()
             holdSoftly(heldAt(volume.step))
