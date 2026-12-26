@@ -105,13 +105,13 @@ class PhraseCare(
     /**
      * Whether [better] is the same line with some other letters in it, because words that sound alike mostly look alike as well,
      * and are about as long. A line that has become longer or shorter has an answer or the line before in it, or leaves words out.
-     * A few letters are enough to turn its meaning round, so no "not" may go and no digit change.
+     * A few letters are enough to turn its meaning round, so no "not" may come or go, and no digit may change.
      */
     private fun isRepair(phrase: String, better: String): Boolean {
         val heard = lettersOf(phrase)
         val repaired = lettersOf(better)
         return better != phrase && abs(repaired.size - heard.size) <= MOST_LONGER && edits(heard, repaired) <= heard.size * 2 / 5 &&
-            heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && !losesNegation(phrase, better)
+            heard.filter(Char::isDigit) == repaired.filter(Char::isDigit) && !losesNegation(phrase, better) && !losesNegation(better, phrase)
     }
 
     private fun losesNegation(phrase: String, better: String): Boolean {
