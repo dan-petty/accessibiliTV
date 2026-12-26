@@ -9,6 +9,7 @@ import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +20,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -62,6 +64,36 @@ class GuardLoopTest {
         files.keeperNote.write(KeeperNote(turnedDown = mapOf("HDMI" to LoweredVolume(from = 10, to = 6, forNobody = true)), guardVersion = files.guardMemory.stamp))
         files.guardMemory.write(GuardMemory(loweredVolumes = mapOf("HDMI" to LoweredVolume(from = 6, to = 4, forNobody = true))))
         assertEquals(10, stepAfterGuard(4))
+    }
+
+    /** A key that is held moves the volume twenty times a second. The steps in between show that nobody has set a number at once. */
+    @Test
+    fun `the guard looks at every step once somebody presses a volume key, even if nothing has played for long`() {
+        val audio = app.getSystemService(AudioManager::class.java)
+        audio.playThrough(AudioDeviceInfo.TYPE_HDMI)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 10, 0)
+        val looks = AtomicInteger()
+        val loop = GuardLoop(app, files, onStatus = { looks.incrementAndGet() }, onLoud = {}, onTookOver = {})
+        fun looksIn(seconds: Double): Int = looks.get().let { before -> pass(seconds); looks.get() - before }
+        loop.start()
+        try {
+            assertTrue("does not look all the time while something may play", looksIn(20.0) >= 380)
+            pass(50.0)
+            val idle = looksIn(5.0)
+            assertTrue("looks $idle times in five seconds although nothing goes on", idle in 15..25)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 9, 0)
+            // Keys only repeat after 0.4 seconds.
+            pass(0.4)
+            val busy = looksIn(5.0)
+            assertTrue("looks only $busy times in five seconds although the volume has moved", busy >= 95)
+        } finally {
+            loop.stop()
+        }
+    }
+
+    /** Lets that time pass for the guard. */
+    private fun pass(seconds: Double) = repeat((seconds * 20).toInt()) {
+        for (thread in Thread.getAllStackTraces().keys) if (thread is HandlerThread && thread.name == "guard") thread.looper?.let { shadowOf(it).idleFor(Duration.ofMillis(50)) }
     }
 
     /** Lets a guard start on a TV with the volume at [step], look twice and stop. Returns where the volume is then. */

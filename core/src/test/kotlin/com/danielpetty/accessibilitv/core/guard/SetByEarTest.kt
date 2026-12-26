@@ -1785,20 +1785,29 @@ class SetByEarTest {
                 app = "shop"
                 play(speechDb, 10.0)
             },
+            "right after a key" to {
+                app = "home"
+                press(-1)
+            },
             "by ear" to {},
         )
-        for (soundbar in Soundbar.entries) for ((place, goThere) in places) {
+        for (soundbar in Soundbar.entries) for ((place, goThere) in places) for (number in listOf(5, 8)) {
+            if (number == 8 && place == "right after a key") continue
             val tv = tv(knownSoundbar) { connect(soundbar) }.turnUp()
             tv.run(20.0)
             val before = tv.heard()
             tv.goThere()
-            tv.setAtOnce(5)
+            tv.setAtOnce(number)
+            // The guard looks less often while nothing plays and nobody presses a key.
+            if (place == "on the home screen") tv.nowMs += 200
             tv.run(5.0)
             for (evening in 1..2) {
                 tv.app = "film"
                 tv.play(speechDb, 60.0)
                 val expected = before.map { it + 2.0 * (tv.soundbarStep - 12) }
-                assertSame(expected, tv, "$soundbar, $place, evening $evening, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+                val what = "$soundbar, $place, evening $evening, number ${tv.step}, soundbar at ${tv.soundbarStep}"
+                // After the key alone, voices would still be as loud as somebody has set them.
+                if (place == "right after a key") assertNoLouder(before, tv, what) else assertSame(expected, tv, what)
                 tv.play(null, 2.0)
                 tv.restartGuard()
             }
@@ -1821,6 +1830,25 @@ class SetByEarTest {
             tv.app = "film"
             tv.play(speechDb, 60.0)
             assertEquals(voices, tv.heard()[0], 0.3, "$soundbar, $keys keys, the step below 12 is $largerDb dB larger")
+        }
+    }
+
+    /** While nothing plays, the guard sees several steps at once. And in the end, a soundbar shows how far it has really come. */
+    @Test
+    fun `a key that is held down on a soundbar changes nothing about what was set by ear`() {
+        for (repeats in listOf(-6, 7)) for (lookMs in listOf(50L, 250L)) {
+            val tv = tv(knownSoundbar) { connect(Soundbar.GETS_A_KEY) }.turnUp()
+            tv.run(20.0)
+            val before = listOf(12, 10).associateWith { tv.heardAt(it) }
+            tv.heardAt(12)
+            tv.app = "home"
+            tv.hold(repeats, lookMs)
+            tv.run(5.0)
+            tv.app = "film"
+            for ((step, heard) in before) {
+                tv.heardAt(step)
+                assertSame(heard, tv, "at step $step after $repeats repeats, one look in $lookMs ms")
+            }
         }
     }
 

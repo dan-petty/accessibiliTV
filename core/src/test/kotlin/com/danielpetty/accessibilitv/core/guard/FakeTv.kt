@@ -6,6 +6,7 @@ import com.danielpetty.accessibilitv.core.audio.dbToPower
 import com.danielpetty.accessibilitv.core.audio.powerToDb
 import com.danielpetty.accessibilitv.core.settings.Settings
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -571,6 +572,26 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         steps[device] = if (soundbar == null || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) (step - 1).coerceAtLeast(0) else soundbarStep
         // For a soundbar that goes its own way, Android's number does not matter.
         if (soundbar == null) chosenSteps[device] = step
+    }
+
+    /**
+     * The person holds a key down for that many repeats, up or down. Android's number moves with each of them. A soundbar only
+     * takes one press in 0.3 seconds, and shows its own number in the end. The guard looks once in [lookMs].
+     */
+    fun hold(repeats: Int, lookMs: Long) {
+        val by = repeats.sign
+        var number = step
+        for (n in 0..abs(repeats)) {
+            if (n % 6 == 0) if (by > 0) pressUp() else pressDown()
+            number = (number + by).coerceIn(1, loudestStep)
+            steps[device] = number
+            chosenSteps[device] = maxOf(number, chosen)
+            if (n == 0) run(0.4) else if (n * GuardController.TICK_MS % lookMs == 0L) {
+                nowMs += lookMs - GuardController.TICK_MS
+                run(0.05)
+            }
+        }
+        if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + soundbarMs
     }
 
     private fun pressOnSoundbar(presses: Int) {

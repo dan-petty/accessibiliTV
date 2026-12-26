@@ -188,6 +188,12 @@ class GuardEngine(
     private var shownStep: Int? = null
     private var steppedMs = 0L
 
+    /** The lowest one of all steps that have followed each other closely up to that one. */
+    private var lowestLately = 0
+
+    /** Whether somebody has set the volume without the keys since it was last certain. */
+    private var isSetAtOnce = false
+
     /** Steps that were there for a moment after a certain one, too short to be certain themselves. */
     private val passingSteps = mutableSetOf<Int>()
 
@@ -340,11 +346,13 @@ class GuardEngine(
 
     /** One step. Call it every [GuardController.TICK_MS] while something plays. */
     fun tick(nowMs: Long, tv: TvState, settings: Settings): GuardStatus {
+        val unseenMs = nowMs - tickMs
         tickMs = nowMs
         noticeChanges(tv, nowMs)
         val isAd = ads.hint(nowMs).let { it.isAd && it.app == tv.app }
         val protection = settings.protectionIn(Situation(tv.app, tv.minuteOfDay, isAd))
         val step = volume.look(tv.device, nowMs)
+        noticeJump(step, unseenMs)
         noticeStep(step)
         noticeVolume(step, tv, nowMs)
         readMeter(nowMs)
@@ -478,6 +486,7 @@ class GuardEngine(
             seenStep = null
             shownStep = null
             passingSteps.clear()
+            isSetAtOnce = false
             listenedSteps = 0
             heardAtMs = LONG_AGO
             returned = null
@@ -836,10 +845,29 @@ class GuardEngine(
         return !(volume.isCertain && volume.step == step)
     }
 
+    /** Whether a step that shows now follows the last one closely, and which was the lowest up to that [last] one then. */
+    private fun followsStep() = tickMs - steppedMs <= LATE_ANSWER_MS
+    private fun lowestUpTo(last: Int) = if (followsStep()) lowestLately else last
+
+    /**
+     * Android shows [step] now, and [unseenMs] ago it was another one. Somebody may have named a lower number to an assistant, or
+     * set it on a phone. For many soundbars, that is one key press as well, and others never hear of it.
+     *
+     * The keys leave the steps in between. One that is held down begins with a single step, and then goes on once every [KEY_MS].
+     * Android counts faster than a soundbar follows then, so in the end it goes back a little.
+     */
+    private fun noticeJump(step: Int, unseenMs: Long) {
+        val last = shownStep ?: return
+        val mostByKeys = if (followsStep()) 1 + unseenMs / KEY_MS else 1
+        if (step !in 1 until lowestUpTo(last) || last - step <= mostByKeys) return
+        if (volumeInRoomDb(last) - volumeInRoomDb(step) > MOST_BY_KEYS_DB) isSetAtOnce = true
+    }
+
     /** Android shows [step] now, whatever that means. */
     private fun noticeStep(step: Int) {
         val last = shownStep
         if (step == last) return
+        lowestLately = minOf(lowestUpTo(last ?: step), step)
         shownStep = step
         steppedMs = tickMs
         // Only sound that is turned down shows where that happens.
@@ -902,6 +930,8 @@ class GuardEngine(
         // Keys from just before this app say nothing about it.
         val isAboutApp = certainMs >= appSinceMs
         certainMs = nowMs
+        val isWithoutKeys = isSetAtOnce
+        isSetAtOnce = false
         var last = seenStep
         seenStep = step
         val back = returned
@@ -944,7 +974,8 @@ class GuardEngine(
         if (before != null && step != 0 && step != before.to) holdSoftly(heldAt(if (isChosen && step != before.from) before.to else step))
         val louderDb = volumeMoved(last, step)
         if (isChosen) {
-            if (onlySoundbarKnows(tv) && isSetAtOnce(listOf(last) + steps, tv, nowMs)) keep { it.withoutNumbers(tv.device) }
+            // Around standby, and while the guard has turned the soundbar down, it can be the number of the soundbar itself that shows.
+            if (isWithoutKeys && onlySoundbarKnows(tv) && tv.awake && hasSpoken(tv, nowMs) && !keeper.isLowered) keep { it.withoutNumbers(tv.device) }
             heldBefore = null
             val mostHeldDb = if (staysUp()) 0.0 else GuardController.MOST_HELD_DB
             // Keys pressed for sound that goes past the guard say nothing about its gain, and neither do those without protection.
@@ -987,17 +1018,6 @@ class GuardEngine(
      */
     private fun saysNothing(lowered: LoweredVolume, step: Int, tv: TvState) =
         onlySoundbarKnows(tv) && lowered.from - lowered.to > 1 && step - lowered.to <= lowered.from - step
-
-    /**
-     * Whether somebody has named a lower number to an assistant, or set it on a phone. The keys leave the [steps] in between. For
-     * many soundbars, that is one key press as well, and others never hear of it. Somebody who holds a key down can look the same.
-     * Then the lower number is as quiet as it says.
-     */
-    private fun isSetAtOnce(steps: List<Int>, tv: TvState, nowMs: Long): Boolean {
-        // Around standby, and while the guard has turned the soundbar down, it can be the number of the soundbar itself that shows.
-        if (!tv.awake || !hasSpoken(tv, nowMs) || keeper.isLowered) return false
-        return steps.zipWithNext().any { (from, to) -> from - to > 1 && volumeInRoomDb(from) - volumeInRoomDb(to) > MOST_BY_KEYS_DB }
-    }
 
     /** Finds out whether Android has any say in the volume, which had the step [last] a moment ago. */
     private fun noticeWhoSetsVolume(step: Int, last: Int?, tv: TvState) {
@@ -1483,6 +1503,9 @@ class GuardEngine(
 
         /** Between two looks, few people turn the TV down further than this with the keys, unless a single step is that large. */
         const val MOST_BY_KEYS_DB = 7.0
+
+        /** Android counts a key that is held down once in this time. */
+        const val KEY_MS = 50L
         const val LONG_AGO = -1_000_000L
 
         /** By then, everything that connects has said what it can do. */

@@ -32,8 +32,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Runs the [GuardEngine] on a thread of its own: twenty times a second while something plays, and less often while
- * nothing does. The functions here may be called from any thread.
+ * Runs the [GuardEngine] on a thread of its own: twenty times a second while something plays or the volume moves, and less
+ * often while nothing does. The functions here may be called from any thread.
  */
 class GuardLoop(
     private val context: Context,
@@ -76,6 +76,9 @@ class GuardLoop(
     private var minuteOfDay = 0
     private var lookedAroundMs = Long.MIN_VALUE / 2
     private var busyUntilMs = now() + BUSY_MS
+
+    /** The step of the volume after the last look. */
+    private var seenStep = volume.step
     private var speechMs = Long.MIN_VALUE / 2
 
     /** What the log says already. */
@@ -200,7 +203,9 @@ class GuardLoop(
         )
         val status = engine.tick(nowMs, tv, settings)
         if (!learning.hasCallbacks(learn)) learning.post(learn)
-        if (playing || status.check != null) busyUntilMs = nowMs + BUSY_MS
+        // Somebody may hold a volume key from now on. Seen less often, that looks more like a number that was set at once.
+        if (playing || status.check != null || volume.step != seenStep) busyUntilMs = nowMs + BUSY_MS
+        seenStep = volume.step
         onStatus(status)
         return when {
             nowMs < busyUntilMs -> GuardController.TICK_MS
