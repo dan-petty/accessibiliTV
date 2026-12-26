@@ -298,6 +298,24 @@ class UsualLoudnessTest {
         assertEquals(-0.4, usual.db, 0.1, "what was quiet is over")
     }
 
+    /** Somebody turns the TV up for something that the guard still turns down, and goes straight back down. */
+    @Test
+    fun `whatever is given back and then taken back leaves everything as it was`() {
+        play(100) { -6.0 }
+        val before = usual.db
+        assertEquals(-2.0, before, 0.1)
+        usual.wasHeldDown(5.0)
+        assertEquals(0.0, usual.db)
+        usual.isHeldDown(1.0, before)
+        assertEquals(-1.0, usual.db, 1e-9)
+        usual.isHeldDown(4.0, before)
+        assertEquals(before, usual.db)
+        usual.turnedUp(2.0)
+        assertEquals(before - 2, usual.db, 1e-9, "and these voices are still quiet")
+        usual.isHeldDown(1.0, before)
+        assertEquals(before - 2, usual.db, 1e-9, "nobody has asked for less protection")
+    }
+
     @Test
     fun `it knows within seconds when normal voices are back, although it follows slowly`() {
         play(420) { -9.0 }
@@ -352,6 +370,8 @@ class UsualLoudnessTest {
             when (random.nextInt(20)) {
                 0 -> usual.turnedUp(listOf(random.nextDouble(0.0, 60.0), Double.NaN, Double.POSITIVE_INFINITY).random(random))
                 1 -> usual.newProgramme(listOf(null, "film", "news").random(random))
+                2 -> usual.wasHeldDown(random.nextDouble(0.0, 24.0))
+                3 -> usual.isHeldDown(random.nextDouble(0.0, 24.0), beforeDb = random.nextDouble(UsualLoudness.LOWEST_DB, 0.0))
                 else -> usual.hear(nowMs, listOf(Double.NEGATIVE_INFINITY, -200.0, -27.9, -10.0, 0.0, 30.0).random(random))
             }
             assertTrue(usual.db in UsualLoudness.LOWEST_DB..0.0, "${usual.db}")

@@ -234,16 +234,316 @@ class GuardControllerTest {
         assertEquals(voices + 2, sofa.now(speechDb), 1.0)
     }
 
-    /** Only a gain that was turned down for something loud is worth making up for. Once that is done, voices can be lifted as before. */
+    /** If somebody had to do that again after each of them, the volume would climb all evening. */
+    @Test
+    fun `after each loud scene, quiet voices are soon as loud again as somebody has set them by ear`() {
+        for (meterAfterEffect in listOf(false, true)) for (voicesDb in listOf(-4.0, -8.0, -12.0)) {
+            val sofa = Sofa(meterAfterEffect)
+            sofa.hear(60.0, speechDb + voicesDb)
+            sofa.hear(60.0, speechDb + 10)
+            sofa.hear(4.0, speechDb + voicesDb)
+            while (sofa.now(speechDb + voicesDb) < -1) {
+                sofa.press(2.0)
+                sofa.hear(0.5, speechDb + voicesDb)
+            }
+            val chosen = sofa.hear(4.0, speechDb + voicesDb)
+            repeat(5) {
+                sofa.hear(60.0, speechDb + 10)
+                assertEquals(chosen, sofa.hear(4.0, speechDb + voicesDb), 1.0, "voices at $voicesDb dB after loud scene ${it + 1}, meter behind the effect: $meterAfterEffect")
+            }
+        }
+    }
+
+    /** Lifting them is what somebody has asked for, and it has nothing to do with what was turned down for something loud. */
     @Test
     fun `a key in a quiet moment does not keep quiet voices from being lifted`() {
-        for (loudDb in listOf(0, 12)) {
+        for (loudDb in listOf(0, 12)) for (byDb in listOf(-2.0, 2.0, 8.0, 14.0)) {
             val sofa = Sofa(speech = true, liftDb = 6.0)
             sofa.hear(400.0, speechDb + loudDb)
-            val before = sofa.hear(4.0, speechDb - 8)
-            sofa.press(loudDb + 2.0)
-            assertEquals(before + loudDb + 2 + 6, sofa.hear(60.0, speechDb - 8), 1.0, "after sound at $loudDb dB")
+            val turnedDownDb = -8 - sofa.hear(4.0, speechDb - 8)
+            sofa.press(byDb)
+            // What makes up for that is held.
+            val louderDb = if (byDb < 0) byDb else maxOf(0.0, byDb - turnedDownDb)
+            assertEquals(-8 + 6 + louderDb, sofa.hear(60.0, speechDb - 8), 1.0, "by $byDb dB after sound at $loudDb dB")
         }
+    }
+
+    @Test
+    fun `whoever turns the TV up and straight back down finds everything as it was before`() {
+        for (mostHeldDb in listOf(0.0, 4.0, 12.0)) for ((filmS, loudS) in listOf(0.0 to 20.0, 0.0 to 400.0, 400.0 to 20.0)) for (voicesDb in listOf(0.0, -8.0)) for (up in 1..7) {
+            val name = "$up steps up, voices at $voicesDb dB after $loudS loud seconds and $filmS s of a quiet film before that, at most $mostHeldDb dB held"
+            val (pressed, not) = List(2) { Sofa(mostHeldDb = mostHeldDb) }
+            fun assertSame(seconds: Double, rmsDb: Double, app: String = "TV") {
+                // Whoever turns the TV up says that the voices are quiet. So for a few minutes, the limits are lower.
+                assertEquals(not.hear(seconds, rmsDb, app), pressed.hear(seconds, rmsDb, app), 2.1, name)
+                assertTrue(pressed.now(speechDb + 22) < not.now(speechDb + 22) + 0.5, "$name: a scream")
+                assertEquals(not.gainDb, pressed.gainDb, 1.0, name)
+            }
+            if (filmS > 0) assertSame(filmS, speechDb - 8)
+            assertSame(loudS, speechDb + 12)
+            assertSame(5.0, speechDb + voicesDb)
+            // They may have turned it down before that.
+            if (up == 5) for (sofa in listOf(pressed, not)) {
+                sofa.press(-2.0)
+                sofa.hear(11.0, speechDb + voicesDb)
+            }
+            for (byDb in listOf(2.0, -2.0)) repeat(up) {
+                pressed.press(byDb)
+                for (sofa in listOf(pressed, not)) sofa.hear(if (up == 3) 4.0 else 0.3, speechDb + voicesDb)
+            }
+            assertEquals(0.0, pressed.heldDb, 1e-9, name)
+            assertSame(0.0, speechDb + voicesDb)
+            assertSame(60.0, speechDb + voicesDb)
+            assertSame(5.0, speechDb, app = "news")
+            assertSame(300.0, speechDb)
+        }
+    }
+
+    /** Normal voices show that it is not needed any more. */
+    @Test
+    fun `when the gain comes back by itself between two presses of a key, both count`() {
+        for (waitS in listOf(0.6, 1.0, 3.0, 6.0)) {
+            val sofa = Sofa()
+            sofa.hear(20.0, speechDb + 12)
+            sofa.hear(4.0, speechDb - 8)
+            sofa.press(2.0)
+            for (press in 2..3) {
+                val before = sofa.hear(waitS, speechDb)
+                sofa.press(2.0)
+                assertTrue(sofa.now(speechDb) in before + 1.5..before + 3.5, "press $press after $waitS s: ${sofa.now(speechDb)} instead of $before dB")
+            }
+        }
+    }
+
+    @Test
+    fun `whoever changes their mind once more hears each key press`() {
+        for (mostHeldDb in listOf(0.0, 12.0)) for (laterDb in 6..13) {
+            val sofa = Sofa(mostHeldDb = mostHeldDb)
+            sofa.hear(400.0, speechDb + 12)
+            sofa.hear(4.0, speechDb)
+            sofa.press(2.0)
+            sofa.press(-2.0)
+            val before = sofa.hear(4.0, speechDb + laterDb)
+            for (press in 1..4) {
+                sofa.press(2.0)
+                assertEquals(before + 2 * press, sofa.now(speechDb + laterDb), 1.5, "press $press in sound at $laterDb dB, at most $mostHeldDb dB held")
+            }
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV down just when something loud begins hears that in the voices after it as well`() {
+        for (mostHeldDb in listOf(0.0, 12.0)) {
+            val sofa = Sofa(mostHeldDb = mostHeldDb)
+            sofa.hear(400.0, speechDb + 12)
+            val voices = sofa.hear(4.0, speechDb)
+            sofa.hear(0.5, speechDb + 22)
+            sofa.press(-2.0)
+            assertEquals(voices - 2, sofa.hear(4.0, speechDb), 1.0, "at most $mostHeldDb dB held")
+        }
+    }
+
+    /** They mean the scream, and not the voices that they have turned up before. */
+    @Test
+    fun `whoever turns the TV down after something loud hears the next one quieter by as much, however short it was`() {
+        for (voicesDb in listOf(0, -4, -8)) for (seconds in listOf(0.05, 0.1, 0.2, 0.3, 0.5, 1.0)) {
+            val sofa = Sofa()
+            sofa.hear(400.0, speechDb + 12)
+            sofa.hear(4.0, speechDb + voicesDb)
+            repeat(4) { sofa.press(2.0) }
+            sofa.hear(1.0, speechDb + voicesDb)
+            val loud = sofa.hear(seconds, speechDb + 22)
+            sofa.hear(4.0, speechDb + voicesDb)
+            repeat(2) { sofa.press(-2.0) }
+            sofa.hear(1.0, speechDb + voicesDb)
+            assertEquals(loud - 4, sofa.hear(seconds, speechDb + 22), 1.0, "$seconds s of it, voices at $voicesDb dB")
+        }
+    }
+
+    @Test
+    fun `when it turns out how loud everything is, a key has nothing to do with the ones before that`() {
+        for (mostHeldDb in listOf(0.0, 12.0)) {
+            fun sofa() = Sofa(mostHeldDb = mostHeldDb).apply {
+                hear(400.0, speechDb + 12)
+                hear(4.0, speechDb)
+                press(2.0)
+                isQuieterThanItSeemed(6.0)
+            }
+            // Now less has to be turned down, and that comes back at the same time.
+            val pressed = sofa()
+            val before = pressed.hear(0.1, speechDb - 6)
+            pressed.press(2.0)
+            assertTrue(pressed.now(speechDb - 6) in before + 1.5..before + 3.5, "${pressed.now(speechDb - 6)} instead of $before dB, at most $mostHeldDb dB held")
+            val not = sofa()
+            assertEquals(not.hear(5.0, speechDb - 14), not.hear(60.0, speechDb - 14), 0.5, "quiet voices stay as they are, at most $mostHeldDb dB held")
+        }
+    }
+
+    /** Behind the limiter, only the volume and what is held decide how loud that is. */
+    @Test
+    fun `whatever plays, no key makes something loud louder than by what the key does`() {
+        for (seed in 0 until 300) {
+            val random = Random(seed)
+            val sofa = Sofa(mostHeldDb = listOf(0.0, 6.0, 12.0).random(random))
+            repeat(60) {
+                sofa.hear(random.nextDouble(0.05, 8.0), speechDb + random.nextDouble(-14.0, 14.0))
+                repeat(random.nextInt(4)) {
+                    val before = sofa.heldDb
+                    val byDb = listOf(-4.0, -2.0, 2.0, 4.0).random(random)
+                    sofa.press(byDb)
+                    val louderDb = byDb + sofa.heldDb - before
+                    assertTrue(louderDb <= maxOf(0.0, byDb) + 1e-9, "seed $seed: $louderDb dB for a key of $byDb dB")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `voices that needed a while to come back do not need that again after the next loud scene`() {
+        val sofa = Sofa(speech = true)
+        sofa.hear(300.0, speechDb + 12)
+        assertTrue(sofa.hear(4.0, speechDb) < -8, "far too quiet at first")
+        val before = sofa.hear(60.0, speechDb)
+        assertEquals(0.0, before, 2.5)
+        sofa.hear(20.0, speechDb + 12)
+        assertEquals(before, sofa.hear(4.0, speechDb), 1.5)
+    }
+
+    /** Whoever presses a key once or twice wants it that much louder, and not all that was turned down before. */
+    @Test
+    fun `quiet voices stay as loud as somebody has set them, and come back to that after each loud scene`() {
+        for (mostHeldDb in listOf(0.0, 12.0)) for (loudS in listOf(20.0, 60.0)) for (steps in 1..4) {
+            val name = "$steps steps up after $loudS loud seconds, at most $mostHeldDb dB held"
+            val sofa = Sofa(mostHeldDb = mostHeldDb)
+            sofa.hear(loudS, speechDb + 12)
+            val before = sofa.hear(3.0, speechDb - 8)
+            repeat(steps) {
+                sofa.press(2.0)
+                sofa.hear(0.3, speechDb - 8)
+            }
+            repeat(6) { assertEquals(before + 2 * steps, sofa.hear(10.0, speechDb - 8), 1.5, name) }
+            // Where nothing can be held, they turn the TV back down for that.
+            sofa.hear(loudS, speechDb + 12)
+            if (mostHeldDb == 0.0) repeat(steps) { sofa.press(-2.0) }
+            assertEquals(before + 2 * steps, sofa.hear(5.0, speechDb - 8), 1.5, "$name, after the next loud scene")
+            // Normal voices show how much of it is not needed any more. But nothing gets louder than it would be without the guard.
+            sofa.hear(5.0, speechDb)
+            val after = sofa.hear(5.0, speechDb - 8)
+            assertTrue(after in before + 2 * steps - 1.5..-7.5, "$name, after normal voices")
+            sofa.hear(loudS, speechDb + 12)
+            assertEquals(after, sofa.hear(5.0, speechDb - 8), 1.5, "$name, after normal voices and one more loud scene")
+        }
+    }
+
+    /** That is only about how loud it is right now. Otherwise the voices of that app would be too quiet on all evenings to come. */
+    @Test
+    fun `turning the TV down does not keep an app turned down for good`() {
+        val sofa = Sofa()
+        sofa.hear(400.0, speechDb + 12)
+        sofa.hear(4.0, speechDb - 4)
+        sofa.press(-2.0)
+        sofa.hear(5.0, speechDb, app = "news")
+        assertEquals(-2.0, sofa.hear(300.0, speechDb), 2.1)
+    }
+
+    /** Whatever goes past the guard is louder by as much, until the volume is back. */
+    @Test
+    fun `no more than twelve decibels are held, and beyond that the volume makes up for the gain`() {
+        val sofa = Sofa()
+        val loud = sofa.hear(600.0, speechDb + 22)
+        val voices = sofa.hear(4.0, speechDb)
+        repeat(9) { sofa.press(2.0) }
+        assertEquals(-12.0, sofa.heldDb, 0.1)
+        assertEquals(voices + 18, sofa.hear(5.0, speechDb), 1.0)
+        // Now everything is louder by the rest, until somebody turns the TV down for that.
+        assertEquals(loud + 6, sofa.hear(60.0, speechDb + 22), 1.0)
+        repeat(3) { sofa.press(-2.0) }
+        assertEquals(loud, sofa.hear(60.0, speechDb + 22), 1.0)
+        assertEquals(voices + 18, sofa.hear(5.0, speechDb), 1.0, "that was about what is loud, and the voices stay as they were")
+    }
+
+    /** To some soundbars, each new number is one key press. So the volume cannot go back there, and nothing can be held. */
+    @Test
+    fun `where nothing can be held, turning the TV up and back down once is enough`() {
+        // After a short loud scene, voices that are as loud as usual come back by themselves.
+        for ((voicesDb, loudS, waitS) in listOf(Triple(-8.0, 60.0, 0.0), Triple(-8.0, 400.0, 0.0), Triple(0.0, 400.0, 0.0), Triple(0.0, 400.0, 15.0))) {
+            val sofa = Sofa(mostHeldDb = 0.0)
+            val loud = sofa.hear(loudS, speechDb + 12)
+            val voices = sofa.hear(5.0, speechDb + voicesDb)
+            val steps = ((-1 - voices) / 2).toInt()
+            repeat(steps) {
+                sofa.press(2.0)
+                if (it == 0) sofa.hear(waitS, speechDb + voicesDb)
+            }
+            val name = "voices at $voicesDb dB after $loudS loud seconds, $steps steps, $waitS s after the first one"
+            assertTrue(steps > 0, name)
+            val chosen = sofa.hear(5.0, speechDb + voicesDb)
+            assertEquals(voices + 2 * steps, chosen, 1.0, name)
+            assertEquals(loud + 2 * steps, sofa.hear(loudS, speechDb + 12), 1.0, name)
+            repeat(steps) { sofa.press(-2.0) }
+            repeat(3) {
+                assertEquals(loud, sofa.hear(loudS, speechDb + 12), 1.0, name)
+                // Nothing gets louder than it would be without the guard.
+                assertEquals(minOf(chosen, voicesDb), sofa.hear(5.0, speechDb + voicesDb), 1.0, name)
+            }
+            assertEquals(0.0, sofa.heldDb, 1e-9)
+        }
+    }
+
+    /** The gain could come back then, and they would hear nothing of their key press. */
+    @Test
+    fun `where nothing can be held, whoever turns anything down after quiet voices hears that`() {
+        for (laterDb in 0..14) {
+            val sofa = Sofa(mostHeldDb = 0.0)
+            sofa.hear(400.0, speechDb + 12)
+            sofa.hear(4.0, speechDb - 8)
+            repeat(8) { sofa.press(2.0) }
+            val before = sofa.hear(12.0, speechDb + laterDb)
+            for (press in 1..3) {
+                sofa.press(-2.0)
+                assertEquals(before - 2 * press, sofa.hear(3.0, speechDb + laterDb), 1.0, "after press $press, sound at $laterDb dB")
+            }
+            sofa.hear(5.0, speechDb - 8)
+            // What is loud ends up within 2 dB of normal speech, from above or from below.
+            assertEquals(before - 6, sofa.hear(12.0, speechDb + laterDb), if (laterDb > 8) 4.0 else 1.0, "after more quiet voices, sound at $laterDb dB")
+        }
+    }
+
+    /** Only as much as the volume has made up for has nothing to do with the voices. */
+    @Test
+    fun `where nothing can be held, whoever turns something loud further down than the TV was before hears that everywhere`() {
+        val sofa = Sofa(mostHeldDb = 0.0)
+        val loud = sofa.hear(400.0, speechDb + 12)
+        val voices = sofa.hear(5.0, speechDb)
+        repeat(4) { sofa.press(2.0) }
+        sofa.hear(3.0, speechDb + 12)
+        repeat(5) { sofa.press(-2.0) }
+        assertEquals(loud - 2, sofa.hear(5.0, speechDb + 12), 1.0)
+        assertEquals(voices + 6, sofa.hear(5.0, speechDb), 1.0)
+    }
+
+    @Test
+    fun `what somebody has made up for in one app says nothing about another one`() {
+        val sofa = Sofa(mostHeldDb = 0.0)
+        fun turnUp(presses: Int) = repeat(presses) { sofa.press(2.0) }
+        // In the one, somebody has set the voices as loud as they usually are.
+        sofa.hear(400.0, speechDb + 12, "clips")
+        sofa.hear(4.0, speechDb, "clips")
+        turnUp(5)
+        sofa.hear(5.0, speechDb + 12, "clips")
+        repeat(5) { sofa.press(-2.0) }
+        val clips = sofa.hear(5.0, speechDb - 7, "clips")
+        // The other one is about as loud, and nobody has touched anything in it.
+        val news = sofa.hear(400.0, speechDb + 12, "news").let { sofa.hear(4.0, speechDb, "news") }
+
+        sofa.hear(60.0, speechDb + 12, "film")
+        sofa.hear(4.0, speechDb - 8, "film")
+        turnUp(1)
+        sofa.hear(20.0, speechDb + 12, "clips")
+        assertEquals(clips + 2, sofa.hear(5.0, speechDb - 7, "clips"), 1.0, "they come back to what was set there")
+        sofa.hear(4.0, speechDb + 12, "news")
+        sofa.press(-2.0)
+        assertEquals(news, sofa.hear(4.0, speechDb, "news"), 1.0, "these are as loud as before")
     }
 
     /** What is held belongs to the volume, so there is still enough to judge by. */
@@ -272,7 +572,12 @@ class GuardControllerTest {
      * Somebody with a remote control. All that they hear is in dB, relative to normal speech at the volume from the start. The
      * limits take a little more off voices that are louder, and so these numbers are only right to within a decibel.
      */
-    private inner class Sofa(private val meterAfterEffect: Boolean = false, private val speech: Boolean = false, private val liftDb: Double = 0.0) {
+    private inner class Sofa(
+        private val meterAfterEffect: Boolean = false,
+        private val speech: Boolean = false,
+        private val liftDb: Double = 0.0,
+        private val mostHeldDb: Double = GuardController.MOST_HELD_DB,
+    ) {
         private val controller = GuardController()
         private var nowMs = 0L
         private var volumeDb = -30.0
@@ -281,10 +586,18 @@ class GuardControllerTest {
         private var shown = speechDb
         private var app = "TV"
         var isOn = true
+        val heldDb get() = controller.heldDb
+        val gainDb get() = setting.inputGainDb
+
+        /** The volume was applied somewhere else than the guard has believed. */
+        fun isQuieterThanItSeemed(byDb: Double) {
+            controller.correctLoudness(byDb)
+            volumeDb += byDb
+        }
 
         fun press(byDb: Double, isPlaying: Boolean = true) {
             if (byDb.isFinite()) volumeDb += byDb
-            controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying)
+            controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying, mostHeldDb)
             step(shown)
         }
 

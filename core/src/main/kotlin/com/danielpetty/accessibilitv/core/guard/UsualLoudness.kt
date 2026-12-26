@@ -121,6 +121,12 @@ class UsualLoudness(db: Double = 0.0) {
         recentDb = recentDb?.let { min(it + byDb, LOUDEST_VOICES_DB) }
     }
 
+    /** Now it is turned down by [byDb] again, and before that it was [beforeDb]. */
+    fun isHeldDown(byDb: Double, beforeDb: Double) {
+        db = min(db, max(db - byDb, beforeDb))
+        recentDb = recentDb?.minus(byDb)
+    }
+
     /** This [app] is in use now, or another output. The TV is still turned up, but whoever turns it further up does not mean what was heard before. */
     fun newProgramme(app: String?) {
         this.app = app

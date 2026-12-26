@@ -127,6 +127,9 @@ class GuardEngine(
     /** Outputs on which it does not. */
     private val keepsVolume = mutableSetOf<String>()
 
+    /** The pause in which it has come back by a single step. That can be the TV or somebody with a remote control, so it stays there. */
+    private var leftAloneSinceMs: Long? = null
+
     /** Extra trim that hides a big jump between two volume steps. It is there before the jump and fades afterwards. */
     private var cushion = 0.0
     private var cushionedAtMs: Long? = null
@@ -864,7 +867,7 @@ class GuardEngine(
             turnedDown = null
             if (isTvs) {
                 // Or somebody was quick, and sees the old number again. It sounds the same as before either way.
-                keepsVolume += tv.output
+                if (back.from - back.to > 1) keepsVolume += tv.output else leftAloneSinceMs = pausedSinceMs
                 last = first
             }
         }
@@ -893,7 +896,8 @@ class GuardEngine(
         if (before != null && step != 0 && step != before.to) holdSoftly(heldAt(if (isChosen && step != before.from) before.to else step))
         if (isChosen) {
             heldBefore = null
-            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, tv.playing)
+            val mostHeldDb = if (staysUp()) 0.0 else GuardController.MOST_HELD_DB
+            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, tv.playing, mostHeldDb)
         }
         // What it is about may have been a short sound just before.
         if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
@@ -1106,13 +1110,15 @@ class GuardEngine(
             return
         }
         val isPause = pausedSinceMs.let { it != null && nowMs - it >= PAUSE_MS }
-        if (isPause && hasSpoken(tv, nowMs)) returned = lowerByHeld()
+        if (isPause && pausedSinceMs != leftAloneSinceMs && hasSpoken(tv, nowMs)) returned = lowerByHeld()
     }
+
+    /** Whether the volume cannot go back down by itself. To some soundbars, each change would be one key press, whatever the number. */
+    private fun staysUp() = isSoundbar || output in keepsVolume
 
     /** Turns the TV down as far as nothing gets quieter by that. Null when it is as low as that already, or when it does not follow. */
     private fun lowerByHeld(): TurnedDown? {
-        // To some soundbars, each change would be one key press, whatever the number.
-        if (controller.heldDb >= 0 || isSoundbar || output in keepsVolume) return null
+        if (controller.heldDb >= 0 || staysUp()) return null
         val step = volume.step
         val wantedDb = (volumeInRoomDb(step) + controller.heldDb).takeIf { it.isFinite() } ?: return null
         val lower = (step downTo 1).takeWhile { volumeInRoomDb(it) >= wantedDb }.lastOrNull() ?: return null
@@ -1265,7 +1271,7 @@ class GuardEngine(
     private fun saveGains(nowMs: Long) {
         if (nowMs - gainsSavedMs < SAVE_GAINS_MS) return
         gainsSavedMs = nowMs
-        if (setByEar != memory.setByEar || gains.any { (app, gain) -> abs(gain - (memory.gains[app] ?: 0.0)) >= 0.5 }) rememberGains()
+        if (gains.any { (app, gain) -> abs(gain - (memory.gains[app] ?: 0.0)) >= 0.5 }) rememberGains()
     }
 
     private fun rememberGains() = keep { it.copy(gains = gains.toMap(), setByEar = setByEar.toSet()) }
@@ -1274,7 +1280,9 @@ class GuardEngine(
     private fun rememberHeld() {
         // Until it is certain that the volume has gone down, the note from before is right either way. On a TV that is muted, it stays right.
         if (returned != null || !volume.isCertain || volume.step == 0) return
-        val held = (heldBefore ?: HeldVolume(volume.step, controller.heldDb)).takeIf { it.db < 0 }
+        // The guard may only hear later that somebody else has turned the TV down, see [takeOver].
+        val before = heldBefore.takeIf { keeper.isLowered || tickMs - outputSinceMs < LATE_NOTE_MS }
+        val held = (before ?: HeldVolume(volume.step, controller.heldDb)).takeIf { it.db < 0 }
         if (held == memory.held[device]) return
         keep { it.copy(held = if (held == null) it.held - device else it.held + (device to held), gains = gains.toMap(), setByEar = setByEar.toSet()) }
     }
@@ -1364,6 +1372,9 @@ class GuardEngine(
 
         /** After this long without any sound, nobody hears it when the volume and the trim change places. */
         const val PAUSE_MS = 1_000L
+
+        /** The rest of the app waits for up to this long before it tries again to reach the guard. */
+        const val LATE_NOTE_MS = 600_000L
 
         /** One decibel a second. */
         const val SLOW_FADE_DB = 0.05

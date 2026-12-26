@@ -13,6 +13,12 @@ import kotlin.test.assertTrue
 class SetByEarTest {
     private val speechDb = GuardController.SPEECH_LUFS - 2.5
     private val known = GuardMemory(outputs = listOf("HDMI", "Bluetooth").associateWith { OutputTraits(heard = true) })
+    private val knownSoundbar = GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.AFTER_EFFECT, heard = true)))
+
+    private fun FakeTv.connect(soundbar: Soundbar) {
+        volumePlace = VolumePlace.AFTER_EFFECT
+        this.soundbar = soundbar
+    }
 
     /** The TV after ten loud minutes and the first seconds of something quieter. */
     private fun tv(memory: GuardMemory = known, chosenStep: Int = 8, change: FakeTv.() -> Unit = {}) = FakeTv(memory, chosenStep).apply {
@@ -116,6 +122,39 @@ class SetByEarTest {
             }
             assertEquals(if (pauseS > 0) 8 else 12, tv.step)
         }
+    }
+
+    /** The gain comes from something louder. With all of it back, this would have to be turned down again at once. */
+    @Test
+    fun `whoever turns up something that is only a little too quiet hears every key press`() {
+        val tv = tv()
+        tv.play(speechDb + 8, 5.0)
+        val before = tv.roomDb(speechDb + 8)
+        for (presses in 1..5) {
+            tv.pressUp()
+            tv.run(1.0)
+            assertEquals(before + 2 * presses, tv.roomDb(speechDb + 8), 0.5, "$presses presses")
+        }
+    }
+
+    /** Whatever goes past the guard before the next pause is louder by that much. */
+    @Test
+    fun `the volume makes up for no more than 12 dB`() {
+        val tv = FakeTv(known, chosenStep = 5)
+        tv.play(speechDb + 20, 600.0)
+        tv.play(speechDb, 4.0)
+        val (voices) = tv.heard()
+        repeat(8) {
+            tv.pressUp()
+            tv.run(0.3)
+        }
+        tv.run(5.0)
+        assertEquals(voices + 16, tv.heard()[0], 0.3)
+        assertEquals(-12.0, tv.saved.held["HDMI"]!!.db, 0.3)
+        tv.play(null, 3.0)
+        assertEquals(7, tv.step)
+        tv.play(speechDb, 5.0)
+        assertEquals(voices + 16, tv.heard()[0], 0.3)
     }
 
     /** Nobody can turn the TV up any further there. */
@@ -292,6 +331,69 @@ class SetByEarTest {
         tv.run(10.0)
         assertEquals(10, tv.step, "two more than before it was turned down")
         assertTrue(tv.heard()[1] < scream + 0.5, "a scream at ${tv.heard()[1]} instead of $scream dB")
+    }
+
+    /** In a pause, the volume would go down once more. Until the guard knows about the first time, it seems to be somebody's choice. */
+    @Test
+    fun `a guard that hears much later what happened without it makes up for as much as before as well`() {
+        for (lateMs in listOf(5_000L, 30_000L)) {
+            val tv = tv().turnUp()
+            tv.run(60.0)
+            val before = tv.heard()
+            tv.tellsLateMs = lateMs
+            tv.restartGuard { tv.turnDownWithoutGuard() }
+            tv.run(3.0)
+            tv.play(null, 2.0)
+            tv.play(speechDb, 60.0)
+            assertEquals(12, tv.step, "told after $lateMs ms")
+            assertSame(before, tv, "told after $lateMs ms")
+        }
+    }
+
+    /** By more than was held. So with the lower volume, there is nothing left to hold, and the note from before is still needed. */
+    @Test
+    fun `however far the TV is turned down when the guard dies again, the next one makes up for as much as before`() {
+        for (isWatched in listOf(true, false)) {
+            val tv = tv()
+            tv.pressUp()
+            tv.run(5.0)
+            val before = tv.heard()
+            if (isWatched) {
+                tv.tellsLateMs = 30_000
+                tv.restartGuard { tv.turnDownWithoutGuard() }
+                tv.run(10.0)
+            } else {
+                tv.bypasses = true
+                tv.reports = true
+                tv.run(700.0)
+            }
+            assertEquals(5, tv.step)
+            tv.restartGuard()
+            tv.run(5.0)
+            tv.bypasses = false
+            tv.run(60.0) { assertNoLouder(before, tv, "turned down without the guard: $isWatched") }
+            assertEquals(9, tv.step, "turned down without the guard: $isWatched")
+            assertSame(before, tv, "turned down without the guard: $isWatched")
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV down while the guard is gone and back up much later hears that`() {
+        val tv = tv().turnUp()
+        tv.run(60.0)
+        val (voices) = tv.heard()
+        tv.restartGuard {
+            tv.choose(8)
+            emptyMap()
+        }
+        tv.run(700.0)
+        assertEquals(voices, tv.heard()[0], 0.3, "nothing is held at step 8")
+        tv.restartGuard {
+            tv.choose(12)
+            emptyMap()
+        }
+        tv.run(5.0)
+        assertEquals(voices + 8, tv.heard()[0], 0.3, "and nothing at step 12")
     }
 
     /** By then, the new guard has turned the TV further down for an app that goes past it. */
@@ -503,23 +605,58 @@ class SetByEarTest {
         assertSame(before, tv, "the number is back")
     }
 
-    /** To some of them, each new number is one key press. */
+    /** To some of them, each new number is one key press. So nothing can go back there, and nothing is held. */
     @Test
-    fun `a soundbar keeps its volume, and what is loud stays as loud as it was`() {
+    fun `on a soundbar, whoever turns the next loud video down once has everything as they want it from then on`() {
         for (soundbar in Soundbar.entries) {
-            val tv = tv(GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.AFTER_EFFECT, heard = true)))) {
-                volumePlace = VolumePlace.AFTER_EFFECT
-                this.soundbar = soundbar
-            }
+            val tv = tv(knownSoundbar) { connect(soundbar) }
             val (voices, scream) = tv.heard()
+            val loud = tv.roomDb(speechDb + 12)
             tv.turnUp()
+            tv.play(null, 3.0)
+            tv.play(speechDb + 12, 5.0)
+            assertEquals(loud + 8, tv.roomDb(speechDb + 12), 0.5, "$soundbar: it is louder by as much")
+            repeat(4) {
+                tv.pressDown()
+                tv.run(0.3)
+            }
             repeat(3) {
+                assertEquals(loud, tv.roomDb(speechDb + 12), 0.5, "$soundbar: a loud video")
                 tv.play(null, 30.0)
                 tv.play(speechDb, 5.0)
                 assertSame(listOf(voices + 8, scream), tv, "$soundbar")
+                tv.play(speechDb + 12, 20.0)
             }
-            assertEquals(0, tv.timesSet, "$soundbar")
-            assertEquals(12, tv.soundbarStep, "$soundbar")
+            assertTrue(tv.saved.held.isEmpty() && tv.timesSet == 0, "$soundbar")
+            assertEquals(8, tv.soundbarStep, "$soundbar")
+        }
+    }
+
+    /** Otherwise, all that goes past the guard would get louder and louder, until nobody can turn the TV up any further. */
+    @Test
+    fun `on a soundbar, the volume does not climb from one evening to the next`() {
+        for (soundbar in Soundbar.entries) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            val (voices) = tv.heard()
+            val loud = tv.roomDb(speechDb + 12)
+            val steps = List(9) {
+                tv.app = listOf("film", "news", "clips")[it % 3]
+                tv.play(speechDb + 12, 200.0)
+                while (tv.roomDb(speechDb + 12) > loud + 3) {
+                    tv.pressDown()
+                    tv.run(0.5)
+                }
+                tv.play(speechDb, 4.0)
+                while (tv.roomDb(speechDb) < voices + 5) {
+                    tv.pressUp()
+                    tv.run(0.5)
+                }
+                tv.play(null, 10.0)
+                tv.restartGuard()
+                tv.soundbarStep
+            }
+            assertTrue(steps.max() <= 11, "$soundbar: $steps")
+            assertEquals(steps[3], steps[8], "$soundbar: $steps")
         }
     }
 
@@ -546,10 +683,7 @@ class SetByEarTest {
     @Test
     fun `what is loud on a soundbar stays as loud as it was when an app goes past the guard for a while`() {
         for (soundbar in Soundbar.entries) {
-            val tv = tv(GuardMemory(outputs = mapOf("HDMI" to OutputTraits(VolumePlace.AFTER_EFFECT, heard = true)))) {
-                volumePlace = VolumePlace.AFTER_EFFECT
-                this.soundbar = soundbar
-            }
+            val tv = tv(knownSoundbar) { connect(soundbar) }
             tv.turnUp()
             tv.run(5.0)
             val before = tv.heard()
@@ -642,6 +776,59 @@ class SetByEarTest {
         }
     }
 
+    /** What they have pressed before the pause has nothing to do with it any more. */
+    @Test
+    fun `whoever turns the TV down soon after the volume has gone back hears just that`() {
+        val tv = tv().turnUp()
+        val (voices) = tv.heard()
+        tv.play(null, 2.5)
+        assertEquals(8, tv.step)
+        tv.play(speechDb, 2.0)
+        tv.pressDown()
+        tv.run(3.0)
+        assertEquals(voices - 2, tv.heard()[0], 0.3)
+    }
+
+    /** One step back up can be the TV or somebody with a remote control. */
+    @Test
+    fun `whoever turns the TV up by a step just when the volume has gone back by one is not taken for the TV for good`() {
+        val tv = tv { run(20.0) }
+        tv.pressUp()
+        tv.run(5.0)
+        val (voices) = tv.heard()
+        tv.soundDb = null
+        while (tv.step == 9) tv.run(0.05)
+        assertEquals(8, tv.step)
+        tv.run(0.5)
+        tv.pressUp()
+        tv.run(10.0)
+        assertEquals(9, tv.step, "nobody argues about it")
+        tv.play(speechDb, 5.0)
+        assertEquals(voices, tv.heard()[0], 0.3, "it sounds as with that number before")
+        tv.play(null, 3.0)
+        assertEquals(8, tv.step, "the next pause")
+        tv.play(speechDb, 5.0)
+        assertEquals(voices, tv.heard()[0], 0.3)
+    }
+
+    /** It does so with a single step as well. */
+    @Test
+    fun `a TV that wants to keep its number is asked once in each pause, and the keys count there`() {
+        val tv = tv { run(20.0) }
+        tv.pressUp()
+        tv.run(5.0)
+        val (voices) = tv.heard()
+        val timesSet = tv.timesSet
+        for (pause in 1..3) {
+            tv.soundDb = null
+            tv.run(30.0) { if (tv.step == 8 + pause - 1 && tv.nowMs - tv.setAtMs >= 300) tv.leaveTurnedDown(8 + pause) }
+            assertEquals(pause, tv.timesSet - timesSet)
+            tv.pressUp()
+            tv.play(speechDb, 5.0)
+            assertEquals(voices + 2 * pause, tv.heard()[0], 0.3, "after $pause pauses")
+        }
+    }
+
     @Test
     fun `a TV that puts its number back just before somebody presses a key does not get louder than that`() {
         for (waitMs in listOf(50L, 100L, 200L, 400L)) for (presses in listOf(1, 2)) {
@@ -682,95 +869,91 @@ class SetByEarTest {
     /** Otherwise the tone would seem too faint, and the next one would be louder. */
     @Test
     fun `a check of the output hears its tone as if nothing was held`() {
-        val tv = tv(GuardMemory(gains = mapOf("film" to -10.0))) {
-            soundbar = Soundbar.HEARS_NOTHING
-            meterAfterEffect = true
-        }
+        val tv = tv(GuardMemory(gains = mapOf("film" to -10.0))) { meterAfterEffect = true }
         tv.turnUp()
         tv.soundDb = null
-        tv.run(60.0) { assertTrue((tv.toneDb ?: OutputCheck.TONE_DB) <= OutputCheck.TONE_DB, "a tone of ${tv.toneDb} dB") }
+        tv.run(60.0) {
+            // This one puts its number back, so what is held stays held.
+            if (tv.step < 12) tv.leaveTurnedDown(12)
+            assertTrue((tv.toneDb ?: OutputCheck.TONE_DB) <= OutputCheck.TONE_DB, "a tone of ${tv.toneDb} dB")
+        }
         assertEquals(OutputTraits(meterAfterEffect = true, heard = true), tv.saved.outputs["HDMI"])
         assertTrue((tv.saved.held["HDMI"]?.db ?: 0.0) < -5, "${tv.saved.held}")
     }
 
-    /** The same evening on two TVs. One of them always puts its number back, so nothing ever changes places there. */
+    /** Whatever the guard does with the volume, only a press of a key and the gain of the app change how loud a soft sound is. */
     @Test
     fun `whatever happens, nobody hears that the volume goes back`() {
         var timesBack = 0
-        for (seed in 0 until 60) {
+        for (seed in 0 until 100) {
             val random = Random(seed)
             val isBehind = random.nextInt(3) == 0
             val memory = GuardMemory(
                 outputs = listOf("HDMI", "Bluetooth").associateWith { OutputTraits(meterAfterEffect = isBehind, heard = true) },
                 gains = mapOf("film" to -12.0, "clips" to -9.3, "news" to -4.0),
             )
-            val tv = FakeTv(memory, chosenStep = 9, loudestStep = 30)
-            val stubborn = FakeTv(memory, chosenStep = 9, loudestStep = 30)
-            val both = listOf(tv, stubborn)
-            for (one in both) {
-                one.dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else 2.0 * (it - 30) }
-                one.meterAfterEffect = isBehind
+            val tv = FakeTv(memory, chosenStep = 15, loudestStep = 30)
+            tv.dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else 2.0 * (it - 30) }
+            tv.meterAfterEffect = isBehind
+            tv.run(1.0)
+            fun softDb() = tv.roomDb(speechDb - 50)
+            // Without the gain of the app.
+            val expected = listOf("HDMI", "Bluetooth").associateWithTo(mutableMapOf()) { tv.volumeDb(15) + speechDb - 50 }
+            fun press(isUp: Boolean, name: String) = repeat(random.nextInt(1, 9)) {
+                if (tv.step !in 12..28) return@repeat
+                val before = softDb()
+                if (isUp) tv.pressUp() else tv.pressDown()
+                tv.run(0.05)
+                // The gain can move by itself as well. And right after going down, the meter still hears what was louder.
+                val change = if (isUp) 1.3..2.7 else -4.1..-1.3
+                assertTrue(softDb() - before in change, "$name, key ${it + 1}: ${softDb()} dB after $before")
+                tv.run(random.nextDouble(0.3, 1.0))
+                expected[tv.output] = softDb() - tv.status.gainDb
             }
-            fun run(seconds: Double) {
-                tv.run(seconds)
-                var set = stubborn.timesSet
-                var before = stubborn.step
-                fun insist() {
-                    // Not when the guard turns the TV down for an app that goes past it.
-                    val isForPause = stubborn.timesSet != set && stubborn.soundDb == null && !stubborn.status.volumeLowered
-                    if (isForPause && stubborn.step in 1 until before) stubborn.leaveTurnedDown(before)
-                    set = stubborn.timesSet
-                    before = stubborn.step
-                }
-                stubborn.run(seconds) { insist() }
-                insist()
-            }
-            run(1.0)
             repeat(40) { n ->
-                when (random.nextInt(12)) {
-                    0, 1, 2, 3 -> {
-                        val db = speechDb + listOf(-3.0, 0.0, 0.0, 6.0, 12.0, 16.0).random(random)
-                        both.forEach { it.soundDb = db }
-                        run(random.nextDouble(5.0, 100.0))
+                val event = random.nextInt(12)
+                val name = "seed $seed, event $n, number $event"
+                when (event) {
+                    0, 1 -> {
+                        tv.play(speechDb + 12, random.nextDouble(20.0, 400.0))
+                        tv.play(speechDb + listOf(-8.0, -4.0, 0.0).random(random), 4.0)
+                        press(isUp = true, name)
                     }
-                    4, 5, 6 -> both.forEach { it.soundDb = null }
+                    2, 3 -> tv.play(speechDb + listOf(-8.0, -3.0, 0.0, 6.0, 12.0, 16.0).random(random), random.nextDouble(5.0, 100.0))
+                    4, 5, 6 -> {
+                        val step = tv.step
+                        tv.play(null, 15.0)
+                        if (tv.step < step) timesBack++
+                    }
                     7, 8 -> {
                         // Right after the volume has gone back, a key may just as well be the TV. Headphones get ten seconds before that.
-                        if (tv.soundDb == null) run(15.0)
-                        val isUp = random.nextBoolean()
-                        repeat(random.nextInt(1, 5)) {
-                            if (isUp && stubborn.step < 28) both.forEach { it.pressUp() }
-                            if (!isUp && tv.step > 2) both.forEach { it.pressDown() }
-                            run(random.nextDouble(0.3, 1.0))
-                        }
+                        if (tv.soundDb == null) tv.run(15.0)
+                        press(isUp = random.nextBoolean(), name)
                     }
-                    9 -> listOf("film", "clips", "news").random(random).let { app -> both.forEach { it.app = app } }
+                    9 -> tv.app = listOf("film", "clips", "news").random(random)
                     10 -> {
                         // What the guard knows about an app is saved once a minute.
-                        run(61.0)
+                        tv.run(61.0)
                         val isWatched = random.nextBoolean()
-                        both.forEach { it.restartGuard { if (isWatched) it.turnDownWithoutGuard() else emptyMap() } }
-                        run(6.0)
+                        tv.restartGuard { if (isWatched) tv.turnDownWithoutGuard() else emptyMap() }
+                        tv.run(6.0)
                     }
-                    11 -> listOf("HDMI", "Bluetooth").random(random).let { output -> both.forEach { it.output = output } }
+                    11 -> tv.output = listOf("HDMI", "Bluetooth").random(random)
                 }
-                run(random.nextDouble(0.3, 8.0))
+                tv.run(random.nextDouble(4.3, 12.0))
+                // Nobody hears a pause, and the checks of the output change everything in it.
                 if (tv.soundDb == null) return@repeat
-                run(4.0)
-                if (tv.step < stubborn.step) timesBack++
-                val (voices, scream) = tv.heard()
-                val expected = stubborn.heard()
-                assertTrue(abs(voices - expected[0]) < 0.6 && abs(scream - expected[1]) < 0.6, "seed $seed, event $n: voices and a scream at $voices and $scream dB instead of $expected, step ${tv.step} instead of ${stubborn.step}")
+                assertEquals(expected.getValue(tv.output), softDb() - tv.status.gainDb, 0.6, name)
             }
         }
-        assertTrue(timesBack > 200, "$timesBack")
+        assertTrue(timesBack > 100, "$timesBack")
     }
 
     @Test
     fun `an app that is forgotten starts out without any of that`() {
-        val tv = tv()
-        // Turning down is a choice by ear as well, and it changes nothing else that would be saved.
-        tv.pressDown()
+        // With such small steps, this changes nothing else that would be saved.
+        val tv = tv { dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else 0.3 * (it - 80) } }
+        tv.pressUp()
         tv.run(61.0)
         assertEquals(setOf("film"), tv.saved.setByEar)
         tv.app = "home screen"

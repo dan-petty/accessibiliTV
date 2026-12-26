@@ -77,6 +77,9 @@ class GuardController(
     var heldDb = 0.0
         private set
 
+    /** What [usual] was before somebody has pressed the volume keys. */
+    private var usualBeforeDb = 0.0
+
     /** What the effect was told in the last ticks, newest last, as far back as a meter behind it can still hear. */
     private val told = ArrayDeque<EffectSetting>()
 
@@ -114,21 +117,27 @@ class GuardController(
         usual.startOver()
     }
 
-    /** Somebody has changed the volume by [byDb]. That is [louderDb] more than it was lately, or 0 when it is not more. */
-    fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean) {
-        val backDb = if (isPlaying) leveller.volumeChosen(byDb) else 0.0
-        if (backDb > 0) {
-            heldDb -= backDb
-            inputGain += backDb
-            usual.wasHeldDown(backDb)
+    /**
+     * Somebody has changed the volume by [byDb]. That is [louderDb] more than it was lately, or 0 when it is not more. No more
+     * than [mostHeldDb] can be held to make up for that, see [heldDb].
+     */
+    fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean, mostHeldDb: Double = MOST_HELD_DB) {
+        if (!leveller.isBeingSet) usualBeforeDb = usual.db
+        val changeDb = if (isPlaying) leveller.volumeChosen(byDb, max(0.0, mostHeldDb + heldDb)) else 0.0
+        if (changeDb != 0.0) {
+            heldDb = min(0.0, heldDb - changeDb)
+            inputGain += changeDb
             noteGain()
         }
+        val backDb = max(0.0, changeDb)
+        if (backDb > 0) usual.wasHeldDown(backDb) else if (changeDb < 0) usual.isHeldDown(-changeDb, usualBeforeDb)
         if (louderDb > backDb) usual.turnedUp(louderDb - backDb)
     }
 
     /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
     fun hold(db: Double) {
         heldDb = if (db.isFinite()) min(0.0, db) else 0.0
+        leveller.keysAreDone()
     }
 
     fun tick(moment: Moment): EffectSetting {
@@ -200,7 +209,7 @@ class GuardController(
     private fun noteGain() {
         val app = app ?: return
         knownGains[app] = min(0.0, leveller.earned)
-        if (leveller.isByEar) setByEar += app
+        if (leveller.isByEar) setByEar += app else setByEar -= app
     }
 
     /** Puts the last half second in relation to speech, for the list of loud moments. The protection does not depend on it. */
@@ -280,6 +289,9 @@ class GuardController(
         /** Thresholds that no sound can reach. The effect stays in place when protection is off, but does nothing. */
         const val OPEN_THRESHOLD_DB = 20.0
         const val MUTE_DB = -90.0
+
+        /** Whatever goes past the guard before the volume is back is louder by as much. */
+        const val MOST_HELD_DB = 12.0
 
         /** The meter's half second. */
         private const val METER_TICKS = 11
