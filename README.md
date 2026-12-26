@@ -56,7 +56,7 @@ Sounds that come again were tried in a simulation as well, with advertisements m
 
    On Windows, use Git Bash for these two lines (`winget install Git.Git`). The TV asks whether this computer may connect. Choose "Always allow".
 
-5. Play something in each app that you use for a few minutes. The page "Apps" in accessibiliTV then shows which ones go through the protection.
+5. Turn the TV down, because loud sounds are only held down in apps whose sound goes through the protection. Then play something in each app that you use, for a few minutes. The page "Apps" in accessibiliTV shows which ones do.
 6. You can switch debugging off again. What the script has allowed stays. Only a computer that is to do something on the TV needs it, for example to update the app.
 
 The script downloads the newest [release](https://github.com/dan-petty/accessibiliTV/releases), installs it, allows what it needs and switches surround sound off, because that goes past the protection. As long as there is no release, it tells you so, and you can take a test version. At its end it lists what works and what does not. Run it again at any time, also to update the app.
