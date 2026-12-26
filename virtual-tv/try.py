@@ -705,6 +705,8 @@ def ended_in_standby():
     time.sleep(110)
     say(f"  while the TV sleeps, the guard {'is back already' if guard_runs() else 'stays away'}, volume {before} before, {volume()[0]} now")
     press("WAKEUP")
+    # The connection to a virtual TV with Android 10 sometimes breaks at that moment. What follows needs a new one, and soon.
+    answers(within=10)
     if version() > 29:
         check_within(40, guard_runs, "the guard is back after standby")
         time.sleep(3)
@@ -893,10 +895,10 @@ timeout 40 adb wait-for-device
 """
 
 
-def answers():
+def answers(within=60):
     for _ in range(2):
         try:
-            return "here" in tv("echo here", seconds=60)
+            return "here" in tv("echo here", seconds=within)
         except subprocess.TimeoutExpired:
             say(subprocess.run(STATE, shell=True, text=True, capture_output=True, check=False).stdout)
     return False
