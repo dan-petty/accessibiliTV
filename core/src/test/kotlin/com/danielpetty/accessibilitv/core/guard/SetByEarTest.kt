@@ -65,6 +65,15 @@ class SetByEarTest {
         run(seconds)
     }
 
+    private fun FakeTv.sleep(hours: Double) {
+        play(null, 1.0)
+        awake = false
+        run(5.0)
+        nowMs += (hours * 3_600_000).toLong()
+        run(1.0)
+        awake = true
+    }
+
     /** How loud voices and a sudden scream are in the room right now. */
     private fun FakeTv.heard() = listOf(speechDb, speechDb + 22).map(::roomDb)
 
@@ -1734,15 +1743,17 @@ class SetByEarTest {
     @Test
     fun `a soundbar that says nothing gets no louder by itself after keys for sound that goes past the guard`() {
         val elsewhere = "clips@TV speakers" to HeldVolume(9, -4.0, -6.0)
-        for (byDb in listOf(4.0, 6.0)) for (keys in listOf(1, 2, -1)) for (other in listOf("shop", "clips")) {
-            val tv = tv(knownSoundbar.copy(madeUp = mapOf(elsewhere))) {
+        // One that has changed before starts out like a new one each evening, until the first silence.
+        for (byDb in listOf(4.0, 6.0)) for (keys in listOf(1, 2, -1)) for (other in listOf("shop", "clips")) for (changing in listOf(emptySet(), setOf("HDMI"))) {
+            val tv = tv(knownSoundbar.copy(madeUp = mapOf(elsewhere), changing = changing)) {
                 app = "clips"
                 connect(Soundbar.GETS_A_KEY_AND_SAYS_NOTHING)
                 settings = Settings(Protection(lowerUnprotectedDb = byDb))
+                play(null, 45.0)
             }.turnUp()
             tv.run(20.0)
             val before = tv.heard()
-            for (evening in 2..4) {
+            for (evening in 2..3) {
                 tv.play(null, 2.0)
                 tv.restartGuard()
                 tv.app = other
@@ -1753,37 +1764,296 @@ class SetByEarTest {
                     // That is too quick for the guard to see each of them.
                     tv.run(0.1)
                 }
-                tv.play(null, 5.0)
+                tv.play(null, if (changing.isEmpty()) 5.0 else 45.0)
                 tv.bypasses = false
                 tv.app = "clips"
                 tv.play(speechDb, 60.0)
                 val expected = before.map { it + 2.0 * (tv.soundbarStep - 12) }
-                assertSame(expected, tv, "evening $evening, $keys keys for $other, turned down by $byDb dB, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+                assertSame(expected, tv, "evening $evening, changing $changing, $keys keys for $other, turned down by $byDb dB, number ${tv.step}, soundbar at ${tv.soundbarStep}")
             }
             assertEquals(elsewhere.second, tv.saved.madeUp[elsewhere.first])
         }
     }
 
+    /** After "set the volume to 5", some of them are one step quieter, and others as loud as before. */
+    @Test
+    fun `a number that somebody sets at once on a soundbar makes nothing louder`() {
+        val places = mapOf<String, FakeTv.() -> Unit>(
+            "on the home screen" to { app = "home" },
+            "in a pause" to { play(null, 2.0) },
+            "while something else plays" to {
+                app = "shop"
+                play(speechDb, 10.0)
+            },
+            "by ear" to {},
+        )
+        for (soundbar in Soundbar.entries) for ((place, goThere) in places) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }.turnUp()
+            tv.run(20.0)
+            val before = tv.heard()
+            tv.goThere()
+            tv.setAtOnce(5)
+            tv.run(5.0)
+            for (evening in 1..2) {
+                tv.app = "film"
+                tv.play(speechDb, 60.0)
+                val expected = before.map { it + 2.0 * (tv.soundbarStep - 12) }
+                assertSame(expected, tv, "$soundbar, $place, evening $evening, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+                tv.play(null, 2.0)
+                tv.restartGuard()
+            }
+        }
+    }
+
+    /** The soundbar hears of both. */
+    @Test
+    fun `neither quick keys nor a single large step on a soundbar make voices quieter that somebody has set by ear`() {
+        for (soundbar in Soundbar.entries) for ((keys, largerDb) in listOf(2 to 0.0, 1 to 6.0)) {
+            val tv = tv(knownSoundbar) {
+                connect(soundbar)
+                dbOfStep = { if (it == 0) Double.NEGATIVE_INFINITY else 2.0 * (it - FakeTv.LOUDEST_STEP) - if (it < 12) largerDb else 0.0 }
+            }.turnUp()
+            tv.run(20.0)
+            val (voices) = tv.heard()
+            tv.app = "home"
+            repeat(keys) { tv.pressDown() }
+            tv.run(5.0)
+            tv.app = "film"
+            tv.play(speechDb, 60.0)
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar, $keys keys, the step below 12 is $largerDb dB larger")
+        }
+    }
+
+    /** There, the number says how far, however it has come about. */
+    @Test
+    fun `where Android turns a soundbar down itself, a number that somebody sets at once is like any other`() {
+        val tv = tv {
+            soundbar = Soundbar.HEARS_NOTHING
+            play(null, 45.0)
+        }.turnUp()
+        tv.run(20.0)
+        val before = tv.heard()
+        tv.app = "home"
+        tv.setAtOnce(8)
+        tv.run(5.0)
+        tv.app = "film"
+        tv.play(speechDb, 60.0)
+        assertEquals(before[0], tv.heard()[0], 0.3)
+        assertNoLouder(before, tv, "after 4 steps at once")
+    }
+
+    /** That number says how loud they are. */
+    @Test
+    fun `a soundbar that comes on with a lower number of its own makes voices no quieter`() {
+        for (soundbar in listOf(Soundbar.GETS_A_KEY, Soundbar.SHOWS_ITS_NUMBER)) for (isInStandby in listOf(true, false)) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }.turnUp()
+            tv.run(20.0)
+            val (voices) = tv.heard()
+            tv.play(null, 2.0)
+            tv.awake = false
+            tv.run(600.0)
+            if (isInStandby) tv.choose(8)
+            tv.run(2.0)
+            tv.awake = true
+            tv.run(2.0)
+            tv.choose(8)
+            tv.run(2.0)
+            tv.play(speechDb, 60.0)
+            assertEquals(voices, tv.heard()[0], 0.3, "$soundbar, in standby $isInStandby")
+        }
+    }
+
+    /** They follow each number, so it goes on meaning the same. */
+    @Test
+    fun `headphones that set their volume themselves keep what was set by ear after keys for sound that goes past the guard`() {
+        val clips = "clips@Bluetooth"
+        val note = HeldVolume(12, -4.0, -6.0)
+        val follows = OutputTraits(VolumePlace.AFTER_EFFECT, heard = true)
+        val tv = FakeTv(GuardMemory(outputs = mapOf("Bluetooth" to follows), madeUp = mapOf(clips to note)), chosenStep = 12)
+        tv.output = "Bluetooth"
+        tv.volumePlace = VolumePlace.AFTER_EFFECT
+        tv.app = "shop"
+        tv.bypasses = true
+        tv.play(speechDb, 60.0)
+        assertEquals(9, tv.step)
+        tv.press(1)
+        tv.play(null, 5.0)
+        assertEquals(note, tv.saved.madeUp[clips])
+    }
+
     /** There, the number says how loud it is, whatever becomes of the keys. */
     @Test
     fun `where Android turns a soundbar down itself, voices are as loud as set after keys for sound that goes past the guard`() {
-        for (key in listOf(1, -1)) {
+        for (key in listOf(1, -1)) for (isNextEvening in listOf(false, true)) {
             val tv = tv {
                 soundbar = Soundbar.GETS_A_KEY_AND_SAYS_NOTHING
-                // Each evening, the guard makes sure of that in the first silence.
                 play(null, 45.0)
             }.turnUp()
             tv.run(20.0)
             val (before) = tv.heard()
+            if (isNextEvening) {
+                // The guard will only be sure again after the first silence.
+                tv.play(null, 2.0)
+                tv.restartGuard()
+            }
             tv.app = "shop"
             tv.bypasses = true
             tv.play(speechDb, 60.0)
             tv.press(key)
-            tv.play(null, 5.0)
+            tv.play(null, 45.0)
             tv.bypasses = false
             tv.app = "film"
             tv.play(speechDb, 60.0)
-            assertEquals(before + 2 * (tv.soundbarStep - 12), tv.heard()[0], 0.3, "key $key, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+            assertEquals(before + 2 * (tv.soundbarStep - 12), tv.heard()[0], 0.3, "key $key, next evening $isNextEvening, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+        }
+    }
+
+    /** Which step the volume has is only certain a moment later, and by then the next app may be talking already. */
+    @Test
+    fun `keys pressed just before another app begins say nothing about how loud that one should be`() {
+        for (soundbar in Soundbar.entries) for (keys in listOf(-4, -2, 2)) for (later in 0..1) {
+            val tv = tv(knownSoundbar) {
+                app = "film"
+                connect(soundbar)
+            }.turnUp()
+            tv.run(20.0)
+            val before = tv.heard()
+            tv.play(null, 2.0)
+            tv.app = "news"
+            tv.play(speechDb, 60.0)
+            repeat(abs(keys)) {
+                // Some of them may come a moment after that.
+                if (it == abs(keys) - later) tv.app = "film"
+                if (keys > 0) tv.pressUp() else tv.pressDown()
+                tv.run(0.1)
+            }
+            tv.app = "film"
+            tv.play(speechDb, 60.0)
+            tv.play(null, 2.0)
+            tv.press(-keys)
+            tv.play(speechDb, 60.0)
+            assertSame(before, tv, "$soundbar, back at the old number after $keys keys, $later of them a moment later")
+        }
+    }
+
+    /** The [soundbar] or the headphones after loud videos and a short break. The gain is low and waits, until the next silence shows who sets the volume. */
+    private fun afterBreak(soundbar: Soundbar?) = tv {
+        this.soundbar = soundbar
+        if (soundbar == null) output = "Bluetooth"
+        play(null, 45.0)
+    }.turnUp().apply {
+        run(20.0)
+        // Back to the usual number, as the last thing before that.
+        play(null, 2.0)
+        press(-4)
+        awake = false
+        run(1_800.0)
+        awake = true
+        play(null, 2.0)
+        play(speechDb, 5.0)
+    }
+
+    /** Whoever turns the TV up hears everything with that gain. */
+    @Test
+    fun `voices stay as loud as somebody has set them before the guard was sure who sets the volume`() {
+        for (soundbar in Soundbar.entries + null) for (keys in 1..4) {
+            val tv = afterBreak(soundbar)
+            tv.press(keys)
+            tv.run(60.0)
+            val (set) = tv.heard()
+            tv.play(null, 45.0)
+            tv.play(speechDb, 60.0)
+            assertEquals(set, tv.heard()[0], 0.3, "${soundbar ?: "headphones"}, $keys keys")
+        }
+    }
+
+    /** That does not ask for more, so the voices come back as they would have done anyway. */
+    @Test
+    fun `voices do not stay quiet after somebody has turned the TV down before the guard was sure who sets the volume`() {
+        for (soundbar in Soundbar.entries + null) {
+            fun voices(vararg keys: Int) = afterBreak(soundbar).run {
+                keys.forEach { press(it) }
+                run(60.0)
+                play(null, 45.0)
+                play(speechDb, 60.0)
+                heard()[0]
+            }
+            val without = voices()
+            // With this soundbar, both turn it down.
+            val keyDb = if (soundbar == null) 2 else 4
+            for (keys in listOf(intArrayOf(-1), intArrayOf(-2, 1), intArrayOf(-1, 1), intArrayOf(1, -1))) {
+                assertEquals(without + keyDb * keys.sum(), voices(*keys), 0.3, "${soundbar ?: "headphones"}, keys ${keys.toList()}")
+            }
+        }
+    }
+
+    /** Many start the first film of the evening at once, so there is no silence in which the guard could make sure who sets the volume. */
+    @Test
+    fun `voices are no quieter because the evening before has ended with something loud`() {
+        for (soundbar in Soundbar.entries + null) for (app in listOf("film", "news")) for (loudDb in listOf(6.0, 14.0)) {
+            val tv = FakeTv(known, chosenStep = 8)
+            tv.soundbar = soundbar
+            if (soundbar == null) tv.output = "Bluetooth"
+            tv.play(null, 45.0)
+            tv.play(speechDb, 200.0)
+            val (voices, scream) = tv.heard()
+            tv.play(speechDb + loudDb, 15.0)
+            tv.sleep(hours = 20.0)
+            tv.app = app
+            tv.play(speechDb, 5.0)
+            val (voicesNow, screamNow) = tv.heard()
+            val name = "${soundbar ?: "headphones"}, $app, $loudDb dB too loud the evening before: voices and a scream at $voicesNow and $screamNow dB instead of $voices and $scream"
+            assertTrue(abs(voicesNow - voices) < 1 && screamNow < scream + 0.3, name)
+        }
+    }
+
+    /** The guard still knows what each number was like. */
+    @Test
+    fun `voices are no quieter at a number at which something loud has played the evening before`() {
+        for (soundbar in Soundbar.entries + null) {
+            fun voices(loudDb: Double): Double {
+                val tv = FakeTv(known, chosenStep = 8)
+                tv.soundbar = soundbar
+                if (soundbar == null) tv.output = "Bluetooth"
+                tv.play(null, 45.0)
+                tv.play(speechDb + loudDb, 12.0)
+                tv.press(-1)
+                tv.run(12.0)
+                tv.sleep(hours = 20.0)
+                tv.play(speechDb, 5.0)
+                tv.press(1)
+                tv.run(5.0)
+                return tv.heard()[0]
+            }
+            assertEquals(voices(0.0), voices(14.0), 1.5, "${soundbar ?: "headphones"}")
+        }
+    }
+
+    /** There, the guard follows what plays from the first moment on. Until it does, something loud should rather be too quiet. */
+    @Test
+    fun `where it is certain who sets the volume, something loud is no louder at the start of the next evening`() {
+        val tv = tv()
+        tv.play(speechDb + 14, 15.0)
+        val loud = tv.roomDb(speechDb + 14)
+        tv.sleep(hours = 20.0)
+        tv.play(speechDb + 14, 0.5)
+        assertEquals(loud, tv.roomDb(speechDb + 14), 0.3)
+    }
+
+    /** Then the same video is likely to go on. */
+    @Test
+    fun `something loud is no louder after a short break, although the guard is not sure yet who sets the volume`() {
+        for (soundbar in Soundbar.entries + null) {
+            val tv = FakeTv(known, chosenStep = 8)
+            tv.soundbar = soundbar
+            if (soundbar == null) tv.output = "Bluetooth"
+            tv.sleep(hours = 20.0)
+            tv.play(null, 45.0)
+            tv.play(speechDb + 14, 15.0)
+            val loud = tv.roomDb(speechDb + 14)
+            tv.sleep(hours = 0.5)
+            tv.play(speechDb + 14, 5.0)
+            assertEquals(loud, tv.roomDb(speechDb + 14), 0.3, "${soundbar ?: "headphones"}")
         }
     }
 

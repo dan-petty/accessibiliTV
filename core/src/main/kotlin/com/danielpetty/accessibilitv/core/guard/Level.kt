@@ -58,6 +58,9 @@ internal data class Level(
     /** For how long it has been quiet. */
     var quietFor: Double = 0.0,
 
+    /** The gain is what something needed that has played hours ago. */
+    var isOld: Boolean = false,
+
     private var hotFor: Double = 0.0,
     private var calmFor: Double = 0.0,
     private var overFor: Double = 0.0,
@@ -98,6 +101,10 @@ internal data class Level(
             if (!speech) speechFor = 0.0
             return
         }
+
+        // While the gain waits, it must not stay as low as the last thing on another evening needed it.
+        if (isOld && !isCertain) programme = earned
+        isOld = false
 
         // A loud event is turned down fast and released soon. How fast the gain itself moves is up to the controller.
         val aboveDb = loudness.now + programme - target - speechDb

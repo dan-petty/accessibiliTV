@@ -374,11 +374,12 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             asked()
         }
 
-        private fun tellSoundbar(change: Int) {
-            if (change == 0) return
-            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) moveSoundbar(change.sign)
-            if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + sleptMs + soundbarMs
-        }
+    }
+
+    private fun tellSoundbar(change: Int) {
+        if (change == 0) return
+        if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) moveSoundbar(change.sign)
+        if (soundbar == Soundbar.GETS_A_KEY || soundbar == Soundbar.SHOWS_ITS_NUMBER) showsNumberAtMs = nowMs + sleptMs + soundbarMs
     }
 
     private lateinit var media: AndroidVolume
@@ -523,6 +524,15 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         soundbarStep = wanted
         chosenSteps[device] = before?.takeIf { (same) -> same == wanted }?.second ?: wanted
         chosenOnSoundbar = chosen
+        settledOnSoundbar = soundbarStep
+    }
+
+    /** Somebody names a number to an assistant, or sets it on a phone. To a soundbar, that is the same as when the guard sets it. */
+    fun setAtOnce(step: Int) {
+        tellSoundbar(step - this.step)
+        steps[device] = step
+        chosenSteps[device] = if (soundbar == null) step else maxOf(step, soundbarStep)
+        chosenOnSoundbar = soundbarStep
         settledOnSoundbar = soundbarStep
     }
 

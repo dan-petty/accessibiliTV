@@ -41,6 +41,9 @@ class Leveller {
     private var before: VolumeNumber? = null
     val isBeingSet get() = before != null
 
+    /** Whether it is certain how loud all this is. As long as it is not, the gain waits. */
+    private var isCertain = true
+
     /** How much of the gain the keys have brought back so far. Only the difference between two numbers means anything. */
     private var broughtBackDb = 0.0
 
@@ -147,6 +150,9 @@ class Leveller {
         return broughtBackDb - broughtBackBefore
     }
 
+    /** The TV was off for hours. What played before that says nothing about what plays now. */
+    fun forgetProgramme() = atEachNumber { it.isOld = true }
+
     private fun numberNow() = VolumeNumber(level.copy(), broughtBackDb)
 
     private fun numberMoved(byDb: Double) {
@@ -171,8 +177,9 @@ class Leveller {
         val backDb = min(wantedDb, broughtDb + mostDb)
         level.programme = before.level.programme + backDb
         broughtBackDb = before.broughtBackDb + backDb
-        // What comes back by itself later is as loud as it would have been without the keys.
-        level.earned = max(level.programme, before.level.earned - (wantedDb - backDb))
+        // What comes back by itself later is as loud as it would have been without the keys. But as long as the gain waits, they
+        // hear it as it is, and that is how loud they want it.
+        level.earned = if (!isCertain && wantedDb > TINY) level.programme else max(level.programme, before.level.earned - (wantedDb - backDb))
         // Never for more than what the gain still lacks, however often they turn something loud down and the voices after it back up.
         level.missingDb = min(before.level.missingDb + wantedDb - backDb, -level.programme)
         level.isByEar = before.level.isByEar || wantedDb > TINY
@@ -259,6 +266,7 @@ class Leveller {
         isAd: Boolean,
         isCertain: Boolean = true,
     ): Double {
+        this.isCertain = isCertain
         val programmeBefore = level.programme
         atEachNumber { it.tick(seconds, target, speechDb, loudness, leftDb, profile, liftDb, speech, isAd, isCertain) }
         // In silence, nobody hears how loud the TV is.
