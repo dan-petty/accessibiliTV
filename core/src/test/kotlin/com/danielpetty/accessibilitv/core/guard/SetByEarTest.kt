@@ -1706,9 +1706,13 @@ class SetByEarTest {
     /** Nobody hears then what the keys do to the gain. And some soundbars have only been turned down in the eyes of Android, so the next key takes that back. */
     @Test
     fun `on a soundbar, keys pressed while sound goes past the guard change nothing about what was set by ear`() {
-        // Nobody knows the number of a soundbar that says nothing.
-        for (soundbar in Soundbar.entries - Soundbar.GETS_A_KEY_AND_SAYS_NOTHING) for (keys in listOf(listOf(-1, 1), listOf(1, -1), listOf(-1, -1), listOf(-1, -1, -1))) {
-            val tv = tv(knownSoundbar) { connect(soundbar) }.turnUp()
+        for (soundbar in Soundbar.entries) for (byDb in listOf(6.0, 2.0)) for (keys in listOf(listOf(-1, 1), listOf(1, -1), listOf(-1, -1), listOf(-1, -1, -1))) {
+            // After more than one step, nobody knows the number of a soundbar that says nothing.
+            if (soundbar == Soundbar.GETS_A_KEY_AND_SAYS_NOTHING && byDb > 2) continue
+            val tv = tv(knownSoundbar) {
+                connect(soundbar)
+                settings = Settings(Protection(lowerUnprotectedDb = byDb))
+            }.turnUp()
             tv.run(20.0)
             val before = listOf(12, 10).associateWith { tv.heardAt(it) }
             tv.bypasses = true
@@ -1718,8 +1722,68 @@ class SetByEarTest {
             tv.bypasses = false
             for ((step, heard) in before.toSortedMap()) {
                 tv.heardAt(step)
-                assertSame(heard, tv, "$soundbar at step $step after the keys $keys")
+                assertSame(heard, tv, "$soundbar at step $step after the keys $keys, turned down by $byDb dB")
             }
+        }
+    }
+
+    /**
+     * It goes down by one step, however far the guard wants it to, and Android shows the number that the guard has set. So once
+     * somebody goes on from there, nobody knows any more what the numbers from before mean.
+     */
+    @Test
+    fun `a soundbar that says nothing gets no louder by itself after keys for sound that goes past the guard`() {
+        val elsewhere = "clips@TV speakers" to HeldVolume(9, -4.0, -6.0)
+        for (byDb in listOf(4.0, 6.0)) for (keys in listOf(1, 2, -1)) for (other in listOf("shop", "clips")) {
+            val tv = tv(knownSoundbar.copy(madeUp = mapOf(elsewhere))) {
+                app = "clips"
+                connect(Soundbar.GETS_A_KEY_AND_SAYS_NOTHING)
+                settings = Settings(Protection(lowerUnprotectedDb = byDb))
+            }.turnUp()
+            tv.run(20.0)
+            val before = tv.heard()
+            for (evening in 2..4) {
+                tv.play(null, 2.0)
+                tv.restartGuard()
+                tv.app = other
+                tv.bypasses = true
+                tv.play(speechDb, 60.0)
+                repeat(abs(keys)) {
+                    if (keys > 0) tv.pressUp() else tv.pressDown()
+                    // That is too quick for the guard to see each of them.
+                    tv.run(0.1)
+                }
+                tv.play(null, 5.0)
+                tv.bypasses = false
+                tv.app = "clips"
+                tv.play(speechDb, 60.0)
+                val expected = before.map { it + 2.0 * (tv.soundbarStep - 12) }
+                assertSame(expected, tv, "evening $evening, $keys keys for $other, turned down by $byDb dB, number ${tv.step}, soundbar at ${tv.soundbarStep}")
+            }
+            assertEquals(elsewhere.second, tv.saved.madeUp[elsewhere.first])
+        }
+    }
+
+    /** There, the number says how loud it is, whatever becomes of the keys. */
+    @Test
+    fun `where Android turns a soundbar down itself, voices are as loud as set after keys for sound that goes past the guard`() {
+        for (key in listOf(1, -1)) {
+            val tv = tv {
+                soundbar = Soundbar.GETS_A_KEY_AND_SAYS_NOTHING
+                // Each evening, the guard makes sure of that in the first silence.
+                play(null, 45.0)
+            }.turnUp()
+            tv.run(20.0)
+            val (before) = tv.heard()
+            tv.app = "shop"
+            tv.bypasses = true
+            tv.play(speechDb, 60.0)
+            tv.press(key)
+            tv.play(null, 5.0)
+            tv.bypasses = false
+            tv.app = "film"
+            tv.play(speechDb, 60.0)
+            assertEquals(before + 2 * (tv.soundbarStep - 12), tv.heard()[0], 0.3, "key $key, number ${tv.step}, soundbar at ${tv.soundbarStep}")
         }
     }
 

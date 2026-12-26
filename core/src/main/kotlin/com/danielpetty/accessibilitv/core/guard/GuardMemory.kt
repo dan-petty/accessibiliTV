@@ -57,6 +57,9 @@ data class GuardMemory(
         adPatterns = adPatterns - app,
     )
 
+    /** The numbers of the volume on this [device] no longer say how loud it is. So all apps stay there as somebody has set them, whatever the number. */
+    fun withoutNumbers(device: String) = copy(madeUp = madeUp.mapValues { (key, note) -> if (key.endsWith("@$device")) note.copy(step = 1) else note })
+
     companion object {
         fun checkKey(app: String?, output: String) = "$app@$output"
     }

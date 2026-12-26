@@ -431,12 +431,13 @@ class GuardEngine(
     }
 
     /** Whether Android may have a new number for the volume, and the sound is as loud as before. */
-    private fun isLoweringDoubtful(traits: OutputTraits, tv: TvState): Boolean {
+    private fun isLoweringDoubtful(traits: OutputTraits, tv: TvState) =
         // An app may send surround sound just as it is, and many boxes can only mute that.
-        if (tv.output != tv.device) return true
-        // Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain.
-        return tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (isMeasured(tv.output) || tv.output in saidAhead))
-    }
+        tv.output != tv.device || mayNotFollow(traits, tv)
+
+    /** Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain. */
+    private fun mayNotFollow(traits: OutputTraits, tv: TvState) =
+        tv.soundbar && !(traits.volumePlace == VolumePlace.BEFORE_EFFECT && (isMeasured(tv.output) || tv.output in saidAhead))
 
     /** Puts everything back and lets go. The TV sounds as if the guard had never been there. */
     fun stop() {
@@ -952,7 +953,9 @@ class GuardEngine(
         }
         // Otherwise the TV is muted. Which step it has shows when the sound comes back.
         if (step != 0) noticeWhoSetsVolume(step, last, tv)
-        if (before != null && steps.any(keeper::changedByPerson)) {
+        val chosen = before?.let { steps.find(keeper::changedByPerson) }
+        if (before != null && chosen != null) {
+            if (saysNothing(before, chosen, tv)) keep { it.withoutNumbers(tv.device) }
             rememberLowered()
             // What was turned down for nobody says nothing about the next film, whoever has turned it up again.
             if (!tv.playing && before.forNobody) return
@@ -961,6 +964,13 @@ class GuardEngine(
             if (step > before.to && tv.app == loweredFor) turnedUpMs[tv.app] = nowMs
         }
     }
+
+    /**
+     * For many soundbars, whatever the guard sets is one key press. Most of them soon show their own number again. But when the
+     * first press of a person goes on from the number that the guard has set, to [step], nobody knows any more how loud any number is.
+     */
+    private fun saysNothing(lowered: LoweredVolume, step: Int, tv: TvState) =
+        mayNotFollow(traitsOf(tv.output), tv) && lowered.from - lowered.to > 1 && step - lowered.to <= lowered.from - step
 
     /** Finds out whether Android has any say in the volume, which had the step [last] a moment ago. */
     private fun noticeWhoSetsVolume(step: Int, last: Int?, tv: TvState) {
