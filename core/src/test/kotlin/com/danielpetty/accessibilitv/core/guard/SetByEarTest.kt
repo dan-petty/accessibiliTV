@@ -219,6 +219,21 @@ class SetByEarTest {
         assertEquals(voices + 16, tv.heard()[0], 0.3)
     }
 
+    /** There, the very first key press is one too many. But they have set that app by ear all the same. */
+    @Test
+    fun `whoever has made up for 12 dB already sets the next app by ear as well`() {
+        val tv = FakeTv(known, chosenStep = 5)
+        for ((app, steps) in listOf("film" to 6, "clips" to 2)) {
+            tv.app = app
+            tv.play(speechDb + 20, 600.0)
+            tv.play(speechDb, 4.0)
+            tv.press(steps)
+            tv.run(5.0)
+            assertEquals(-12.0, tv.saved.held["HDMI"]!!.db, 0.3)
+            assertTrue(app in tv.saved.setByEar, app)
+        }
+    }
+
     /** Nobody can turn the TV up any further there. */
     @Test
     fun `at the highest volume, the next pause makes room to go on`() {
@@ -940,6 +955,19 @@ class SetByEarTest {
         assertEquals(4, tv.step)
     }
 
+    /** Whoever goes on from a number that they know has not gone back to it. */
+    @Test
+    fun `a number that somebody only passes makes no difference`() {
+        fun evening(change: FakeTv.() -> Unit) = tv().apply {
+            play(speechDb + 4, 60.0)
+            press(-1)
+            run(60.0)
+            change()
+            run(2.0)
+        }
+        assertSame(evening { choose(9) }.heard(), evening { press(2) }, "past number 8")
+    }
+
     /** They may have done that for an advertisement or a phone call. If the volume went back, all would be louder at the old number than before. */
     @Test
     fun `a pause does not change the number while somebody has turned the TV down for now`() {
@@ -1289,6 +1317,14 @@ class SetByEarTest {
                 it.play(speechDb, 5.0)
                 it.press(4)
             },
+            "voices turned up after a loud show, and then down a little" to {
+                it.play(speechDb + 12, 300.0)
+                it.play(speechDb, 5.0)
+                it.press(4)
+                it.run(20.0)
+                it.press(-1)
+                it.run(20.0)
+            },
             "both" to {
                 it.play(speechDb + 12, 300.0)
                 it.play(speechDb, 5.0)
@@ -1467,6 +1503,27 @@ class SetByEarTest {
             tv.play(speechDb, 5.0)
             tv.press(2)
             assertEquals(voices, tv.heard()[0], 0.3, "$soundbar")
+        }
+    }
+
+    /** They have also told what they think of the number from before the call, although it is higher. */
+    @Test
+    fun `on a soundbar, whoever has turned a loud video down gets no quieter voices at a number where they were too quiet`() {
+        for (soundbar in Soundbar.entries) {
+            val tv = tv(knownSoundbar) { connect(soundbar) }
+            tv.press(-3)
+            tv.run(15.0)
+            tv.press(2)
+            tv.run(15.0)
+            tv.play(speechDb + 12, 4.0)
+            tv.press(-2)
+            tv.run(10.0)
+            tv.play(speechDb, 5.0)
+            val (voices) = tv.heard()
+            tv.press(3)
+            tv.run(2.0)
+            assertEquals(8, tv.step)
+            assertEquals(voices + 6, tv.heard()[0], 0.3, "$soundbar")
         }
     }
 

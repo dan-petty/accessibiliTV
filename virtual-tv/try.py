@@ -191,6 +191,9 @@ class Take:
         hole = max((after[0] - before[0] for before, after in zip(self.steps, self.steps[1:])), default=math.inf)
         return hole < 0.5 and abs(self.steps[-1][0] - seconds) < 1
 
+    def until(self, end):
+        return Take([step for step in self.steps if step[0] < end])
+
 
 class Recorder:
     """Collects the log while something plays, because it only goes back a few seconds."""
@@ -237,7 +240,8 @@ def play(name, parts, *more, tries=2):
     recorder = Recorder()
     start_player(parts, *more)
     recorder.run(seconds + 3)
-    take = recorder.take(name)
+    # In the silence after it, the guard plays a quiet tone. Android notes that with the time when its output fell asleep, 3 seconds after the end.
+    take = recorder.take(name).until(seconds + 2)
     if take.is_whole(seconds):
         return take
     say(f"  {len(take.steps) * STEP:.1f} seconds of \"{name}\" were measured instead of {seconds:.0f}, see report-{name}.txt")
