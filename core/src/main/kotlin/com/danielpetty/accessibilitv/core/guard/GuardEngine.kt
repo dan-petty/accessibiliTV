@@ -469,7 +469,7 @@ class GuardEngine(
             turnedDown = null
             turnedDownFromDb = Double.NEGATIVE_INFINITY
             shownBefore = memory.outputs[tv.output]?.takeIf { it.heard }
-            hidesTone = shownBefore?.meterAfterEffect == true
+            hidesTone = traitsOf(tv.output).meterAfterEffect
             seenStep = null
             shownStep = null
             passingSteps.clear()
@@ -518,14 +518,15 @@ class GuardEngine(
     /**
      * Headphones and soundbars can set their volume themselves on one evening, and leave it to Android on the next. So what is
      * known about them has to show again each time they connect, and when the TV wakes up. Those that have changed before start
-     * out like new ones. Then the limits may be too low for a while, but never too high.
+     * out like new ones. Then the limits may be too low for a while, but never too high. Only the place of the meter stays
+     * known, because that is up to the TV.
      */
     private fun doubt(tv: TvState, nowMs: Long) {
         outputSinceMs = nowMs
         val known = memory.outputs[tv.output]
         if (known == null) usualTraits -= tv.output else usualTraits.putIfAbsent(tv.output, known)
         if (!mayTakeVolume(tv)) return
-        if (tv.output in memory.changing) keep { it.copy(outputs = it.outputs - tv.output) }
+        if (tv.output in memory.changing) keep { it.copy(outputs = it.outputs + (tv.output to OutputTraits(meterAfterEffect = known?.meterAfterEffect == true))) }
         doubtful += tv.output
         checkedOutputs -= tv.output
         outputCheckTries = 0

@@ -378,6 +378,30 @@ class HeadphonesTest {
         }
     }
 
+    /** Behind the effect, the meter hears what the guard has turned down. Without knowing that, a loud video would seem to be quieter than it is. */
+    @Test
+    fun `headphones that have changed before do not make the guard forget where the meter sits`() {
+        for (steps in listOf(15, 25)) for (step in steps / 5..steps * 4 / 5 step 2) for (now in listOf(headphones, VolumePlace.BEFORE_EFFECT)) for (restart in listOf(false, true)) {
+            val (behind, ahead) = listOf(true, false).map { meterAfter ->
+                val tv = tv(steps, shares[1], step, says = true, known = true, meterAfter = meterAfter)
+                for (place in listOf(VolumePlace.BEFORE_EFFECT, headphones)) {
+                    tv.connect(place)
+                    tv.run(60.0)
+                }
+                assertEquals(setOf("Bluetooth"), tv.saved.changing)
+                // From now on, it is never silent long enough to measure anything.
+                tv.soundDb = speechDb
+                tv.connect(now)
+                if (restart) tv.restartGuard()
+                tv.run(20.0)
+                tv.soundDb = speechDb + 10
+                tv.run(60.0)
+                listOf(tv.roomDb(speechDb + 10), tv.roomDb(speechDb + 26))
+            }
+            for ((a, b) in behind zip ahead) assertTrue(a < b + 1, "step $step of $steps, $now, restart $restart: $behind instead of $ahead dB")
+        }
+    }
+
     /** Near full volume nothing can tell, so whatever is noted there is only a guess. */
     @Test
     fun `headphones that begin at full volume have not changed when it shows what they do`() {
@@ -681,7 +705,7 @@ class HeadphonesTest {
             play(300.0)
             val found = tv.saved.outputs["Bluetooth"]
             // Those that have changed are new again after a restart, and a film does not always tell.
-            if (restart && found == null && "Bluetooth" in tv.saved.changing) continue
+            if (restart && found == OutputTraits() && "Bluetooth" in tv.saved.changing) continue
             assertEquals(headphones, found?.volumePlace)
             assertTrue(tv.roomDb(speechDb) > byEar - 6, "${byEar - tv.roomDb(speechDb)} dB quieter with $steps steps, $share, says $says, first $first, now ${tv.step}")
         }
