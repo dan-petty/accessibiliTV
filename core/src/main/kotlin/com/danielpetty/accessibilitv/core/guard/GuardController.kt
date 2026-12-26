@@ -51,6 +51,8 @@ class GuardController(
     /** Apps for which that gain comes from somebody who has set the volume by ear, see [Leveller.isByEar]. */
     private val setByEar: MutableSet<String> = mutableSetOf(),
     private val usual: UsualLoudness = UsualLoudness(),
+    /** How far the volume still makes up for the gain of an app that comes into use, see [Leveller.missingDb]. */
+    private val madeUpDb: (String) -> Double = { 0.0 },
 ) {
     private val leveller = Leveller()
 
@@ -76,6 +78,9 @@ class GuardController(
      */
     var heldDb = 0.0
         private set
+
+    /** How far the volume makes up for the gain of the app in use, see [Leveller.missingDb]. */
+    val missingDb get() = leveller.missingDb
 
     /** What [usual] was before somebody has pressed the volume keys. */
     private var usualBeforeDb = 0.0
@@ -123,7 +128,7 @@ class GuardController(
      */
     fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean, mostHeldDb: Double = MOST_HELD_DB) {
         if (!leveller.isBeingSet) usualBeforeDb = usual.db
-        val changeDb = if (isPlaying) leveller.volumeChosen(byDb, max(0.0, mostHeldDb + heldDb)) else 0.0
+        val changeDb = leveller.volumeChosen(byDb, isPlaying, max(0.0, mostHeldDb + heldDb))
         if (changeDb != 0.0) {
             heldDb = min(0.0, heldDb - changeDb)
             inputGain += changeDb
@@ -136,8 +141,9 @@ class GuardController(
 
     /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
     fun hold(db: Double) {
+        val before = heldDb
         heldDb = if (db.isFinite()) min(0.0, db) else 0.0
-        leveller.keysAreDone()
+        if (heldDb == before) leveller.keysAreDone() else leveller.volumeReturned()
     }
 
     fun tick(moment: Moment): EffectSetting {
@@ -149,7 +155,7 @@ class GuardController(
             app = moment.app
             output = moment.output
             if (isNewOutput) gainsBefore = knownGains.toMap()
-            leveller.startOver(app?.let(knownGains::get), app in setByEar, isNewOutput)
+            leveller.startOver(app?.let(knownGains::get), app in setByEar, isNewOutput, app?.let(madeUpDb) ?: 0.0)
             usual.newProgramme(app)
             windows.reset()
             loudness = null

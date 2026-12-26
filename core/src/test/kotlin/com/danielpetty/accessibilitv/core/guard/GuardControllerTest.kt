@@ -379,20 +379,23 @@ class GuardControllerTest {
         }
     }
 
-    /** Behind the limiter, only the volume and what is held decide how loud that is. */
+    /** Behind the limiter, only the volume and what is held decide how loud that is. But an old number sounds as it did before. */
     @Test
-    fun `whatever plays, no key makes something loud louder than by what the key does`() {
+    fun `whatever plays, no key makes something loud louder than by what the key does, or than it was with the same number before`() {
         for (seed in 0 until 300) {
             val random = Random(seed)
             val sofa = Sofa(mostHeldDb = listOf(0.0, 6.0, 12.0).random(random))
+            val loudAt = mutableMapOf<Double, Double>()
             repeat(60) {
                 sofa.hear(random.nextDouble(0.05, 8.0), speechDb + random.nextDouble(-14.0, 14.0))
                 repeat(random.nextInt(4)) {
-                    val before = sofa.heldDb
+                    val before = sofa.volumeDb + sofa.heldDb
+                    loudAt[sofa.volumeDb] = before
                     val byDb = listOf(-4.0, -2.0, 2.0, 4.0).random(random)
                     sofa.press(byDb)
-                    val louderDb = byDb + sofa.heldDb - before
-                    assertTrue(louderDb <= maxOf(0.0, byDb) + 1e-9, "seed $seed: $louderDb dB for a key of $byDb dB")
+                    val loud = sofa.volumeDb + sofa.heldDb
+                    val loudest = maxOf(before + maxOf(0.0, byDb), loudAt[sofa.volumeDb] ?: before)
+                    assertTrue(loud <= loudest + 1e-9, "seed $seed: from $before to $loud dB for a key of $byDb dB, before at this number: ${loudAt[sofa.volumeDb]}")
                 }
             }
         }
@@ -580,7 +583,8 @@ class GuardControllerTest {
     ) {
         private val controller = GuardController()
         private var nowMs = 0L
-        private var volumeDb = -30.0
+        var volumeDb = -30.0
+            private set
         private val normalDb = GuardController().tick(Moment(0, protection(), rmsDb = speechDb + volumeDb, volumeDb = volumeDb)).levelBehindLimiter(speechDb + volumeDb)
         private lateinit var setting: EffectSetting
         private var shown = speechDb

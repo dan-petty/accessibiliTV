@@ -38,7 +38,7 @@ class GuardEngine(
 
     private val gains = memory.gains.toMutableMap()
     private val setByEar = memory.setByEar.toMutableSet()
-    private val controller = GuardController(gains, setByEar)
+    private val controller = GuardController(gains, setByEar, madeUpDb = ::madeUpDb)
     private val watch = PathWatch()
     private var gainsSavedMs = 0L
 
@@ -147,6 +147,9 @@ class GuardEngine(
     /** For how many steps there has been sound without a break, and when there was any last. The guard's own tone is none. */
     private var soundSteps = 0
     private var heardAtMs = LONG_AGO
+
+    /** When there was last something that somebody listens to, see [isListening]. */
+    private var listenedAtMs = LONG_AGO
 
     /** When that tone was over. */
     private var toneOverMs = LONG_AGO
@@ -341,6 +344,7 @@ class GuardEngine(
             if (protection.enabled != wasHeldDown) listenedSteps = 0
             wasHeldDown = protection.enabled
             listenedSteps++
+            listenedAtMs = nowMs
         }
         // The guard may have to start again before it knows better.
         if (!isVolumeCertain && listenedSteps >= LISTENED_STEPS && (tv.output in memory.chosenByEar) != wasHeldDown) {
@@ -898,7 +902,9 @@ class GuardEngine(
         if (isChosen) {
             heldBefore = null
             val mostHeldDb = if (staysUp()) 0.0 else GuardController.MOST_HELD_DB
-            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, tv.playing, mostHeldDb)
+            // Keys pressed for sound that goes past the guard say nothing about its gain.
+            val isAboutGain = tv.playing && nowMs - listenedAtMs <= BY_EAR_MS
+            controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, isAboutGain, mostHeldDb)
         }
         // What it is about may have been a short sound just before.
         if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
@@ -1281,12 +1287,30 @@ class GuardEngine(
     private fun rememberHeld() {
         // Until it is certain that the volume has gone down, the note from before is right either way. On a TV that is muted, it stays right.
         if (returned != null || !volume.isCertain || volume.step == 0) return
+        rememberMadeUp()
         // The guard may only hear later that somebody else has turned the TV down, see [takeOver].
         val before = heldBefore.takeIf { keeper.isLowered || tickMs - outputSinceMs < LATE_NOTE_MS }
         val held = (before ?: HeldVolume(volume.step, controller.heldDb)).takeIf { it.db < 0 }
         if (held == memory.held[device]) return
         keep { it.copy(held = if (held == null) it.held - device else it.held + (device to held), gains = gains.toMap(), setByEar = setByEar.toSet()) }
     }
+
+    /** Where that much cannot be held, the app keeps its gain instead. So the guard has to know the next time that this was no accident. */
+    private fun rememberMadeUp() {
+        val key = GuardMemory.checkKey(app ?: return, device)
+        val madeUp = HeldVolume(chosenStep, -controller.missingDb).takeIf { it.db < 0 }
+        if (madeUp == memory.madeUp[key]) return
+        keep { it.copy(madeUp = if (madeUp == null) it.madeUp - key else it.madeUp + (key to madeUp), gains = gains.toMap(), setByEar = setByEar.toSet()) }
+    }
+
+    /** How far the volume still makes up for the gain of [app]. Until the step is certain, it counts as the same as then. */
+    private fun madeUpDb(app: String): Double {
+        val note = memory.madeUp[GuardMemory.checkKey(app, device)] ?: return 0.0
+        return -if (volume.isCertain && volume.step != 0) note.at(chosenStep, ::volumeInRoomDb) else note.db
+    }
+
+    /** The step that the person has chosen, also while the guard has turned the TV down. */
+    private val chosenStep get() = keeper.lowered?.from ?: volume.step
 
     private fun rememberLowered(lowered: LoweredVolume? = keeper.lowered) =
         keep { it.copy(loweredVolumes = if (lowered == null) it.loweredVolumes - device else it.loweredVolumes + (device to lowered)) }

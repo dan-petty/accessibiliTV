@@ -12,7 +12,8 @@ data class LoweredVolume(val from: Int, val to: Int, val forNobody: Boolean = fa
 
 /**
  * At [step], the volume is higher than it has to be, because somebody has made up with it for something that was turned down
- * at the time. So everything is turned down by [db] now, which is below 0. See [GuardController.heldDb].
+ * at the time. So everything is turned down by [db] now, which is below 0, see [GuardController.heldDb]. Or only the app that
+ * played then still is, see [Leveller.missingDb].
  */
 @Serializable
 data class HeldVolume(val step: Int, val db: Double) {

@@ -42,6 +42,9 @@ class Leveller {
     /** The same, but only for as long as this app is in use. */
     private var isSet = false
 
+    /** Loud programmes no longer change what comes after them. */
+    private val isKept get() = isByEar || isSet
+
     /** The gain that was right for something quiet when somebody has pressed the volume keys. After a loud scene, the quiet parts come back to that. */
     private var enough = NO_LIMIT
 
@@ -50,7 +53,15 @@ class Leveller {
     private val isQuiet get() = averageDb < -TOLERANCE_DB
 
     /** How far the volume makes up for the gain because that could not be given back, see [volumeChosen]. */
-    private var missingDb = 0.0
+    var missingDb = 0.0
+        private set
+
+    /**
+     * How much louder the TV was in this app at the highest number that somebody has kept for a while, or below 0 when it is
+     * louder now. And how long ago the last press of a key was.
+     */
+    private var latelyDb = 0.0
+    private var latelyS = 0.0
 
     /** Somebody has turned down what plays now. So the gain does not come back before something quieter follows. */
     private var isTooLoud = false
@@ -71,51 +82,66 @@ class Leveller {
 
     /**
      * Another app or output is in use now. [known] is the gain that suited the app last time, or null, and [isByEar] says where
-     * that came from. It never starts out louder.
+     * that came from. The volume still makes up for [madeUpDb] of it, see [missingDb]. It never starts out louder.
      */
-    fun startOver(known: Double?, isByEar: Boolean, isNewOutput: Boolean) {
+    fun startOver(known: Double?, isByEar: Boolean, isNewOutput: Boolean, madeUpDb: Double = 0.0) {
         earned = (known ?: 0.0).coerceIn(LOWEST_GAIN_DB, 0.0)
         programme = min(programme, earned)
         if (isNewOutput) brought = programme
         this.isByEar = isByEar
         rest()
+        missingDb = madeUpDb
+        isSet = madeUpDb > 0
         clearTimers()
     }
 
     /**
-     * Somebody has changed the volume by [byDb] while something played, and that was by ear. Returns by how much the gain goes up
+     * Somebody has changed the volume by [byDb]. If something played, that was by ear. Returns by how much the gain goes up
      * because of that. Everything has to be turned down again by as much, but behind the limiter. Then the quiet part is as much
      * louder as they wanted, and what is loud stays as loud as it was. Whoever goes straight back down finds all as it was
      * before, so then the gain goes back down as well.
      *
      * No more than [mostDb] can be given back that way. Beyond that, the volume makes up for the gain, and what is loud gets
      * louder too. When somebody turns that down again, only that gets quieter, and the gain makes up for it from then on.
+     *
+     * But after a loud scene or a phone call, many people just go back to the number they know. Then it has to sound as it
+     * always does there, and the gain comes back by itself as if nothing had happened.
      */
-    fun volumeChosen(byDb: Double, mostDb: Double): Double {
+    fun volumeChosen(byDb: Double, isPlaying: Boolean, mostDb: Double): Double {
         // For its lowest steps, Android may know no level.
         if (!byDb.isFinite()) return 0.0
+        // A number that they have only tried for a moment is not one that they know.
+        val latelyDb = if (latelyS > SECOND_THOUGHTS_S) max(0.0, latelyDb) else latelyDb
+        this.latelyDb = latelyDb - byDb
+        latelyS = 0.0
+        if (!isPlaying) {
+            // Nobody hears any voices right now. But the next press may still belong to the same row.
+            before?.let { it.byDb += byDb }
+            return 0.0
+        }
         if (missingDb > 0 && !isQuiet) {
             // The volume makes up for the gain, but this has not lacked any. So it is too loud, and that is what they mean.
             keysAreDone()
             turnedDownLoud(-byDb)
             return 0.0
         }
-        val before = before ?: BeforeKeys(programme, earned, isByEar, isSet, missingDb).takeIf { isQuiet && programme < 0 } ?: return 0.0
+        val before = before ?: BeforeKeys(programme, earned, isByEar, isSet, missingDb, latelyDb).takeIf { isQuiet && programme < 0 } ?: return 0.0
         this.before = before
         before.byDb += byDb
         before.seconds = 0.0
+        val chosenDb = if (abs(before.byDb - before.latelyDb) < TINY) 0.0 else before.byDb
         val programmeBefore = programme
         // Never more than what plays now lacks. The rest would have to be turned down again at once. And no key takes back more than
         // it says, because something loud would get louder by the difference.
         val lackingDb = programme - before.programme + max(-averageDb, min(byDb, 0.0))
-        val wantedDb = max(0.0, minOf(before.byDb, -before.programme, lackingDb))
+        val wantedDb = max(0.0, minOf(chosenDb, -before.programme, lackingDb))
         val backDb = min(wantedDb, programme - before.programme + mostDb)
         programme = before.programme + backDb
         // What comes back by itself later is as loud as it would have been without the keys.
         earned = max(programme, before.earned - (wantedDb - backDb))
         missingDb = before.missingDb + wantedDb - backDb
         isByEar = before.isByEar || backDb > TINY
-        isSet = before.isSet || abs(before.byDb) > TINY
+        isSet = before.isSet || abs(chosenDb) > TINY
         enough = programme
         return programme - programmeBefore
     }
@@ -135,6 +161,12 @@ class Leveller {
         before = null
     }
 
+    /** The guard has changed the volume, so the number from before means something else now. */
+    fun volumeReturned() {
+        latelyDb = 0.0
+        keysAreDone()
+    }
+
     /** One step while the protection is off. Nobody hears the gain then, so what they choose has nothing to do with it. */
     fun rest() {
         averageDb = 0.0
@@ -145,6 +177,7 @@ class Leveller {
     private fun forgetKeys() {
         enough = NO_LIMIT
         missingDb = 0.0
+        latelyDb = 0.0
         keysAreDone()
     }
 
@@ -221,31 +254,33 @@ class Leveller {
         val isDialogue = speech || distance >= -DIALOGUE_DB
         // Whatever is quieter comes back as far as somebody has set it by ear. If they had to do that again after each loud
         // scene, the volume would climb.
-        val back = if (isDialogue) earned else min(earned, enough)
-        // Lifting quiet speech has nothing to do with what was turned down before.
-        val isLifted = speech && liftDb > 0
-        val highest = if ((isByEar || isSet) && back < 0 && !isLifted) back else liftDb
+        val quietBack = min(earned, enough)
+        val back = if (isDialogue) earned else quietBack
+        val highest = if (isKept && back < 0) back else liftDb
+        // Lifting quiet speech has nothing to do with what was turned down before. But the volume may make up for that already.
+        val lifted = if (liftDb > 0) max(highest, liftDb - missingDb) else highest
         if (overFor >= (if (eventDb < 0) 3 else 1) - TINY) {
             programme -= min(LEVEL_DOWN_PER_SECOND * seconds, max(0.0, averageDb))
             backFor = 0.0
             speechFor = 0.0
         } else if (programme < back && distance <= TOLERANCE_DB && eventDb == 0.0 && !isTooLoud) {
             speechFor = 0.0
-            if (isDialogue || isByEar) {
+            if (isDialogue || isKept) {
                 backFor += seconds
                 if (backFor >= 0.4 - TINY) programme = min(back, programme + BACK_PER_SECOND * seconds)
             }
-        } else if (speech && isQuiet) {
+        } else if (speech && averageDb + missingDb < -TOLERANCE_DB) {
             speechFor += seconds
             backFor = 0.0
-            if (speechFor >= 5 - TINY) programme = minOf(highest, target - loudness.lastThreeSeconds, programme + profile.liftPerSecond * seconds)
+            if (speechFor >= 5 - TINY) programme = min(lifted, programme + profile.liftPerSecond * seconds)
         } else {
             backFor = 0.0
             speechFor = 0.0
         }
         quietFor = if (isQuiet) quietFor + seconds else 0.0
-        if (quietFor >= LONG_QUIET_S && programme < 0) programme = minOf(0.0, highest, programme + DRIFT_PER_SECOND * seconds)
-        val lowest = if (isByEar) min(earned, 0.0) else LOWEST_GAIN_DB
+        // The first second of the next loud scene still counts as quiet, and may look like dialogue.
+        if (quietFor >= LONG_QUIET_S && programme < 0) programme = min(if (isKept) quietBack else 0.0, programme + DRIFT_PER_SECOND * seconds)
+        val lowest = if (isKept) min(earned, 0.0) else LOWEST_GAIN_DB
         if (loudness.lastThreeSeconds + earned > target + TOLERANCE_DB && !isAd) earned = maxOf(programme, lowest, earned - FORGET_PER_SECOND * seconds)
         earned = max(earned, programme)
         enough = max(enough, programme)
@@ -261,6 +296,8 @@ class Leveller {
     }
 
     private fun waitForKeys(seconds: Double) {
+        latelyS += seconds
+        if (latelyS > GET_USED_S) latelyDb = 0.0
         val before = before ?: return
         before.seconds += seconds
         if (before.seconds > SECOND_THOUGHTS_S) keysAreDone()
@@ -280,7 +317,14 @@ class Leveller {
         quietFor = 0.0
     }
 
-    private class BeforeKeys(val programme: Double, val earned: Double, val isByEar: Boolean, val isSet: Boolean, val missingDb: Double) {
+    private class BeforeKeys(
+        val programme: Double,
+        val earned: Double,
+        val isByEar: Boolean,
+        val isSet: Boolean,
+        val missingDb: Double,
+        val latelyDb: Double,
+    ) {
         /** By how much the volume has changed since then, and how long ago the last press was. */
         var byDb = 0.0
         var seconds = 0.0
@@ -306,8 +350,11 @@ class Leveller {
         private const val LONG_QUIET_S = 30.0
         private const val DRIFT_PER_SECOND = 0.1
 
-        /** Whoever goes back down within this time did not want it louder after all. */
+        /** Whoever goes back within this time did not want it that way after all. */
         private const val SECOND_THOUGHTS_S = 10.0
+
+        /** Most loud scenes and phone calls are over by then. Whoever has not turned the TV back up is used to it. */
+        private const val GET_USED_S = 900.0
         private const val NO_LIMIT = Double.POSITIVE_INFINITY
         private const val TINY = 1e-6
     }

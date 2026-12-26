@@ -82,6 +82,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     var bypasses = false
     var tunnelled = false
 
+    /** The subtitles have shown a line in the last few seconds. */
+    var speech = false
+
     /** The app plays surround sound, and Android halves it while it mixes it down to two speakers. */
     var isHalved = false
 
@@ -476,7 +479,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             each()
             val tv = TvState(
                 soundDb != null, tunnelled || wantsTunnel, app, name, name.removeSuffix(SURROUND),
-                awake = awake, others = otherDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
+                speech = speech, awake = awake, others = otherDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
             )
             try {
                 status = engine.tick(nowMs, tv, settings)
