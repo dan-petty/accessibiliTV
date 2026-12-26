@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: What to try
-        default: '["hub", "tv", "whisper"]'
+        description: What to try. "whisper" is there as well, but too slow without a graphics card
+        default: '["hub", "tv"]'
 
 permissions:
   contents: read
