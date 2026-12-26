@@ -89,6 +89,8 @@ class CarefulVolume(
 
     override val isCertain get() = known[output] == step && nowMs >= movesUntilMs
 
+    override val hasMoved get() = media.isMoving || media.output != output
+
     override fun dbOf(step: Int) = media.dbOf(step)
 
     override fun dbAnyway(step: Int) = media.dbAnyway(step)
@@ -131,7 +133,7 @@ class CarefulVolume(
         }
         // Asking Android where sound goes takes a moment, and this happens all the time.
         if (!isNew && known[output] == now && passing.isEmpty()) return
-        if (hasMoved()) {
+        if (hasMoved) {
             if (isNew && now > 0) early = now
             // On a slow TV, the name can take even longer.
             if (hasStayed) sinceMs = nowMs
@@ -153,7 +155,7 @@ class CarefulVolume(
     override fun set(step: Int): Boolean {
         if (!isCertain) return false
         // This was not meant for a new output, even if that has the same step.
-        if (hasMoved()) movesUntilMs = nowMs + CERTAIN_MS
+        if (hasMoved) movesUntilMs = nowMs + CERTAIN_MS
         val isOurs = isCertain && media.step == this.step
         if (isOurs) {
             media.set(step)
@@ -164,12 +166,10 @@ class CarefulVolume(
         return isOurs
     }
 
-    private fun hasMoved() = media.isMoving || media.output != output
-
     override fun quietly(canWait: Boolean, isSoundbar: Boolean, block: () -> Unit): Boolean {
         val step = media.step
         // Only what is certain can be given back.
-        val isUnclear = step != 0 && (step != known[output] || hasMoved())
+        val isUnclear = step != 0 && (step != known[output] || hasMoved)
         if (isUnclear && canWait) return false
         // Whoever presses "volume up" in this moment counts from 0, and would be left with a TV that is almost silent.
         if (isUnclear || step == 0) block() else inSilence(step, tooLow = if (isSoundbar) step else minOf(step, A_FEW_PRESSES), block)
@@ -191,7 +191,7 @@ class CarefulVolume(
             block()
             sleep(UNTIL_HELD_MS)
         } finally {
-            if (media.step in 1 until tooLow && !hasMoved()) media.set(step)
+            if (media.step in 1 until tooLow && !hasMoved) media.set(step)
             giveBack()
         }
     }
@@ -199,7 +199,7 @@ class CarefulVolume(
     /** Ends the silence on the [output] in use, unless somebody has done so already. */
     private fun giveBack() {
         // The next looks will tell what the new output has to get back.
-        if (hasMoved()) return
+        if (hasMoved) return
         val before = owed.on(output)
         if (media.step == 0 && before != null) {
             media.set(before)

@@ -71,6 +71,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
      */
     var nameLateMs = 0L
     var volumeLateMs = 0L
+
+    /** Android lets the guard notice that the name is late. It does not do that for every output. */
+    var showsMoves = true
     private val name get() = if (nowMs + sleptMs - movedAtMs < nameLateMs) before else output
     private val deviceForVolume get() = if (nowMs + sleptMs - movedAtMs < volumeLateMs) before.removeSuffix(SURROUND) else device
 
@@ -353,7 +356,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         /** A guard that has died does nothing any more. */
         var alive = true
         override val output get() = name.removeSuffix(SURROUND)
-        override val isMoving get() = name != this@FakeTv.output
+        override val isMoving get() = showsMoves && name != this@FakeTv.output
         override val step get() = if (muted) 0 else steps.getValue(deviceForVolume)
         override fun dbOf(step: Int) = dbOfStep(step.coerceIn(0, loudestStep)).also { asked() }
         override fun dbAnyway(step: Int) = this@FakeTv.dbAnyway(step).also { asked() }

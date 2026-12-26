@@ -896,7 +896,7 @@ class GuardEngineTest {
                 soundDb = speechDb
             }
             val wanted = speechDb + tv.dbOfStep(step)
-            tv.run(1.0)
+            tv.run(1.2)
             assertEquals(OutputTraits(headphones), tv.saved.outputs["HDMI"], "step $step")
             var before = tv.roomDb(speechDb)
             assertTrue(before < wanted - 2, "it starts out quieter")
@@ -939,6 +939,50 @@ class GuardEngineTest {
             tv.run(3.0)
             assertEquals(17, tv.step)
             assertEquals(known, tv.saved.outputs, "turned down $waitMs ms after another app came")
+        }
+    }
+
+    /** Both outputs can have the same step. Then nothing else shows that sound has moved already. */
+    @Test
+    fun `Android's word about the volume belongs to the output that sound has moved to`() {
+        val outputs = known + ("Bluetooth" to OutputTraits(headphones, heard = true))
+        val moves = listOf("HDMI" to "Bluetooth", "Bluetooth" to "HDMI")
+        for ((from, to) in moves) for ((nameLate) in late) for (waitMs in 0L..1_500L step 50) {
+            val tv = FakeTv(GuardMemory(outputs = outputs), chosenStep = 10).apply {
+                output = from
+                showsMoves = nameLate > 200
+                volumePlace = outputs.getValue(from).volumePlace
+                reports = true
+                soundDb = speechDb
+            }
+            tv.run(20.0)
+            // The guard asks Android whenever another app comes.
+            tv.app = "news"
+            tv.run(waitMs / 1_000.0)
+            tv.nameLateMs = nameLate
+            tv.output = to
+            tv.volumePlace = outputs.getValue(to).volumePlace
+            tv.run(3.0)
+            val told = "from $from to $to $waitMs ms after another app came, with the name $nameLate ms late"
+            assertEquals(outputs, tv.saved.outputs, told)
+            assertEquals(emptySet(), tv.saved.changing, told)
+        }
+    }
+
+    @Test
+    fun `a key pressed during the quick look at the volume does not make it look as if the TV refused it`() {
+        val limitDb = GuardController.SPEECH_LUFS + SoundProfile.of(Settings().protection.strength).limiterDb
+        val keys = mapOf<String, FakeTv.() -> Unit>("up" to { pressUp() }, "down" to { pressDown() }, "mute" to { pressMute() })
+        for ((name, press) in keys) for (questions in 0..20) {
+            val tv = FakeTv(chosenStep = 10).apply {
+                soundDb = speechDb
+                questionsBefore = questions
+                duringStep = { press() }
+            }
+            tv.run(1.0)
+            if (tv.muted) tv.pressMute()
+            tv.run(1.0)
+            assertTrue(tv.ceilingDb() <= limitDb + tv.dbOfStep(tv.step) + 0.01, "$name after $questions questions: ${tv.ceilingDb()} dB at step ${tv.step}")
         }
     }
 

@@ -70,7 +70,7 @@ class GuardEngine(
     private var generation = 0
 
     // The way that sound takes.
-    private val finder = PathFinder(report, ::noticeVolumeAhead)
+    private val finder = PathFinder(report) { aheadDb, askedMs -> said = VolumeSaid(aheadDb, askedMs, tickMs) }
 
     /** For how many steps the guard has heard sound, by app and output. */
     private val heardSteps = mutableMapOf<String, Int>()
@@ -185,6 +185,9 @@ class GuardEngine(
     /** Whether Android turns the sound down ahead of the effect, by output, where it has said so itself. */
     private val saidAhead = mutableMapOf<String, Boolean>()
 
+    /** What Android has just said about that, until it is certain which output it is about. */
+    private var said: VolumeSaid? = null
+
     /** For how many steps sound was louder than it can be when Android turns it down ahead of the effect, and from when on that counts. */
     private var tooLoudSteps = 0
     private var tooLoudFromMs = 0L
@@ -245,6 +248,9 @@ class GuardEngine(
     }
 
     private class TurnedDown(val from: Int, val to: Int, val atMs: Long)
+
+    /** How far Android turned the sound down ahead of the effect when it was asked at [askedMs]. */
+    private class VolumeSaid(val aheadDb: Double, val askedMs: Long, val cameMs: Long)
 
     /** Something has started to play. */
     fun playerStarted(nowMs: Long) {
@@ -330,6 +336,7 @@ class GuardEngine(
         noticeVolume(step, tv, nowMs)
         readMeter(nowMs)
         noticeFullVolume(step, tv, nowMs)
+        noticeVolumeAhead(nowMs)
         val traits = traitsOf(tv.output)
         // Where Android has no say in the volume, it does not move. So when it does, the limits must not wait for the reason.
         val volumeDb = if (traits.volumePlace == VolumePlace.ELSEWHERE && seenStep.let { it != null && it != step }) volume.dbOf(step) else volumeAheadDb(step, traits)
@@ -460,6 +467,7 @@ class GuardEngine(
             listenedSteps = 0
             heardAtMs = LONG_AGO
             returned = null
+            said = null
             heldBefore = memory.held[tv.device]
             controller.hold(heldBefore?.db ?: 0.0)
             needlessDb = memory.comesBack[tv.output] ?: 0.0
@@ -846,9 +854,12 @@ class GuardEngine(
         return if (tv.soundbar) elapsed < ANSWER_MS || isClose && elapsed < LATE_ANSWER_MS else isClose && step > last + 1 && elapsed < ANSWER_MS
     }
 
-    /** Whether Android refuses to change the volume. That is just a quick look, and [step] is back at once. */
+    /**
+     * Whether Android refuses to change the volume. That is just a quick look, and [step] is back at once. Somebody who turns
+     * the TV up in that very moment makes it look like that once, but not twice.
+     */
     private fun refusesChange(step: Int): Boolean {
-        val isRefused = volume.set(step - 1) && volume.step == step
+        val isRefused = (1..2).all { volume.set(step - 1) && volume.step == step }
         volume.set(step)
         return isRefused
     }
@@ -986,10 +997,15 @@ class GuardEngine(
     }
 
     /**
-     * Android says how far it turned the sound down ahead of the effect when it was asked at [askedMs]. That is more
-     * certain than anything the meter hears, and it comes with the first film on a new output.
+     * Android has [said] how far it turns the sound down ahead of the effect. That is more certain than anything the meter
+     * hears, and it comes with the first film on a new output. Sound can be there already while the old one still counts as
+     * the one in use. So this waits until that must be over.
      */
-    private fun noticeVolumeAhead(aheadDb: Double, askedMs: Long) {
+    private fun noticeVolumeAhead(nowMs: Long) {
+        val said = said?.takeIf { nowMs - it.cameMs >= NAMED_MS && !volume.hasMoved } ?: return
+        this.said = null
+        val aheadDb = said.aheadDb
+        val askedMs = said.askedMs
         val output = output ?: return
         val step = volume.step
         // Right after a change the answer can belong to either step, and a TV that is muted says nothing about its step.
@@ -1346,6 +1362,9 @@ class GuardEngine(
 
         /** After this long, a new volume has reached the sound for certain. */
         const val CHANGED_MS = 500L
+
+        /** After this long, Android has told which output is in use now, on most TVs long before that. */
+        const val NAMED_MS = 250L
 
         /** After this long, the meter does not hear any more what was louder before. */
         const val GONE_MS = 1_000L

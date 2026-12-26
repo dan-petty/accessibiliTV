@@ -61,6 +61,9 @@ interface Volume {
      */
     val isCertain: Boolean
 
+    /** Whether sound is known to be somewhere else by now than at the last [look]. Asking for that takes a moment. */
+    val hasMoved: Boolean
+
     /** Level of one step in dB. The highest step is at or near 0. */
     fun dbOf(step: Int): Double
 
