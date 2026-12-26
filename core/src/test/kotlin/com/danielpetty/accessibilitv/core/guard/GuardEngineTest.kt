@@ -480,6 +480,36 @@ class GuardEngineTest {
         assertEquals(limitDb(10) - 4, limitDb(12), 0.5)
     }
 
+    /** The TV is still turned up for them, and a scream may come before the new guard could find that out. */
+    @Test
+    fun `a guard that starts in the middle of a film with quiet voices knows about them`() {
+        for (quietDb in listOf(-3.0, -6.0)) for (isTurnedUp in listOf(false, true)) {
+            val tv = playing { soundDb = speechDb + quietDb }
+            tv.choose(10)
+            tv.run(if (isTurnedUp) 20.0 else 400.0)
+            if (isTurnedUp) tv.choose(13)
+            tv.run(1.0)
+            fun scream() = tv.roomDb(speechDb + 20)
+            val before = scream()
+            tv.restartGuard()
+            tv.run(3.0)
+            assertTrue(scream() in before - 0.8..before + 0.1, "voices at $quietDb dB, just turned up: $isTurnedUp, a scream at ${scream()} instead of $before dB")
+        }
+    }
+
+    @Test
+    fun `nothing that is kept names an app that was forgotten`() {
+        val tv = playing { soundDb = speechDb - 6 }
+        tv.run(400.0)
+        assertTrue("film" in "${tv.saved}")
+        tv.app = "home screen"
+        tv.soundDb = null
+        tv.run(1.0)
+        tv.engine.forgetApp("film")
+        tv.run(130.0)
+        assertFalse("film" in "${tv.saved}", "${tv.saved}")
+    }
+
     /** The guard has turned the loud programme down, and lets go of that only slowly. */
     @Test
     fun `whoever sets the volume after a loud programme finds it as loud ten minutes later`() {

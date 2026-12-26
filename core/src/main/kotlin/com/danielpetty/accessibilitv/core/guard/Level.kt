@@ -34,6 +34,9 @@ internal data class Level(
     /** With the [earned] gain, whatever needs no turning down is as loud as somebody has set it by ear. */
     var isByEar: Boolean = false,
 
+    /** They have done that on an output where only the volume can make up for the gain. So it says nothing about others. */
+    var isOnlyHere: Boolean = false,
+
     /** The same, but only for as long as this app is in use. */
     var isSet: Boolean = false,
 

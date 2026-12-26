@@ -387,23 +387,31 @@ class GuardControllerTest {
         }
     }
 
-    /** Behind the limiter, only the volume and what is held decide how loud that is. But an old number sounds as it did before. */
+    /**
+     * Behind the limiter, only the volume and what is held decide how loud that is. But whoever comes back up to an old number
+     * hears it as before, also after a step too far.
+     */
     @Test
     fun `whatever plays, no key makes something loud louder than by what the key does, or than it was with the same number before`() {
         for (seed in 0 until 300) {
             val random = Random(seed)
             val sofa = Sofa(mostHeldDb = listOf(0.0, 6.0, 12.0).random(random))
             val loudAt = mutableMapOf<Double, Double>()
+            val justPassed = mutableSetOf<Double>()
             repeat(60) {
-                sofa.hear(random.nextDouble(0.05, 8.0), speechDb + random.nextDouble(-14.0, 14.0))
+                val seconds = random.nextDouble(0.05, 15.0)
+                sofa.hear(seconds, speechDb + random.nextDouble(-14.0, 14.0))
+                if (seconds > 10) justPassed.clear()
                 repeat(random.nextInt(4)) {
                     val before = sofa.volumeDb + sofa.heldDb
                     // They may have been there several times. What counts is when they have kept it there for a while.
                     loudAt.merge(sofa.volumeDb, before, ::maxOf)
                     val byDb = listOf(-4.0, -2.0, 2.0, 4.0).random(random)
                     sofa.press(byDb)
+                    if (byDb > 0) justPassed += listOf(sofa.volumeDb, sofa.volumeDb - 2)
                     val loud = sofa.volumeDb + sofa.heldDb
-                    val loudest = maxOf(before + maxOf(0.0, byDb), loudAt[sofa.volumeDb] ?: before)
+                    val oldDb = loudAt[sofa.volumeDb]?.takeIf { byDb > 0 || sofa.volumeDb in justPassed }
+                    val loudest = maxOf(before + maxOf(0.0, byDb), oldDb ?: before)
                     assertTrue(loud <= loudest + 1e-9, "seed $seed: from $before to $loud dB for a key of $byDb dB, before at this number: ${loudAt[sofa.volumeDb]}")
                 }
             }
@@ -422,15 +430,25 @@ class GuardControllerTest {
                 val rmsDb = speechDb + random.nextDouble(-14.0, 10.0)
                 for (each in listOf(sofa, stayed)) each.hear(seconds, rmsDb)
             }
+            // They may know other numbers as well.
+            repeat(random.nextInt(8)) {
+                hear(random.nextDouble(0.1, 30.0))
+                val byDb = listOf(-4.0, -2.0, 2.0, 4.0).random(random)
+                for (each in listOf(sofa, stayed)) each.press(byDb)
+            }
             repeat(3) { hear(random.nextDouble(11.0, 40.0)) }
-            sofa.press(-8.0)
+            fun press(byDb: Double) {
+                sofa.press(byDb)
+                assertTrue(sofa.volumeDb + sofa.heldDb <= stayed.volumeDb + stayed.heldDb + 1e-9, "seed $seed: at a lower number, something loud is louder than at the one that they know")
+            }
+            press(-8.0)
             repeat(random.nextInt(1, 10)) {
                 hear(random.nextDouble(0.1, 30.0))
                 val byDb = listOf(-4.0, -2.0, 2.0, 4.0).random(random)
-                if (sofa.volumeDb + byDb < stayed.volumeDb) sofa.press(byDb)
+                if (sofa.volumeDb + byDb < stayed.volumeDb) press(byDb)
             }
             while (sofa.volumeDb < stayed.volumeDb) {
-                sofa.press(2.0)
+                press(2.0)
                 hear(0.3)
             }
             hear(2.0)
@@ -527,11 +545,12 @@ class GuardControllerTest {
         repeat(9) { sofa.press(2.0) }
         assertEquals(-12.0, sofa.heldDb, 0.1)
         assertEquals(voices + 18, sofa.hear(5.0, speechDb), 1.0)
-        // Now everything is louder by the rest, until somebody turns the TV down for that.
-        assertEquals(loud + 6, sofa.hear(60.0, speechDb + 22), 1.0)
+        // What is loud is louder by up to the rest, until somebody turns the TV down for that.
+        assertTrue(sofa.hear(60.0, speechDb + 22) in loud - 0.5..loud + 7)
         repeat(3) { sofa.press(-2.0) }
-        assertEquals(loud, sofa.hear(60.0, speechDb + 22), 1.0)
+        assertTrue(sofa.hear(60.0, speechDb + 22) in loud - 6.5..loud + 1)
         assertEquals(voices + 18, sofa.hear(5.0, speechDb), 1.0, "that was about what is loud, and the voices stay as they were")
+        assertEquals(loud, sofa.hear(60.0, speechDb + 22), 1.0)
     }
 
     /** To some soundbars, each new number is one key press. So the volume cannot go back there, and nothing can be held. */
@@ -551,7 +570,9 @@ class GuardControllerTest {
             assertTrue(steps > 0, name)
             val chosen = sofa.hear(5.0, speechDb + voicesDb)
             assertEquals(voices + 2 * steps, chosen, 1.0, name)
-            assertEquals(loud + 2 * steps, sofa.hear(loudS, speechDb + 12), 1.0, name)
+            // In a programme with quiet voices, loud sounds are held down further.
+            val less = if (voicesDb < 0) 6.0 else 0.0
+            assertTrue(sofa.hear(loudS, speechDb + 12) - loud - 2 * steps in -1.0 - less..1.0, name)
             repeat(steps) { sofa.press(-2.0) }
             repeat(3) {
                 assertEquals(loud, sofa.hear(loudS, speechDb + 12), 1.0, name)
@@ -590,8 +611,9 @@ class GuardControllerTest {
         repeat(4) { sofa.press(2.0) }
         sofa.hear(3.0, speechDb + 12)
         repeat(5) { sofa.press(-2.0) }
-        assertEquals(loud - 2, sofa.hear(5.0, speechDb + 12), 1.0)
+        assertTrue(sofa.hear(5.0, speechDb + 12) in loud - 8.5..loud - 1, "until there are voices again, it can be quieter than that")
         assertEquals(voices + 6, sofa.hear(5.0, speechDb), 1.0)
+        assertEquals(loud - 2, sofa.hear(5.0, speechDb + 12), 1.0)
     }
 
     @Test
@@ -650,7 +672,9 @@ class GuardControllerTest {
         private val liftDb: Double = 0.0,
         private val mostHeldDb: Double = GuardController.MOST_HELD_DB,
     ) {
-        private val controller = GuardController()
+        /** What the engine keeps as well, for each app. */
+        private val notes = mutableMapOf<String, MadeUp>()
+        private val controller = GuardController(madeUp = notes::get)
         private var nowMs = 0L
         var volumeDb = -30.0
             private set
@@ -671,6 +695,7 @@ class GuardControllerTest {
         fun press(byDb: Double, isPlaying: Boolean = true) {
             if (byDb.isFinite()) volumeDb += byDb
             controller.volumeChosen(byDb, maxOf(0.0, byDb), isPlaying, mostHeldDb)
+            if (controller.isOnlyHere) notes[app] = MadeUp(controller.earnedDb, controller.missingDb, isOnlyHere = true) else notes -= app
             step(shown)
         }
 
@@ -805,7 +830,7 @@ class GuardControllerTest {
     @Test
     fun `in a film with quiet voices everything is held down by as much more`() {
         val normal = GuardController().run(1.0) { Moment(it, protection(), rmsDb = speechDb) }
-        val quiet = GuardController(usual = UsualLoudness(-4.0)).run(1.0) { Moment(it, protection(), rmsDb = speechDb - 4) }
+        val quiet = GuardController(usual = UsualLoudness(QuietVoices(db = -4.0))).run(1.0) { Moment(it, protection(), rmsDb = speechDb - 4) }
         assertEquals(normal.limiterThresholdDb - 4, quiet.limiterThresholdDb, 0.05)
         normal.bands.zip(quiet.bands) { one, other -> assertEquals(one.thresholdDb - 4, other.thresholdDb, 0.05) }
         assertEquals(0.0, quiet.trimDb + quiet.inputGainDb, 1e-9, "the voices keep their level")
@@ -813,7 +838,7 @@ class GuardControllerTest {
 
     @Test
     fun `lifted voices are no longer as quiet, and the limits go up with them`() {
-        val controller = GuardController(usual = UsualLoudness(-6.0))
+        val controller = GuardController(usual = UsualLoudness(QuietVoices(db = -6.0)))
         val lifted = controller.run(15.0) { Moment(it, protection(liftDb = 4.0), rmsDb = speechDb - 6, speech = true) }
         assertEquals(4.0, lifted.inputGainDb, 0.1)
         assertEquals(GuardController.SPEECH_LUFS - 2 + SoundProfile.of(Strength.STANDARD).limiterDb, lifted.limiterThresholdDb, 0.1)
@@ -855,7 +880,7 @@ class GuardControllerTest {
         var lower = 0
         for (seed in 0 until 100) {
             val random = Random(seed)
-            val attentive = GuardController(usual = UsualLoudness(random.nextDouble(UsualLoudness.LOWEST_DB, 0.0)))
+            val attentive = GuardController(usual = UsualLoudness(QuietVoices(db = random.nextDouble(UsualLoudness.LOWEST_DB, 0.0))))
             val other = GuardController()
             var now = 0L
             var protection = protection()

@@ -51,8 +51,8 @@ class GuardController(
     /** Apps for which that gain comes from somebody who has set the volume by ear, see [Leveller.isByEar]. */
     private val setByEar: MutableSet<String> = mutableSetOf(),
     private val usual: UsualLoudness = UsualLoudness(),
-    /** How far the volume still makes up for the gain of an app that comes into use, see [Leveller.missingDb]. */
-    private val madeUpDb: (String) -> Double = { 0.0 },
+    /** What the volume still makes up for in an app that comes into use. */
+    private val madeUp: (String) -> MadeUp? = { null },
 ) {
     private val leveller = Leveller()
 
@@ -79,8 +79,14 @@ class GuardController(
     var heldDb = 0.0
         private set
 
-    /** How far the volume makes up for the gain of the app in use, see [Leveller.missingDb]. */
+    /** The gain that the app in use has earned, how far the volume makes up for that, and whether this only counts for this output, see [Leveller]. */
+    val earnedDb get() = leveller.earned
     val missingDb get() = leveller.missingDb
+    val isOnlyHere get() = leveller.isOnlyHere
+
+    /** See [UsualLoudness.quietVoices] and [UsualLoudness.forget]. */
+    val quietVoices get() = usual.quietVoices
+    fun forgetVoices(app: String) = usual.forget(app)
 
     /** What [usual] was before somebody has pressed the volume keys. */
     private var usualBeforeDb = 0.0
@@ -128,19 +134,23 @@ class GuardController(
      */
     fun volumeChosen(byDb: Double, louderDb: Double, isPlaying: Boolean, mostHeldDb: Double = MOST_HELD_DB) {
         if (!leveller.isBeingSet) usualBeforeDb = usual.db
-        val changeDb = leveller.volumeChosen(byDb, isPlaying, max(0.0, mostHeldDb + heldDb))
-        if (changeDb != 0.0) {
-            heldDb = min(0.0, heldDb - changeDb)
-            inputGain += changeDb
-            noteGain()
-        }
-        val backDb = max(0.0, changeDb)
-        if (backDb > 0) usual.wasHeldDown(backDb) else if (changeDb < 0) usual.isHeldDown(-changeDb, usualBeforeDb)
-        if (louderDb > backDb) usual.turnedUp(louderDb - backDb)
+        val gainBeforeDb = leveller.gainDb
+        val changeDb = leveller.volumeChosen(byDb, isPlaying, max(0.0, mostHeldDb + heldDb), isOnlyHere = mostHeldDb <= 0)
+        heldDb = min(0.0, heldDb - changeDb)
+        inputGain += changeDb
+        if (isPlaying || changeDb != 0.0) noteGain()
+        // At a number that they know, more can be held although the gain is the same.
+        val backDb = leveller.gainDb - gainBeforeDb
+        if (backDb < 0) usual.takenBack(-backDb, usualBeforeDb)
+        val quietDb = louderDb - max(0.0, backDb)
+        if (quietDb > 0) usual.turnedUp(quietDb)
     }
 
-    /** The volume makes up for [db] of the gain of the app in use now, although nobody has set that by ear, see [missingDb]. */
-    fun volumeMakesUpFor(db: Double) = leveller.volumeMakesUpFor(db)
+    /** See [Leveller.isDownForNow]. */
+    val isDownForNow get() = leveller.isDownForNow
+
+    /** The volume makes up for that in the app in use now, although nobody has just set it by ear. */
+    fun volumeMakesUpFor(madeUp: MadeUp?) = leveller.volumeMakesUpFor(madeUp)
 
     /** From now on, everything is turned down by [db] to make up for the volume, see [heldDb]. */
     fun hold(db: Double) {
@@ -158,7 +168,7 @@ class GuardController(
             app = moment.app
             output = moment.output
             if (isNewOutput) gainsBefore = knownGains.toMap()
-            leveller.startOver(app?.let(knownGains::get), app in setByEar, isNewOutput, app?.let(madeUpDb) ?: 0.0)
+            leveller.startOver(app?.let(knownGains::get), app in setByEar, isNewOutput, app?.let(madeUp))
             usual.newProgramme(app)
             windows.reset()
             loudness = null
@@ -191,7 +201,7 @@ class GuardController(
             leveller.rest()
             0.0
         }
-        if (protection.enabled && moment.isVolumeCertain) noteGain()
+        if (protection.enabled && moment.isVolumeCertain && !leveller.isOnlyHere) noteGain()
         inputGain = if (isFirst) levelled else moveTo(inputGain, levelled, down = GAIN_DOWN_PER_SECOND * seconds, up = GAIN_UP_PER_SECOND * seconds)
         trim = moveTrim(moment, speechDb, volumeDb, seconds)
 
@@ -217,8 +227,10 @@ class GuardController(
 
     private fun noteGain() {
         val app = app ?: return
-        knownGains[app] = min(0.0, leveller.earned)
-        if (leveller.isByEar) setByEar += app else setByEar -= app
+        // Where somebody has set it by ear as well, it stays like that. Anywhere else, it starts out as loud as here.
+        if (leveller.isOnlyHere && app in setByEar) return
+        knownGains[app] = min(0.0, leveller.earnedElsewhere)
+        if (leveller.isByEar && !leveller.isOnlyHere) setByEar += app else setByEar -= app
     }
 
     /** Puts the last half second in relation to speech, for the list of loud moments. The protection does not depend on it. */
@@ -236,7 +248,7 @@ class GuardController(
 
     /** About how loud speech in this programme goes into the compressor, relative to normal speech and never above that. */
     private fun speechDb(moment: Moment, heard: Loudness?): Double {
-        if (heard != null && moment.playing && !moment.isAd) usual.hear(moment.elapsedMs, heard.lastThreeSeconds - SPEECH_LUFS + min(0.0, inputGain))
+        if (heard != null && moment.playing && !moment.isAd) usual.hear(moment.elapsedMs, heard.lastThreeSeconds - SPEECH_LUFS, min(0.0, inputGain), leveller.missingDb)
         // To a meter behind the effect, everything that is held down a lot looks quiet. So the limits could get stuck down there.
         val limiterDb = SoundProfile.of(moment.protection.strength).limiterDb - moment.protection.extraCareDb
         val lowest = if (moment.meterAfterEffect) LOWEST_LIMITER_BEFORE_METER_DB - limiterDb else UsualLoudness.LOWEST_DB

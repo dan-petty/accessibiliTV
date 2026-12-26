@@ -23,8 +23,12 @@ data class GuardMemory(
     val loweredVolumes: Map<String, LoweredVolume> = emptyMap(),
     /** Where the volume is higher than it has to be, and the guard makes up for that right now, by [TvState.device]. */
     val held: Map<String, HeldVolume> = emptyMap(),
-    /** Where it could not do that, so that the volume still makes up for the low gain of an app. By [checkKey] of the app and [TvState.device]. */
+    /**
+     * Where it could not do that, so that the volume still makes up for the low gain of an app, or has done so when somebody has
+     * set it by ear. By [checkKey] of the app and [TvState.device]. On other outputs, the app goes by its own of the [gains].
+     */
     val madeUp: Map<String, HeldVolume> = emptyMap(),
+    val quietVoices: QuietVoices = QuietVoices(),
     /**
      * Outputs that somebody has set by ear, or has listened to for a while, when the guard could only guess where their volume
      * is applied, by [TvState.output]. If the guess is wrong, everything was turned down twice.
@@ -46,6 +50,8 @@ data class GuardMemory(
         gains = gains - app,
         setByEar = setByEar - app,
         madeUp = madeUp.filterKeys { !it.startsWith("$app@") },
+        // The TV may still be turned up for them.
+        quietVoices = if (quietVoices.app == app) quietVoices.copy(app = null) else quietVoices,
         soundChecks = soundChecks.filterKeys { !it.startsWith("$app@") },
         paths = paths.filterKeys { !it.startsWith("$app@") },
         adPatterns = adPatterns - app,

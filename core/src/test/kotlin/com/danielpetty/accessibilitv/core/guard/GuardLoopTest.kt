@@ -61,7 +61,7 @@ class GuardLoopTest {
             }
             for (sound in listOf(TestSounds.tone(2.0, 1_000.0, speechLevel + 20), TestSounds.cry(2.0, speechLevel + 20), TestSounds.pink(2.0, speechLevel + 20, seed = 3))) {
                 val usual = loudest(runGuard(speech.lasting(6.0) + sound, fixed = protection(strength)).after, 6.0, 8.0)
-                assertEquals(usual, leftOf(sound, UsualLoudness(-quieter)), 0.3, "$strength, $quieter dB quieter")
+                assertEquals(usual, leftOf(sound, UsualLoudness(QuietVoices(db = -quieter))), 0.3, "$strength, $quieter dB quieter")
                 assertTrue(leftOf(sound, UsualLoudness()) > usual + 1, "$strength, $quieter dB quieter: that is what it would be otherwise")
             }
         }

@@ -13,13 +13,14 @@ data class LoweredVolume(val from: Int, val to: Int, val forNobody: Boolean = fa
 /**
  * At [step], the volume is higher than it has to be, because somebody has made up with it for something that was turned down
  * at the time. So everything is turned down by [db] now, which is below 0, see [GuardController.heldDb]. Or only the app that
- * played then still is, see [Leveller.missingDb].
+ * played then still is, see [Leveller.missingDb]. In that case, this also says with which [gain] it was as loud as they wanted.
  */
 @Serializable
-data class HeldVolume(val step: Int, val db: Double) {
+data class HeldVolume(val step: Int, val db: Double, val gain: Double? = null) {
     /** What is left of that at the step [now], which is not 0. Whoever has turned the TV down while the guard was gone has taken care of that much. */
     fun at(now: Int, dbOf: (Int) -> Double): Double {
         val lowerDb = dbOf(step) - dbOf(now)
+        // Android may not know how loud a step is.
         return if (lowerDb > 0) min(0.0, db + lowerDb) else db
     }
 }

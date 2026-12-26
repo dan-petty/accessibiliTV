@@ -7,6 +7,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * Somebody has set an app by ear on this output. So it keeps that [gain] here, and the volume makes up for [db] of it, see
+ * [Leveller.missingDb]. [isOnlyHere] says that this has nothing to do with other outputs.
+ */
+data class MadeUp(val gain: Double?, val db: Double, val isOnlyHere: Boolean)
+
+/**
  * The slow half of the guard. It turns loud programmes and advertisements down to the loudness of normal speech, so
  * that the compressor and limiter only have to deal with what is sudden. How it does that is in [Level]. Here is what the
  * volume keys have to do with it.
@@ -19,14 +25,17 @@ class Leveller {
     /** The gain with the number that the volume has now. */
     private var level = Level()
 
-    /** The numbers that somebody has kept the volume at for a while in this app, and what it would be like there by now. */
+    /**
+     * The numbers that somebody has kept the volume at for a while in this app, and what it would be like there by now. Whoever
+     * has then settled at a higher one no longer goes back to those below.
+     */
     private val knownNumbers = mutableListOf<VolumeNumber>()
+
+    /** They have turned the TV down from a number that they know, so they may soon go back there. */
+    val isDownForNow get() = knownNumbers.any { it.byDb < -TINY }
 
     /** For how long they have heard the volume where it is. It was there already when this app came into use. */
     private var keptS = SINCE_EVER
-
-    /** How far it has moved in the last row of presses, up or down. */
-    private var rowDb = 0.0
 
     /** What it was like before somebody has pressed the volume keys. Several presses in a row count as one. */
     private var before: VolumeNumber? = null
@@ -34,6 +43,9 @@ class Leveller {
 
     /** How much of the gain the keys have brought back so far. Only the difference between two numbers means anything. */
     private var broughtBackDb = 0.0
+
+    /** What was said last, see [volumeMakesUpFor]. */
+    private var madeUp: MadeUp? = null
 
     val gainDb get() = level.gainDb
 
@@ -43,36 +55,45 @@ class Leveller {
     /** See [Level.earned]. */
     val earned get() = level.earned
 
+    /** The same for other outputs, where the volume does not make up for anything. */
+    val earnedElsewhere get() = level.earned + level.missingDb
+
     /** See [Level.isByEar]. */
     val isByEar get() = level.isByEar
+
+    /** See [Level.isOnlyHere]. */
+    val isOnlyHere get() = level.isOnlyHere
 
     /** See [Level.missingDb]. */
     val missingDb get() = level.missingDb
 
     /**
      * Another app or output is in use now. [known] is the gain that suited the app last time, or null, and [isByEar] says where
-     * that came from. The volume makes up for [madeUpDb], see [volumeMakesUpFor]. It never starts out louder.
+     * that came from. The volume may make up for some of it, see [volumeMakesUpFor]. It never starts out louder.
      */
-    fun startOver(known: Double?, isByEar: Boolean, isNewOutput: Boolean, madeUpDb: Double = 0.0) {
+    fun startOver(known: Double?, isByEar: Boolean, isNewOutput: Boolean, madeUp: MadeUp? = null) {
         level.earned = (known ?: 0.0).coerceIn(LOWEST_GAIN_DB, 0.0)
         level.isByEar = isByEar
+        level.isOnlyHere = false
         rest()
-        volumeMakesUpFor(madeUpDb)
+        volumeMakesUpFor(madeUp)
         level.programme = min(level.programme, level.earned)
         if (isNewOutput) level.brought = level.programme
         level.clearTimers()
     }
 
     /**
-     * With the number that the volume has now, it makes up for [db] of the gain, see [missingDb]. So the gain has to be at least
-     * that low, whatever it was at another number or on another output.
+     * With the number that the volume has now, it makes up for that, whatever the gain was at another number or on another
+     * output. Null when nobody has set this app by ear on this one.
      */
-    fun volumeMakesUpFor(db: Double) {
-        if (db == level.missingDb) return
-        level.missingDb = db
-        if (db <= 0) return
+    fun volumeMakesUpFor(madeUp: MadeUp?) {
+        if (madeUp == this.madeUp) return
+        this.madeUp = madeUp
+        level.missingDb = madeUp?.db ?: 0.0
+        level.isOnlyHere = madeUp?.isOnlyHere ?: false
+        if (madeUp == null) return
         level.isSet = true
-        level.earned = min(level.earned, -db)
+        level.earned = min(madeUp.gain ?: level.earned, -madeUp.db)
         level.programme = min(level.programme, level.earned)
     }
 
@@ -83,12 +104,13 @@ class Leveller {
      * before, so then the gain goes back down as well.
      *
      * No more than [mostDb] can be given back that way. Beyond that, the volume makes up for the gain, and what is loud gets
-     * louder too. When somebody turns that down again, only that gets quieter, and the gain makes up for it from then on.
+     * louder too. When somebody turns that down again, only that gets quieter, and the gain makes up for it from then on. Where
+     * nothing can ever be given back, that says nothing about other outputs ([isOnlyHere]).
      *
      * But after a loud scene or a phone call, many people just go back to the number they know. Then everything has to sound as
      * if they had stayed there.
      */
-    fun volumeChosen(byDb: Double, isPlaying: Boolean, mostDb: Double): Double {
+    fun volumeChosen(byDb: Double, isPlaying: Boolean, mostDb: Double, isOnlyHere: Boolean = false): Double {
         // For its lowest steps, Android may know no level.
         if (!byDb.isFinite()) return 0.0
         numberMoved(byDb)
@@ -100,13 +122,15 @@ class Leveller {
             before?.seconds = 0.0
         }
         val broughtBackBefore = broughtBackDb
-        // Whoever comes down from a higher number has just found that too loud.
-        val known = knownNumbers.find { it.isHere }?.takeIf { rowDb > -TINY }
+        // A key that turns the TV down never holds less than it says, not even for a number that they know. Otherwise something
+        // loud would get louder. But whoever has just come up past that number was only a step too far.
+        val mostLessDb = if (byDb > 0 || (before?.byDb ?: 0.0) > TINY) NO_LIMIT else TINY - byDb
+        val known = knownNumbers.find { it.isHere }?.takeIf { broughtBackDb - it.broughtBackDb < mostLessDb }
         if (known != null) {
             level = known.level.copy()
             broughtBackDb = known.broughtBackDb
         } else if (isPlaying) {
-            before?.let { chosenByEar(byDb, it, mostDb) }
+            before?.let { chosenByEar(byDb, it, mostDb, isOnlyHere) }
         }
         return broughtBackDb - broughtBackBefore
     }
@@ -116,31 +140,31 @@ class Leveller {
     private fun numberMoved(byDb: Double) {
         // A number that they have only tried for a moment is not one that they know.
         if (keptS > SECOND_THOUGHTS_S) {
-            knownNumbers.removeAll { it.isHere }
+            knownNumbers.removeAll { it.byDb > -TINY }
             knownNumbers += numberNow()
-            rowDb = 0.0
         }
         keptS = 0.0
-        rowDb += byDb
         for (number in knownNumbers) number.byDb += byDb
         before?.let { it.byDb += byDb }
     }
 
-    private fun chosenByEar(byDb: Double, before: VolumeNumber, mostDb: Double) {
-        val broughtDb = level.programme - before.level.programme
+    private fun chosenByEar(byDb: Double, before: VolumeNumber, mostDb: Double, isOnlyHere: Boolean) {
+        // They may have passed a number that they know. Whoever goes on from there has not gone back to it.
+        val broughtDb = broughtBackDb - before.broughtBackDb
         // Never more than what plays now lacks. The rest would have to be turned down again at once.
-        val lackingDb = broughtDb - level.averageDb
+        val lackingDb = level.programme - before.level.programme - level.averageDb
         // And no key takes back more than it says, because something loud would get louder by the difference.
         val leastDb = max(0.0, broughtDb + min(byDb, 0.0))
         val wantedDb = max(leastDb, minOf(before.byDb, -before.level.programme, lackingDb))
         val backDb = min(wantedDb, broughtDb + mostDb)
         level.programme = before.level.programme + backDb
-        broughtBackDb += backDb - broughtDb
+        broughtBackDb = before.broughtBackDb + backDb
         // What comes back by itself later is as loud as it would have been without the keys.
         level.earned = max(level.programme, before.level.earned - (wantedDb - backDb))
         // Never for more than what the gain still lacks, however often they turn something loud down and the voices after it back up.
         level.missingDb = min(before.level.missingDb + wantedDb - backDb, -level.programme)
-        level.isByEar = before.level.isByEar || backDb > TINY
+        level.isByEar = before.level.isByEar || wantedDb > TINY
+        level.isOnlyHere = before.level.isOnlyHere || isOnlyHere && wantedDb > TINY
         // Whoever turns down something quiet means what was loud before. But when it has been coming back for a while, they say
         // that this is enough.
         val isChosen = before.byDb > TINY || before.byDb < -TINY && level.quietFor >= LONG_QUIET_S
@@ -152,10 +176,8 @@ class Leveller {
         keysAreDone()
         val learntDb = min(byDb, missingDb)
         if (learntDb <= 0) return
-        // This is no way back to a number, whatever they have done just before.
-        rowDb = min(rowDb, -byDb)
-        // There, the voices were too quiet. From now on they are not.
-        knownNumbers.removeAll { it.level.missingDb < missingDb }
+        // There, the voices were too quiet. From now on they are not, and neither at any number below this one.
+        knownNumbers.removeAll { it.level.missingDb < missingDb || it.byDb > -TINY }
         level.missingDb -= learntDb
         level.earned += learntDb
         level.enough += learntDb
@@ -185,6 +207,7 @@ class Leveller {
     private fun forgetKeys() {
         level.enough = NO_LIMIT
         level.missingDb = 0.0
+        madeUp = null
         volumeReturned()
     }
 
@@ -194,6 +217,8 @@ class Leveller {
      */
     fun correct(byDb: Double, known: Double?) {
         val needless = max(0.0, byDb)
+        // What the volume makes up for will be said again.
+        level.earned = earnedElsewhere
         level.earned = max(min(level.earned, 0.0), min(level.earned + needless, known ?: 0.0))
         level.programme = max(min(level.programme, 0.0), minOf(level.programme + needless, level.brought, known ?: 0.0))
         forgetKeys()

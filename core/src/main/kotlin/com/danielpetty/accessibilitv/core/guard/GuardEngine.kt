@@ -38,7 +38,7 @@ class GuardEngine(
 
     private val gains = memory.gains.toMutableMap()
     private val setByEar = memory.setByEar.toMutableSet()
-    private val controller = GuardController(gains, setByEar, madeUpDb = ::madeUpDb)
+    private val controller = GuardController(gains, setByEar, UsualLoudness(memory.quietVoices), ::madeUp)
     private val watch = PathWatch()
     private var gainsSavedMs = 0L
 
@@ -297,6 +297,7 @@ class GuardEngine(
         gains -= app
         setByEar -= app
         turnedUpMs -= app
+        controller.forgetVoices(app)
         ads.forget(app)
         if (app == this.app) {
             settled = false
@@ -902,13 +903,13 @@ class GuardEngine(
             }
         }
         if (step != 0 && (last == null || last == 0)) controller.hold(heldAt(step))
-        val louderDb = volumeMoved(last, step)
         val asked = turnedDown
         // A TV does that all at once, and keys leave the steps in between.
         if (asked != null && isPutBack(asked, if (tv.soundbar) step else steps.first(), last, tv)) {
             // That was nobody's choice, and it would be the same next time.
             stubborn += tv.output
             turnedDown = null
+            volumeMoved(last, step)
             if (needlessDb < 0) needlessFadeDb = SLOW_FADE_DB
             // To such a soundbar it was one key press, whatever the number. One in the other direction takes that back, unless
             // somebody has done that already.
@@ -926,14 +927,16 @@ class GuardEngine(
         val before = keeper.lowered
         // Turning the TV up has to make it louder by as much. But with the old number, it has to sound as it did.
         if (before != null && step != 0 && step != before.to) holdSoftly(heldAt(if (isChosen && step != before.from) before.to else step))
+        val louderDb = volumeMoved(last, step)
         if (isChosen) {
             heldBefore = null
             val mostHeldDb = if (staysUp()) 0.0 else GuardController.MOST_HELD_DB
             // Keys pressed for sound that goes past the guard say nothing about its gain, and neither do those without protection.
             val isAboutGain = tv.playing && wasHeldDown && nowMs - listenedAtMs <= BY_EAR_MS
+            val earnedBefore = controller.earnedDb
             val missingBefore = controller.missingDb
             controller.volumeChosen(volumeInRoomDb(step) - volumeInRoomDb(last), louderDb, isAboutGain, mostHeldDb)
-            if (isAboutGain || controller.missingDb != missingBefore) isMadeUpAnew = true
+            if (isAboutGain || controller.earnedDb != earnedBefore || controller.missingDb != missingBefore) isMadeUpAnew = true
         }
         // What it is about may have been a short sound just before.
         if (isChosen && nowMs - heardAtMs <= BY_EAR_MS) {
@@ -1152,8 +1155,12 @@ class GuardEngine(
             return
         }
         val isPause = pausedSinceMs.let { it != null && nowMs - it >= PAUSE_MS }
-        if (isPause && pausedSinceMs != leftAloneSinceMs && hasSpoken(tv, nowMs)) returned = lowerByHeld()
+        // Whoever has turned the TV down for a phone call or an advertisement goes back to the number that they know.
+        if (isPause && !isSeen(nowMs) && pausedSinceMs != leftAloneSinceMs && !controller.isDownForNow && hasSpoken(tv, nowMs)) returned = lowerByHeld()
     }
+
+    /** Whoever has just pressed a key still sees the number. They would wonder where it goes, and may not be done with it. */
+    private fun isSeen(nowMs: Long) = nowMs - steppedMs < SEEN_MS
 
     /** Whether the volume cannot go back down by itself. To some soundbars, each change would be one key press, whatever the number. */
     private fun staysUp() = isSoundbar || output in keepsVolume
@@ -1209,7 +1216,9 @@ class GuardEngine(
             val idle = idleSinceMs?.let { nowMs - it >= IDLE_MS } == true
             // Below step 1 there is only silence.
             val hasRoom = if (canRefuse(tv)) step > 1 && !keeper.isLowered else step > 0
-            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && returned == null && hasRoom && hasSpoken(tv, nowMs) && volume.isCertain
+            // During the check nothing is held, and the next sound may come before it is over. What is known already can wait.
+            val canWait = controller.isDownForNow && controller.heldDb < 0 && isMeasured(tv.output)
+            val ready = effectWorks && meterWorks && !buildNeeded && soundCheck == null && returned == null && !isSeen(nowMs) && !canWait && hasRoom && hasSpoken(tv, nowMs) && volume.isCertain
             if (idle && ready && tv.output !in checkedOutputs && outputCheckTries < OUTPUT_CHECK_TRIES) startOutputCheck(step, tv, nowMs)
             return 0.0
         }
@@ -1314,7 +1323,10 @@ class GuardEngine(
     // ---- Memory
 
     private fun saveGains(nowMs: Long) {
-        if (nowMs - gainsSavedMs < SAVE_GAINS_MS) return
+        val isTime = nowMs - gainsSavedMs >= SAVE_GAINS_MS
+        // The next guard may start in the middle of a quiet film, and it must not be too loud then. Everything else can wait.
+        if (isTime || controller.quietVoices.db < memory.quietVoices.db) keep { it.copy(quietVoices = controller.quietVoices) }
+        if (!isTime) return
         gainsSavedMs = nowMs
         if (gains.any { (app, gain) -> abs(gain - (memory.gains[app] ?: 0.0)) >= 0.5 }) rememberGains()
     }
@@ -1340,18 +1352,19 @@ class GuardEngine(
      */
     private fun rememberMadeUp() {
         val app = app ?: return
-        if (!isMadeUpAnew) return controller.volumeMakesUpFor(madeUpDb(app))
+        if (!isMadeUpAnew) return controller.volumeMakesUpFor(madeUp(app))
         isMadeUpAnew = false
         val key = GuardMemory.checkKey(app, device)
-        val madeUp = HeldVolume(chosenStep, -controller.missingDb).takeIf { it.db < 0 }
+        val madeUp = if (controller.missingDb > 0 || controller.isOnlyHere) HeldVolume(chosenStep, -controller.missingDb, controller.earnedDb) else null
         if (madeUp == memory.madeUp[key]) return
         keep { it.copy(madeUp = if (madeUp == null) it.madeUp - key else it.madeUp + (key to madeUp), gains = gains.toMap(), setByEar = setByEar.toSet()) }
     }
 
-    /** How far the volume still makes up for the gain of [app]. Until the step is certain, it counts as the same as then. */
-    private fun madeUpDb(app: String): Double {
-        val note = memory.madeUp[GuardMemory.checkKey(app, device)] ?: return 0.0
-        return -if (volume.isCertain && volume.step != 0) note.at(chosenStep, ::volumeInRoomDb) else note.db
+    /** What the volume still makes up for in [app]. Until the step is certain, it counts as the same as then. */
+    private fun madeUp(app: String): MadeUp? {
+        val note = memory.madeUp[GuardMemory.checkKey(app, device)] ?: return null
+        val now = if (volume.isCertain && volume.step != 0) chosenStep else note.step
+        return MadeUp(note.gain, -note.at(now, ::volumeInRoomDb), isOnlyHere = staysUp())
     }
 
     /** The step that the person has chosen, also while the guard has turned the TV down. */
@@ -1445,6 +1458,9 @@ class GuardEngine(
 
         /** After this long without any sound, nobody hears it when the volume and the trim change places. */
         const val PAUSE_MS = 1_000L
+
+        /** Android shows the volume for about three seconds after a key press. */
+        const val SEEN_MS = 4_000L
 
         /** The rest of the app waits for up to this long before it tries again to reach the guard. */
         const val LATE_NOTE_MS = 600_000L
