@@ -25,7 +25,7 @@ Ten decibels more sound about twice as loud. This is how far sounds stand out ab
 | | Without the app | With it |
 | --- | --- | --- |
 | A sudden tone | 23 dB | 1 to 3 dB, its first moment 4 to 8 dB |
-| A sudden noise | 22 dB | 4 to 5 dB, its first moment 8 to 10 dB |
+| A sudden noise | 22 dB | 3 to 5 dB, its first moment 7 to 9 dB |
 | An advertisement that is 10 dB louder than the film | 10 dB | 4 dB for two seconds, then about 2 dB on average |
 | 2,000 recordings of everyday sounds ([ESC-50](https://github.com/karolpiczak/ESC-50)), loudest 0.4 seconds | 17 dB for half of them, 20 dB at most | 1 dB for half of them, 6 dB at most |
 | The sharpest hundredth of a second in the same recordings | 22 dB for half of them, 29 dB at most | 6 dB for half of them, 8 dB at most |
@@ -63,7 +63,7 @@ The script downloads the newest [release](https://github.com/dan-petty/accessibi
 
 ### Try a test version
 
-GitHub builds a test version from every change.
+GitHub builds a test version from every change and keeps it for 90 days.
 
 1. Open the list of [finished builds](https://github.com/dan-petty/accessibiliTV/actions/workflows/ci.yml?query=event%3Apush+is%3Asuccess), sign in to GitHub and choose the build at the top.
 2. Under "Artifacts", download `accessibilitv-debug` and unpack it. Move the file `app-debug.apk` from it into the folder in which `setup-tv.sh` is.
@@ -100,7 +100,8 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 - **The first instant of a sudden sound still stands out a little.** The app cannot measure how loud it is in your room, and it is no hearing protection.
 - **In a film with quiet voices, loud sounds stand out more at first.** When you turn the TV up for the voices, the loud sounds come up as well. The app needs a few seconds to notice if you do that during the film. Otherwise it takes some minutes, and ten or more in a film that is loud most of the time. Then it holds loud sounds down by up to 6 dB more, but only by about 2 or 3 in a film that is loud most of the time. If that is not enough, raise "Extra care" on the page "Protection".
 - **After such a film, turn the TV back down.** What you watch next starts out up to 6 dB quieter, so it may sound right at first. In another app, it is as loud as the TV is set once people have talked for a minute or two. In the same app, that takes about three minutes where people talk most of the time, and a quarter of an hour or more in a film with long scenes without talk.
-- **The volume can go down by itself in a pause, and still sound the same.** When a quieter video follows a loud one, it starts out too quiet. If you turn the TV up then, only the quieter one gets louder, and later loud videos stay as loud as they were. In the next pause, the app puts the volume back to about the number that it had before. With soundbars, the number stays.
+- **The volume can go down by itself in a pause, and still sound the same.** When a quieter video follows a loud one, it starts out too quiet. If you turn the TV up then, only the quieter one gets louder, and later loud videos stay as loud as they were. In the next pause, the app puts the volume back to about the number that it had before. That only goes for as much as the app had turned the loud one down, and for 12 dB at most. If you turn the TV up further, for example because the voices are very quiet, later loud videos get louder as well. Then turn the TV back down after the quieter one.
+- **On a soundbar, the next loud video can be louder once.** The app cannot put the number of a soundbar back, nor that of a few TVs. So if you turn the volume up there for a quieter video, the next loud one gets louder as well. Turn it back down then, and from there on both are as loud as you want them.
 - **Some sound goes past it.** Surround sound does, and so do some films in Netflix, the TV's own channels and anything on another HDMI input. The app notices most surround sound and such films, and then turns the TV itself down. With the TV's own channels and other HDMI inputs it often notices nothing. Then nothing is held down, and nothing warns you.
 - **Surround sound has to stay off.** While subtitles are on, or a computer in your home says what loud sounds were, films with Dolby or DTS sound may otherwise not start at all.
 - **Some TVs end the protection in standby, after a restart or after an update.** Some apps that clean up do that as well, and so does "Force stop" in the settings of the TV. The app keeps looking whether the protection still runs. If you used the set-up script, it usually brings it back within a minute or two, sometimes only after a quarter of an hour. With Android 10, that may take another restart of the TV. Without the script, it often cannot. Then it turns the TV down a little, and a short message on the screen says that the protection has stopped. Android 13 and later only show that if you have allowed notifications, so also look into the app when the TV is quieter than usual. And whenever the TV has started, the protection needs a few seconds until it works.
@@ -111,7 +112,7 @@ Uninstall it on the TV under Settings > Apps, like any other app. What the scrip
 - **It cannot turn every soundbar down.** It tries to when sound goes past it. But when the remote control changes the volume of the soundbar directly, many soundbars take no orders from an app. The app asks once, and says so if it cannot tell whether that helped.
 - **New wireless headphones can start out too quiet.** The app first has to find out who sets their volume, the TV or the headphones themselves. That usually takes seconds. If you have turned the TV up by then, its volume may once go down to a lower number, and sounds the same.
 - **A few wireless headphones set their volume themselves one day and leave it to the TV the next.** The first time that happens, a film that starts right after they have connected is not protected until nothing has played for about 20 seconds. Once the app knows them, it holds everything down until it is sure, so they can start out too quiet each time. If you used the set-up script, it is usually sure within two seconds.
-- **It has no sure sign for advertisements.** YouTube and Prime Video usually give them away, Netflix, Pluto TV and Tubi do not. There, advertisements are held down like everything else.
+- **It has no sure sign for advertisements.** Prime Video gives them away on most TVs, YouTube only on some. Netflix, Pluto TV and Tubi do not. Without such a sign, advertisements are held down like everything else.
 - **Many paid streaming apps keep their sound to themselves.** Android hands out silence then, and there are no subtitles. The app says so. The protection still works.
 - **After the TV restarts, subtitles and the names of loud sounds may need your permission again.** The set-up script takes care of this on most TVs.
 

@@ -63,7 +63,9 @@ private val PARTS = listOf(
             "After such a film, turn the TV back down, even if what comes next sounds right at first.",
     "The volume can go down by itself in a pause" to
         "When a quieter video follows a loud one, it starts out too quiet. If you turn the TV up then, only the quieter one gets louder, and later loud videos stay as loud as they were. " +
-            "In the next pause, the app puts the volume back to about the number that it had before, and everything sounds the same. With soundbars, the number stays.",
+            "In the next pause, the app puts the volume back to about the number that it had before, and everything sounds the same. " +
+            "That only goes for as much as the app had turned the loud one down. If you turn the TV up further, later loud videos get louder as well, so turn it back down after the quieter one. " +
+            "With a soundbar, and on a few TVs, the app cannot put the number back. There, the next loud video is louder once, until you turn it down.",
     "Some sound goes past it" to
         "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
             "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
