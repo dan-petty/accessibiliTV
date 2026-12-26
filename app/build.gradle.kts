@@ -22,17 +22,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
-    // Android only updates an app when the new version has the same signature. See scripts/make-release-key.sh.
-    val releaseKey = providers.environmentVariable("RELEASE_KEY_FILE").orNull
-    if (releaseKey != null) signingConfigs.create("release") {
-        storeFile = file(releaseKey)
-        storePassword = providers.environmentVariable("RELEASE_KEY_PASSWORD").orNull
-        keyAlias = "accessibilitv"
-        keyPassword = storePassword
-    }
-
+    // A release is signed in .github/workflows/release.yml.
     buildTypes {
-        release { signingConfig = signingConfigs.findByName("release") }
         debug {
             // Can be installed next to a release.
             applicationIdSuffix = ".debug"
