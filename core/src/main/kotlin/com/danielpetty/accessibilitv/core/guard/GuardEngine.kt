@@ -169,8 +169,9 @@ class GuardEngine(
     /** What the guard has turned the volume down to last. */
     private var turnedDown: TurnedDown? = null
 
-    /** Outputs on which that does not work, because the soundbar puts its own number back. */
+    /** Outputs on which that does not work, because the soundbar puts its own number back, and those that had another chance after that. */
     private val stubborn = mutableSetOf<String>()
+    private val triedAgain = mutableSetOf<String>()
 
     /** Outputs on which the checks do without any change of the volume, because another number came back once. */
     private val leftAlone = mutableSetOf<String>()
@@ -492,8 +493,9 @@ class GuardEngine(
             isSoundbar = tv.soundbar
         }
         if (tv.awake && (isNew || !wasAwake)) doubt(tv, nowMs)
-        // Somebody who was quick with the volume keys looks the same as a TV that goes its own way. Another evening will tell.
-        if (tv.awake && !wasAwake) stubborn.clear()
+        // Somebody who was quick with the volume keys looks the same as a soundbar that goes its own way. Another evening will
+        // tell. But some soundbars are a notch quieter after each try, so there is only one.
+        if (tv.awake && !wasAwake) stubborn.removeAll(triedAgain::add)
         wasAwake = tv.awake
         if (tv.app != app) {
             app = tv.app

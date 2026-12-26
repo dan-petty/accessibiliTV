@@ -192,6 +192,28 @@ class SoundbarTest {
         assertTrue(isLoweredFor("series"), "the next evening")
     }
 
+    /** A finer scale than that of the TV: it moves, and Android still shows the same number. */
+    @Test
+    fun `evening after evening, a soundbar loses two notches at most to apps that go past the protection`() {
+        val tv = tv(Soundbar.SHOWS_ITS_NUMBER)
+        tv.run(40.0)
+        val asked = List(6) {
+            val before = tv.timesSet
+            tv.bypasses = true
+            tv.app = "film"
+            tv.soundDb = speechDb
+            tv.run(60.0)
+            tv.soundDb = null
+            tv.app = "home"
+            tv.run(20.0)
+            tv.awake = false
+            tv.run(60.0)
+            tv.awake = true
+            tv.timesSet > before
+        }
+        assertEquals(listOf(true, true, false, false, false, false), asked)
+    }
+
     /** Keys pressed while the soundbar answers the guard look a lot like that answer. */
     @Test
     fun `a soundbar never ends up louder than the last key says, however quick somebody is`() {
