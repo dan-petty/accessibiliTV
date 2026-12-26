@@ -294,11 +294,12 @@ class GuardEngine(
     /**
      * The volume was turned down on these outputs while the guard was gone, see [turnDownWithoutGuard]. Somebody may have
      * pressed a key just before that, so this counts for more than what the guard has noted itself. Call it soon after the
-     * start. By then the guard may have changed the volume as well, and it may hear the same thing twice.
+     * start. By then the guard may have changed the volume as well, and it may hear the same thing twice. When all of this
+     * is newer than whatever any guard has noted ([isNewest]), nothing else counts.
      */
-    fun takeOver(lowered: Map<String, LoweredVolume>) {
+    fun takeOver(lowered: Map<String, LoweredVolume>, isNewest: Boolean = false) {
         val news = lowered.filter { (output, note) -> note != notedBefore[output] && output !in chosenSinceStart }.mapValues { (output, note) ->
-            val own = memory.loweredVolumes[output]
+            val own = memory.loweredVolumes[output].takeUnless { isNewest }
             val isNewer = own != null && own != notedBefore[output]
             when {
                 own == null -> note

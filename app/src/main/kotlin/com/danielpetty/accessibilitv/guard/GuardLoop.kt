@@ -123,7 +123,8 @@ class GuardLoop(
     fun start() {
         handler.post {
             // The rest of the app may start later than the guard. By then the guard would have gone by its own, older note.
-            engine.takeOver(files.keeperNote.read().turnedDown)
+            val note = files.keeperNote.read()
+            engine.takeOver(note.turnedDown, isNewest = note.guardVersion == files.guardMemory.stamp)
             players.start()
             audio.registerAudioDeviceCallback(deviceCallback, handler)
             startLearning()
