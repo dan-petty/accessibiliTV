@@ -1,6 +1,6 @@
 [versions]
 activity = "1.13.1"
-agp = "9.4.1"
+agp = "9.5.3"
 anthropic = "3.27.0"
 compose-bom = "2026.12.00"
 coroutines = "1.11.0"
