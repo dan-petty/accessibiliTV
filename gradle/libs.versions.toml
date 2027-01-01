@@ -13,7 +13,7 @@ tv-material = "1.1.0"
 vosk = "0.3.75"
 # Later versions of the model are empty.
 vosk-model = "0.3.45"
-zxing = "3.5.4"
+zxing = "3.6.0"
 
 [libraries]
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
