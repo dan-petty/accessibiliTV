@@ -1,0 +1,6 @@
+{
+  "name": "accessibiliTV",
+  "build": {
+    "dockerfile": "Dockerfile"
+  }
+}
