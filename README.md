@@ -179,7 +179,7 @@ With the Android SDK, this also tests the app and draws a picture of each screen
 
 GitHub does both for every change. Its job "Try it on a virtual TV" installs the app on virtual TVs with different versions of Android, plays speech and loud sounds there, and measures what comes out of Android's mixer with and without the protection.
 
-The dev container has JDK 25, `adb` and shellcheck. Open the folder in it, for example with Docker and VS Code. The build of the dev container accepts Google's [license of the Android SDK](https://developer.android.com/studio/terms) for you, and Gradle then gets the parts of the SDK that it needs. Google makes the Linux version of these tools only for x86-64 processors. The virtual TV does not run in the dev container.
+The dev container has JDK 25, `adb` and shellcheck. Open the folder in it, for example with Docker and VS Code. The build of the dev container accepts Google's [license of the Android SDK](https://developer.android.com/studio/terms) for you, and Gradle then gets the parts of the SDK that it needs. Google makes the Linux version of these tools only for x86-64 processors, so the dev container builds only on a computer with such a processor. The virtual TV does not run in the dev container.
 
 ## Make a release
 

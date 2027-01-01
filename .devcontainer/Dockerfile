@@ -8,8 +8,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # The install of platform-tools (adb) accepts the license of the Android SDK and writes that into the SDK.
-# Gradle needs this to get the other parts.
-ENV ANDROID_HOME=/opt/android-sdk
+# Gradle needs this to get the other parts. The SDK is below the home folder, because the dev container gives
+# only this folder to the user when the UID on the computer is not 1000.
+ENV ANDROID_HOME=/home/vscode/Android/Sdk
 ENV PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 RUN curl --fail --silent --show-error --location --output /tmp/tools.zip \
         https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
@@ -19,5 +20,5 @@ RUN curl --fail --silent --show-error --location --output /tmp/tools.zip \
     && mv /tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" \
     && android --no-metrics sdk install platform-tools \
     && test -s "$ANDROID_HOME/licenses/android-sdk-license" \
-    && chown -R vscode:vscode "$ANDROID_HOME" \
+    && chown -R vscode:vscode /home/vscode/Android \
     && rm -rf /tmp/tools.zip /root/.android /root/.cache
