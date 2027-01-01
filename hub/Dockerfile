@@ -1,6 +1,6 @@
 # NVIDIA publishes NeMo-Speech.cpp only as archives. This puts release 0.4.0 into an image.
 
-FROM python:3.13.18-slim-trixie AS downloads
+FROM python:3.13.18-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS downloads
 RUN apt-get update && apt-get install --yes --no-install-recommends curl
 WORKDIR /downloads
 
@@ -35,7 +35,7 @@ RUN nemo=https://raw.githubusercontent.com/NVIDIA/NeMo-Speech.cpp/0ebf18b708e45a
     && python -c "from pathlib import Path; import vad; vad.convert(Path('silero.gguf'), whisper_ggml=Path('silero.bin'))" \
     && echo "7adbffd75f1de85b20a03c1c8960f2c43d8129995f0581b1c1804d50e39cb661  silero.gguf" | sha256sum --check
 
-FROM debian:trixie-20261218-slim
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # The program calls curl to download its model.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
