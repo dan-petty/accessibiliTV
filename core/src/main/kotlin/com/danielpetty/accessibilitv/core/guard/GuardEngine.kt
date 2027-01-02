@@ -124,9 +124,6 @@ class GuardEngine(
     /** To which step the TV was turned down before the person wanted it another way. Null when it was the TV. */
     private var settledFrom: Int? = null
 
-    /** How far down the TV may go. At step 1, the key "mute" looks like "volume down", and many mute the advertisements of a channel. */
-    private var lowestStep = 1
-
     /** Apps in which the person has turned the TV back up, and when. That is their wish for today, and not for ever. */
     private val turnedUpMs = mutableMapOf<String?, Long>()
 
@@ -1223,11 +1220,11 @@ class GuardEngine(
             if (!tv.isInput || !keeper.isLowered) loweredFor = tv.app
             val now = volume.step
             val before = keeper.lowered
-            // To some soundbars, each new number is one key press, whatever it says. So a film after an input goes no further down,
-            // and those that are at step 1 for a film do not come back up for an input.
-            if (tv.isInput && !(tv.soundbar && now == 1)) lowestStep = 2 else if (before == null) lowestStep = 1
+            // At step 1, the key "mute" looks like "volume down", and many mute the advertisements of a channel. But to some
+            // soundbars, each new number is one key press. So those stay where they are when a film follows, or the other way round.
+            val lowest = before?.to?.takeIf { tv.soundbar && it <= 2 } ?: if (tv.isInput) 2 else 1
             // Nothing of this sound is held either.
-            val lower = keeper.lower(now, protection.lowerUnprotectedDb - controller.heldDb, ::volumeInRoomDb, lowestStep)
+            val lower = keeper.lower(now, protection.lowerUnprotectedDb - controller.heldDb, ::volumeInRoomDb, lowest)
             if (lower != null) {
                 // The note comes first, in case this guard dies in the middle of it.
                 rememberLowered()

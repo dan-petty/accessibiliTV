@@ -618,7 +618,7 @@ class InputTest {
     /** To many of them, each new number is one key press, whatever it says. So for each one down there has to be one up. */
     @Test
     fun `a soundbar ends up where it was, also when films that go past the guard and inputs take turns`() {
-        for (soundbar in Soundbar.entries) for (chosenStep in 1..8) for (filmOf in listOf("tv", "film")) for (isInputFirst in listOf(true, false)) {
+        for (soundbar in Soundbar.entries) for (chosenStep in 1..8) for (filmOf in listOf("tv", "film")) for (isInputFirst in listOf(true, false)) for (restarts in listOf(false, true)) {
             val tv = tv(chosenStep = chosenStep) { this.soundbar = soundbar }
             tv.open("home", db = null)
             tv.run(20.0)
@@ -630,10 +630,11 @@ class InputTest {
                     tv.bypasses = true
                 }
                 tv.run(20.0)
+                if (restarts) tv.restartGuard()
             }
             tv.open("home", db = null)
             tv.run(10.0)
-            assertEquals(chosenStep, tv.soundbarStep, "$soundbar, film of $filmOf, input first: $isInputFirst")
+            assertEquals(chosenStep, tv.soundbarStep, "$soundbar, film of $filmOf, input first: $isInputFirst, restarts: $restarts")
         }
     }
 
