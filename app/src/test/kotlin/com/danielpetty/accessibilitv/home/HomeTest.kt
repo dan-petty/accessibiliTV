@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.security.Security
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -27,6 +28,7 @@ class HomeTest {
 
     @Test
     fun `a TV without a safe place keeps no key, but can still forget everything`() = runBlocking {
+        Security.removeProvider("AndroidKeyStore")
         val file = File(context.filesDir, "keys")
         file.writeText("from another key store")
         assertFalse(home.changeKeys { it.with(claude = "sk-ant-key") })
