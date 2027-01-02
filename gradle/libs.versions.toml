@@ -12,7 +12,7 @@ serialization = "1.13.0"
 tv-material = "1.1.0"
 vosk = "0.3.75"
 # Later versions of the model are empty.
-vosk-model = "0.3.45"
+vosk-model = "0.3.75"
 zxing = "3.6.0"
 
 [libraries]
