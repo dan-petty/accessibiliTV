@@ -226,7 +226,7 @@ class GuardEngine(
 
     /** Until then, the meter may show something that is no media, and since when that has been so. */
     private var othersUntilMs = 0L
-    private var othersSinceMs: Long? = null
+    private var othersSinceMs = 0L
 
     // Loud moments.
     private val spikes = SpikeDetector()
@@ -487,7 +487,7 @@ class GuardEngine(
      * silence says nothing about the sound of an app.
      */
     private fun withInput(tv: TvState, nowMs: Long): TvState {
-        inputSinceMs = if (tv.isInput && !tv.playing && tv.awake) inputSinceMs ?: nowMs else null
+        inputSinceMs = if (tv.isInput && tv.awake) inputSinceMs ?: nowMs else null
         val hasPlayed = inputPlays
         inputPlays = inputSinceMs.let { it != null && nowMs - it >= INPUT_MS }
         return tv.copy(playing = inputPlays || tv.playing && !hasPlayed)
@@ -718,10 +718,8 @@ class GuardEngine(
      * The meter may hear something that is no media, such as a voice that reads out the screen or an alarm. Some apps have a
      * player for their beeps that goes on in silence. So what has gone on for very long beside one is not that.
      */
-    private fun hearsOthers(tv: TvState, nowMs: Long): Boolean {
-        val since = othersSinceMs ?: return false
-        return nowMs < othersUntilMs && (!tv.others || nowMs - since < LONGEST_VOICE_MS)
-    }
+    private fun hearsOthers(tv: TvState, nowMs: Long) =
+        nowMs < othersUntilMs && (!tv.others || nowMs - othersSinceMs < LONGEST_VOICE_MS)
 
     // ---- The way that sound takes
 
