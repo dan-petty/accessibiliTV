@@ -769,7 +769,7 @@ class GuardEngine(
     private fun looksForSound(path: SoundPath?, tv: TvState, nowMs: Long): Boolean {
         nothingSinceMs = if (level == PathWatch.ZERO_DB && tv.playing && effectWorks) nothingSinceMs ?: nowMs else null
         if (!tv.playing || !effectWorks || path == SoundPath.GUARDED || path == SoundPath.PAST) return false
-        val key = GuardMemory.checkKey(tv.app, tv.output)
+        val key = GuardMemory.checkKey(tv.app, tv.output, tv.isInput)
         val missing = nothingSinceMs.let { it != null && nowMs - it >= SUSPICIOUS_MS } && (lookedFor != key || nowMs - lookedAtMs >= LOOK_AGAIN_MS)
         val moved = path == SoundPath.OTHER_MIXER && movedFor.add(key)
         if (!missing && !moved) return false

@@ -616,6 +616,21 @@ class InputTest {
     }
 
     /** To many of them, each new number is one key press, whatever it says. So for each one down there has to be one up. */
+    /** The guard has looked for the sound of the input in vain, and only does so once a minute. That must not hold for the film. */
+    @Test
+    fun `a film of the app that has just shown an input is found as soon as any other`() {
+        for (filmOf in listOf("tv", "film")) for (reports in listOf(true, false)) {
+            val tv = tv()
+            tv.reports = reports
+            tv.showInput()
+            tv.run(70.0)
+            tv.open(filmOf)
+            tv.mixer = 1
+            tv.run(3.0)
+            assertEquals(Coverage.PROTECTED, tv.status.coverage, "film of $filmOf, with reports: $reports")
+        }
+    }
+
     @Test
     fun `a soundbar ends up where it was, also when films that go past the guard and inputs take turns`() {
         for (soundbar in Soundbar.entries) for (chosenStep in 1..8) for (filmOf in listOf("tv", "film")) for (isInputFirst in listOf(true, false)) for (restarts in listOf(false, true)) {
