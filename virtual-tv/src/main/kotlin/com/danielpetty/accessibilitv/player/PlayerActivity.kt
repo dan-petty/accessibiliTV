@@ -1,6 +1,7 @@
 package com.danielpetty.accessibilitv.player
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -9,6 +10,8 @@ import android.media.AudioTrack
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.media.tv.TvContract
+import android.media.tv.TvView
 import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
@@ -36,10 +39,13 @@ import kotlin.random.Random
  * for the shortcut that games use, which leads past all sound effects. With "--ez surround true" it has six channels, and
  * everything comes from the one in the middle, like the voices in films. With "--ei awake 60" the processor does not sleep
  * for the next 60 seconds, even when the screen is off.
+ *
+ * With "--ez channel true" instead of all that, it shows a channel until something else is on the screen.
  */
 class PlayerActivity : Activity() {
     private val session by lazy { MediaSession(this, "player").apply { isActive = true } }
     private val screen by lazy { TextView(this) }
+    private val channel by lazy { TvView(this) }
     private var player: Thread? = null
 
     override fun onCreate(state: Bundle?) {
@@ -47,13 +53,17 @@ class PlayerActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         screen.textSize = 40f
         screen.gravity = Gravity.CENTER
-        setContentView(screen)
         play(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         play(intent)
+    }
+
+    override fun onStop() {
+        channel.reset()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -69,6 +79,12 @@ class PlayerActivity : Activity() {
 
     private fun play(intent: Intent) {
         stop()
+        channel.reset()
+        if (intent.getBooleanExtra("channel", false)) {
+            setContentView(channel)
+            return channel.tune(TvContract.buildInputId(ComponentName(this, ChannelService::class.java)), TvContract.buildChannelUri(1))
+        }
+        setContentView(screen)
         intent.getIntExtra("awake", 0).takeIf { it > 0 }?.let {
             getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "player:awake").acquire(it * 1_000L)
         }

@@ -457,6 +457,29 @@ def questions():
     check(jump < 0.5, "reading the report leaves no mark in the sound")
 
 
+def open_inputs():
+    """The channels and HDMI inputs that are open, as the guard has last heard it from Android."""
+    said = re.search(r"Open inputs: (.*)", tv(f"dumpsys activity service {GUARD}"))
+    return said[1] if said else ""
+
+
+def channel():
+    """
+    No app plays the sound of the TV's own channels and HDMI inputs, so the guard has to ask Android which of them are open. This
+    TV has none. But Android says the same about the channels that apps bring along. Those go through the guard like all else.
+    """
+    before = volume()[0]
+    tv(f"am start -n {PLAYER}/.PlayerActivity --ez channel true")
+    mine = f"[OpenInput(id={PLAYER}/.ChannelService, app={PLAYER})]"
+    check_within(20, lambda: open_inputs() == mine, "the guard knows which channel is open, and in which app")
+    time.sleep(8)
+    picture("channel")
+    check("isInput=false" in tv(f"dumpsys activity service {GUARD}") and volume()[0] == before, "the guard does not take it for one of the TV itself")
+    press("HOME")
+    check_within(20, lambda: open_inputs() == "[]", "the guard knows that nobody watches it any more")
+    say(f"  open inputs: {open_inputs()}")
+
+
 def with_protection(plain):
     before = processor_time(guard())
     began = time.monotonic()
@@ -967,6 +990,7 @@ def by_itself(app, highest):
     if held:
         trial("Surround sound", surround_sound, held["tone"])
     trial("Questions to Android", questions)
+    trial("A channel", channel)
     trial("Advertisement", advertisement)
     trial("A sound that comes again", comes_again)
     trial("An accident", guard_dies)
