@@ -4,6 +4,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -102,7 +103,7 @@ class VolumeKeeperTest {
     }
 
     @Test
-    fun `whatever happens, it never sets a step above the person's last choice`() {
+    fun `whatever happens, it never sets a step above the person's last choice, nor the one that is set already`() {
         val random = Random(5)
         repeat(500) {
             var choice = random.nextInt(0, 31)
@@ -112,7 +113,7 @@ class VolumeKeeperTest {
             var volume = note?.to ?: choice
             repeat(200) {
                 val asked = when (random.nextInt(3)) {
-                    0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep, lowest = random.nextInt(1, 3))
+                    0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep, lowest = random.nextInt(1, 3)).also { assertNotEquals(volume, it) }
                     1 -> keeper.goBackTo(volume)?.also { keeper.forget() }
                     else -> {
                         // Android only reports a change when the step really is another one, and 0 can also mean "mute".

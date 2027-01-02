@@ -271,6 +271,11 @@ class InputTest {
         silent.run(20.0)
         assertEquals(Coverage.PROTECTED, silent.status.coverage)
         assertEquals(15, silent.step)
+        // That says nothing about how long the next one may be silent.
+        silent.inputName = "HDMI 2"
+        silent.bypasses = true
+        silent.run(7.0)
+        assertEquals(12 to Coverage.BYPASSED, silent.step to silent.status.coverage)
     }
 
     @Test
