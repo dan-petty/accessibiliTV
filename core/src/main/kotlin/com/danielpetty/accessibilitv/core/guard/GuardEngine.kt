@@ -57,7 +57,7 @@ class GuardEngine(
     /** Since when a channel or an HDMI input of the TV itself is shown, and whether that counts as playing by now. */
     private var inputSinceMs: Long? = null
     private var inputPlays = false
-    private var wasInput = false
+    private var input: String? = null
 
     /** For how many steps something was heard here that may be its own sound, see [comesThrough]. */
     private var inputSteps = 0
@@ -567,8 +567,8 @@ class GuardEngine(
         }
         if (tv.awake) awakeMs = nowMs
         wasAwake = tv.awake
-        // What comes through to headphones may go past the guard to the speakers, and so may the input of another app.
-        if (isNew || tv.app != app || !tv.isInput) inputSteps = 0
+        // What comes through to headphones may go past the guard to the speakers, and so may another input.
+        if (isNew || tv.input != input) inputSteps = 0
         if (tv.app != app) {
             app = tv.app
             appSinceMs = nowMs
@@ -578,8 +578,8 @@ class GuardEngine(
             watch.startOver()
         }
         // An app can play channels from the internet itself, and show others that it never gets hold of.
-        if (tv.isInput != wasInput) watch.startOver()
-        wasInput = tv.isInput
+        if (tv.isInput != (input != null)) watch.startOver() else if (tv.input != input) watch.newSound()
+        input = tv.input
         if (tv.playing) {
             // What the player before this one has said about its sound is over with it.
             if (wasTunnelled && !tv.tunnelled) watch.startOver()

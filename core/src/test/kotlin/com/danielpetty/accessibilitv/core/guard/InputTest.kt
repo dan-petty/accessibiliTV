@@ -287,18 +287,19 @@ class InputTest {
     /** Headphones get the sound of channels and inputs through the mixer on many TVs whose own speakers do not. */
     @Test
     fun `an input is noticed as soon after headphones, and after an input that came through`() {
-        for (byHeadphones in listOf(true, false)) for (throughS in listOf(5.0, 60.0)) {
+        for (after in listOf("headphones", "another app", "the same app")) for (throughS in listOf(5.0, 60.0)) {
             val tv = tv(GuardMemory(outputs = listOf("HDMI", "Bluetooth").associateWith { OutputTraits(heard = true) })) { open("home", db = null) }
-            if (byHeadphones) tv.output = "Bluetooth"
+            if (after == "headphones") tv.output = "Bluetooth"
             tv.run(10.0)
             tv.showInput(bridged = true)
             tv.run(throughS)
             assertEquals(Coverage.PROTECTED, tv.status.coverage)
             tv.output = "HDMI"
             tv.bypasses = true
-            if (!byHeadphones) tv.app = "another part of the TV"
+            if (after == "another app") tv.app = "another part of the TV"
+            if (after != "headphones") tv.inputName = "HDMI 2"
             tv.run(7.0)
-            assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "headphones: $byHeadphones, $throughS s")
+            assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "after $after, $throughS s")
         }
     }
 

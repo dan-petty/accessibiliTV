@@ -212,7 +212,7 @@ class GuardLoop(
             playing = players.isPlaying || isMusic && input == null,
             tunnelled = players.isTunnelled,
             app = input?.app ?: sessions.playing.let { apps -> appInFront?.takeIf { it in apps } ?: apps.firstOrNull() ?: appInFront },
-            isInput = input != null,
+            input = input?.id,
             output = output.name,
             device = output.device,
             speech = nowMs - speechMs < SPEECH_LASTS_MS,

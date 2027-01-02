@@ -87,6 +87,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
 
     /** The TV shows a channel or an HDMI input of its own. No app plays that. On most TVs, its sound also [bypasses] everything. */
     var isInput = false
+    var inputName = "HDMI 1"
     var tunnelled = false
 
     /** The subtitles have shown a line in the last few seconds. */
@@ -492,7 +493,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             showNumber(nowMs)
             each()
             val tv = TvState(
-                soundDb != null && !isInput, tunnelled || wantsTunnel, app, isInput, name, name.removeSuffix(SURROUND),
+                soundDb != null && !isInput, tunnelled || wantsTunnel, app, inputName.takeIf { isInput }, name, name.removeSuffix(SURROUND),
                 speech = speech, awake = awake, others = otherDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
             )
             try {

@@ -115,10 +115,10 @@ data class TvState(
     /** Package name of the app that is playing or, when that is unknown, of the one in front. */
     val app: String? = null,
     /**
-     * A channel or an HDMI input of the TV itself is shown, and [app] is only the one that shows it. No app plays its sound, so
-     * [playing] does not say that there is any.
+     * The name of a channel or an HDMI input of the TV itself that is shown, and [app] is only the one that shows it. No app plays
+     * its sound, so [playing] does not say that there is any.
      */
-    val isInput: Boolean = false,
+    val input: String? = null,
     /** Where the sound goes: kind and name of the output, and how it treats surround sound. */
     val output: String = "",
     /** The same without the surround sound. Android keeps a volume for each of these. */
@@ -137,4 +137,6 @@ data class TvState(
      * for a key press, or for nothing at all, and put their own number back a moment later.
      */
     val soundbar: Boolean = false,
-)
+) {
+    val isInput get() = input != null
+}
