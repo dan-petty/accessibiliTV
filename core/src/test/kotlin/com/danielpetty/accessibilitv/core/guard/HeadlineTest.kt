@@ -50,6 +50,36 @@ class HeadlineTest {
     }
 
     @Test
+    fun `a channel or an HDMI input is not called by the name of a part of the TV`() {
+        val app = { name: String? -> "com.example.$name" }
+        assertEquals("com.example.film", playing.source(app))
+        assertEquals("com.example.null", (null as GuardStatus?).source(app))
+        val input = playing.copy(isInput = true, isLoweringDoubtful = true)
+        assertEquals("A channel or HDMI input on HDMI ARC.", headline(input, switchedOn = true, app = input.source(app)).detail, "a few TVs send them through the guard")
+
+        val past = input.copy(coverage = Coverage.BYPASSED)
+        for (status in listOf(past, past.copy(volumeLowered = true))) {
+            val headline = headline(status, switchedOn = true, app = status.source(app))
+            assertEquals(Mood.CARE, headline.mood)
+            assertContains(headline.title, "Channels and HDMI inputs go past the protection")
+            assertContains(headline.detail, "automatic volume")
+            for (text in listOf(headline.detail, status.warning(status.source(app)))) {
+                assertContains(text, "channels and HDMI inputs")
+                assertFalse("com.example" in text)
+                assertEquals(status.volumeLowered, "was asked to turn down, but it may not do that" in text)
+            }
+        }
+        assertContains(past.warning(past.source(app)), "Sudden loud sounds are not held down.")
+
+        // Whoever looks at the page has just left the input.
+        val quiet = GuardStatus(coverage = Coverage.READY, app = "home", output = "HDMI ARC")
+        fun trouble(last: GuardStatus, memory: GuardMemory = GuardMemory()) = troubleWithProtection(quiet, last, memory, switchedOn = true, last.source(app))
+        assertContains(trouble(past).orEmpty(), "Channels and HDMI inputs go past the protection.")
+        assertNull(trouble(input, GuardMemory(paths = mapOf("film@HDMI ARC" to false))), "that was about what the same app plays from the internet")
+        assertContains(past.copy(coverage = Coverage.NOT_WORKING).warning(past.source(app)), "not working right now")
+    }
+
+    @Test
     fun `a change that the guard does not know about yet comes before any good news`() {
         for (status in listOf(playing, playing.copy(enabled = false), playing.copy(coverage = Coverage.BYPASSED))) {
             val headline = headline(status, switchedOn = true, app = "Films", isSaved = false)

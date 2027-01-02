@@ -71,6 +71,17 @@ class VolumeKeeperTest {
     }
 
     @Test
+    fun `where people mute the TV often, it stops above the step that could be meant as well`() {
+        for (step in 3..6) {
+            val keeper = VolumeKeeper()
+            assertEquals(maxOf(2, step - 3), keeper.lower(step, byDb = 6.0, twoPerStep, lowest = 2))
+            assertFalse(keeper.changedByPerson(0))
+            assertEquals(step, keeper.goBackTo(maxOf(2, step - 3)))
+        }
+        for (step in 0..2) assertNull(VolumeKeeper().lower(step, byDb = 6.0, twoPerStep, lowest = 2), "$step")
+    }
+
+    @Test
     fun `asking twice does not lower twice`() {
         val keeper = VolumeKeeper()
         assertEquals(12, keeper.lower(15, byDb = 6.0, twoPerStep))

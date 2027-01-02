@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 class CaptionStatusTest {
     private val on = Subtitles(enabled = true)
     private val listening = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING)
-    private fun headline(status: CaptionStatus, subtitles: Subtitles = on, guardRuns: Boolean = true) = captionHeadline(status, subtitles, guardRuns) { "Films" }
+    private fun headline(status: CaptionStatus, subtitles: Subtitles = on, guardRuns: Boolean = true) = captionHeadline(status, subtitles, guardRuns)
 
     @Test
     fun `good news only comes when somebody listens and the words can be seen`() {
@@ -21,13 +21,13 @@ class CaptionStatusTest {
             assertEquals(runs && guard && speech == SpeechState.LISTENING, headline(status, guardRuns = guard).mood == Mood.GOOD, "$status, guard $guard")
             assertEquals(Mood.OFF, headline(status, Subtitles()).mood)
         }
-        assertEquals(Mood.CARE, headline(listening.copy(blockedApp = "films")).mood)
+        assertEquals(Mood.CARE, headline(listening.copy(blocked = "Films")).mood)
         assertEquals(Mood.CARE, headline(listening.copy(homeTrouble = SpeechState.NOT_REACHABLE)).mood)
     }
 
     @Test
     fun `it says what is in the way`() {
-        assertContains(headline(listening.copy(blockedApp = "films")).title, "Films keeps its sound to itself")
+        assertContains(headline(listening.copy(blocked = "Films")).title, "Films keeps its sound to itself")
         assertContains(headline(listening.copy(homeTrouble = SpeechState.KEY_REFUSED)).detail, "did not accept the password")
         assertContains(headline(CaptionStatus()).title, "permission")
         assertContains(headline(CaptionStatus(wasRefused = true), Subtitles()).title, "did not allow")

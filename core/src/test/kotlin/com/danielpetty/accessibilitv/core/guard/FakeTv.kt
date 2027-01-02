@@ -84,6 +84,9 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** Level of the app's sound at full volume. Null when nothing plays. */
     var soundDb: Double? = null
     var bypasses = false
+
+    /** The TV shows a channel or an HDMI input of its own. No app plays that. On most TVs, its sound also [bypasses] everything. */
+    var isInput = false
     var tunnelled = false
 
     /** The subtitles have shown a line in the last few seconds. */
@@ -414,7 +417,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
         val holds = effectInPlace
         val volumeDb = (if (volumePlace == VolumePlace.BEFORE_EFFECT) mixedStep?.let(dbOfStep) else aheadDb(mixedStep ?: step))?.takeIf { it.isFinite() }?.let { "%.2g".format(Locale.ROOT, it).toDouble() }
         return when {
-            soundDb == null -> null
+            soundDb == null || isInput -> null
             bypasses || tunnelled -> SoundPaths(listOf(SoundPaths.Way("MIXER", holds, 0), SoundPaths.Way("DIRECT", false, 1)))
             holds -> SoundPaths(listOf(SoundPaths.Way("MIXER", true, 1, volumeDb, isHalved)))
             else -> SoundPaths(listOf(SoundPaths.Way("MIXER", !effectDead && effectOn != null, 0), SoundPaths.Way("MIXER", false, 1, volumeDb)))
@@ -489,7 +492,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             showNumber(nowMs)
             each()
             val tv = TvState(
-                soundDb != null, tunnelled || wantsTunnel, app, name, name.removeSuffix(SURROUND),
+                soundDb != null && !isInput, tunnelled || wantsTunnel, app, isInput, name, name.removeSuffix(SURROUND),
                 speech = speech, awake = awake, others = otherDb != null, wireless = "Bluetooth" in name, soundbar = soundbar != null,
             )
             try {

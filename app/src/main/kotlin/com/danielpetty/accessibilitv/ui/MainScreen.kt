@@ -39,6 +39,7 @@ import androidx.tv.material3.Text
 import com.danielpetty.accessibilitv.connect.Helpers
 import com.danielpetty.accessibilitv.connect.Keys
 import com.danielpetty.accessibilitv.core.assistant.KnownApp
+import com.danielpetty.accessibilitv.core.guard.source
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
 import com.danielpetty.accessibilitv.core.settings.Settings
@@ -212,7 +213,7 @@ private fun ProtectionPlace(home: Home) {
     val isUnsaved by home.isUnsaved.collectAsStateWithLifecycle()
     val apps by home.apps.collectAsStateWithLifecycle()
     val trouble = remember(status, setup, isUnsaved) { home.trouble() }
-    ProtectionPage(status, switchedOn = setup.guard, app = home.label(status?.app), settings, trouble, isSaved = !isUnsaved, apps, change = home::change)
+    ProtectionPage(status, switchedOn = setup.guard, app = status.source(home::label), settings, trouble, isSaved = !isUnsaved, apps, change = home::change)
 }
 
 @Composable
@@ -245,7 +246,6 @@ private fun SubtitlesPlace(home: Home) {
         helpers(settings, keys).hasAssistant,
         setup.surroundOff,
         settings,
-        home::label,
         onAsk = { Listening.ask(context) },
         onSurround = home::changeSurround,
         change = home::change,

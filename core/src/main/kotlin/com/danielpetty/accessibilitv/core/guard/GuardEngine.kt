@@ -54,6 +54,14 @@ class GuardEngine(
     private var wasAwake = false
     private var awakeMs = 0L
 
+    /** Since when a channel or an HDMI input of the TV itself is shown, and whether that counts as playing by now. */
+    private var inputSinceMs: Long? = null
+    private var inputPlays = false
+    private var wasInput = false
+
+    /** For how many steps its own sound has come through since it was opened. On most TVs, that never happens. */
+    private var inputSteps = 0
+
     /** Since when nothing plays and nothing can be heard, and the same while the TV is awake and no check runs. */
     private var pausedSinceMs: Long? = null
     private var idleSinceMs: Long? = null
@@ -210,8 +218,9 @@ class GuardEngine(
     private var tooLoudSteps = 0
     private var tooLoudFromMs = 0L
 
-    /** Until then, the meter may show something that is no media. */
+    /** Until then, the meter may show something that is no media, and since when that has been so. */
     private var othersUntilMs = 0L
+    private var othersSinceMs: Long? = null
 
     // Loud moments.
     private val spikes = SpikeDetector()
@@ -224,6 +233,9 @@ class GuardEngine(
     // The checks.
     private var soundCheck: SoundCheck? = null
     private var checkStep: CheckStep? = null
+
+    /** The sound went off while the TV showed a channel or an input of its own. */
+    private var checksInput = false
     private var checkTrim = 0.0
     private var outputCheck: RunningOutputCheck? = null
     private var outputCheckTries = 0
@@ -294,7 +306,7 @@ class GuardEngine(
 
     /** The person says whether the sound went off during the check. */
     fun answerSoundCheck(wentQuiet: Boolean) {
-        val key = GuardMemory.checkKey(soundCheck?.app ?: return, output.orEmpty())
+        val key = GuardMemory.checkKey(soundCheck?.app ?: return, output.orEmpty(), checksInput)
         keep { it.copy(soundChecks = it.soundChecks + (key to wentQuiet)) }
         soundCheck = null
         watch.startOver()
@@ -345,9 +357,10 @@ class GuardEngine(
     }
 
     /** One step. Call it every [GuardController.TICK_MS] while something plays. */
-    fun tick(nowMs: Long, tv: TvState, settings: Settings): GuardStatus {
+    fun tick(nowMs: Long, state: TvState, settings: Settings): GuardStatus {
         val unseenMs = nowMs - tickMs
         tickMs = nowMs
+        val tv = withInput(state, nowMs)
         noticeChanges(tv, nowMs)
         val isAd = ads.hint(nowMs).let { it.isAd && it.app == tv.app }
         val protection = settings.protectionIn(Situation(tv.app, tv.minuteOfDay, isAd))
@@ -367,6 +380,8 @@ class GuardEngine(
         val isVolumeCertain = isVolumeCertain(tv.output, traits, volumeDb)
         val isHeard = isHeard(tv)
         soundSteps = if (isHeard) soundSteps + 1 else 0
+        val hearsOthers = tv.isInput && hearsOthers(tv, nowMs)
+        if (!tv.isInput) inputSteps = 0 else if (isHeard && !hearsOnlyClicks() && !hearsOthers) inputSteps++
         if (isHeard) heardAtMs = nowMs
         if (isHeard && isListening(tv)) {
             if (protection.enabled != wasHeldDown) listenedSteps = 0
@@ -415,8 +430,18 @@ class GuardEngine(
         val silenced = keepEffect(setting, tv, nowMs)
         aheadOfMeterDb = aheadDb + if (traits.meterAfterEffect) setting.inputGainDb + setting.trimDb else 0.0
 
-        val passedCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output)]
-        val coverage = watch.update(PathSigns(effectWorks, tv.playing, meterWorks, level, isFaint(), volume.step == 0, path, passedCheck == false, hearsOnlyClicks()), nowMs)
+        val passedCheck = memory.soundChecks[GuardMemory.checkKey(tv.app, tv.output, tv.isInput)]
+        val signs = PathSigns(
+            effectWorks, tv.playing, meterWorks, level,
+            // An input that has come through before is just silent. Any other one goes past the guard, whatever the volume.
+            faint = if (tv.isInput) inputSteps >= KNOWN_STEPS else isFaint(),
+            muted = volume.step == 0,
+            path = path,
+            failedSoundCheck = passedCheck == false,
+            onlyClicks = hearsOnlyClicks(),
+            others = hearsOthers,
+        )
+        val coverage = watch.update(signs, nowMs)
         // Sound may have moved to another output in a moment of silence, so the volume waits for the next step.
         if (!silenced) keepVolume(coverage, protection, traits, tv, nowMs)
         rememberHeld()
@@ -426,6 +451,7 @@ class GuardEngine(
             coverage = coverage,
             playing = tv.playing,
             app = tv.app,
+            isInput = tv.isInput,
             output = tv.output,
             traits = memory.outputs[tv.output],
             strength = protection.strength,
@@ -437,14 +463,29 @@ class GuardEngine(
             isLoweringDoubtful = isLoweringDoubtful(traits, tv),
             isConfirmed = path == SoundPath.GUARDED || passedCheck == true,
             // Only the silence speaks for it, and an app that came through before may just be silent.
-            isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && cameThrough(tv),
+            isDoubtful = coverage == Coverage.BYPASSED && path == null && passedCheck != false && !tv.isInput && cameThrough(tv),
             check = checkStep,
             learned = learned?.status,
         )
     }
 
+    /**
+     * What the TV itself shows counts as playing. Nothing of it can be heard here unless it comes through the effect after all, so
+     * everything else follows from that. But the volume may still be higher for what was held in the app before it, and it only goes
+     * down in a pause, see [returnHeld]. So there is time for that first. Nothing plays for one step after it either, because its
+     * silence says nothing about the sound of an app.
+     */
+    private fun withInput(tv: TvState, nowMs: Long): TvState {
+        inputSinceMs = if (tv.isInput && !tv.playing && tv.awake) inputSinceMs ?: nowMs else null
+        val hasPlayed = inputPlays
+        inputPlays = inputSinceMs.let { it != null && nowMs - it >= INPUT_MS }
+        return tv.copy(playing = inputPlays || tv.playing && !hasPlayed)
+    }
+
     /** Whether Android may have a new number for the volume, and the sound is as loud as before. */
     private fun isLoweringDoubtful(traits: OutputTraits, tv: TvState): Boolean {
+        // Many TVs only let their own remote control turn that down.
+        if (tv.isInput) return true
         // An app may send surround sound just as it is, and many boxes can only mute that.
         if (tv.output != tv.device) return true
         // Android does not say whether a soundbar has followed. Only where Android turns the sound down itself, that is certain.
@@ -523,6 +564,9 @@ class GuardEngine(
             finder.startOver()
             watch.startOver()
         }
+        // An app can play channels from the internet itself, and show others that it never gets hold of.
+        if (tv.isInput != wasInput) watch.startOver()
+        wasInput = tv.isInput
         if (tv.playing) {
             // What the player before this one has said about its sound is over with it.
             if (wasTunnelled && !tv.tunnelled) watch.startOver()
@@ -531,7 +575,7 @@ class GuardEngine(
         // Nothing plays while someone walks through the menus either, but the clicks can be heard.
         val quiet = !tv.playing && (level == null || hearsNothing())
         pausedSinceMs = if (quiet) pausedSinceMs ?: nowMs else null
-        idleSinceMs = if (quiet && tv.awake) idleSinceMs ?: nowMs else null
+        idleSinceMs = if (quiet && tv.awake && !tv.isInput) idleSinceMs ?: nowMs else null
     }
 
     /**
@@ -570,7 +614,7 @@ class GuardEngine(
         }
         if (!buildNeeded || nowMs < buildAtMs) return false
         // While an effect is being replaced, nothing holds sound down. So there is no sound for that moment.
-        val silence = wasGuarded && tv.playing && level != PathWatch.ZERO_DB
+        val silence = wasGuarded && (tv.playing || tv.isInput) && level != PathWatch.ZERO_DB
         // There is none while the volume is just changing. An effect that works can wait for that.
         if (silence) return volume.quietly(canWait = effectWorks, isSoundbar = tv.soundbar) { build(setting, nowMs) }
         build(setting, nowMs)
@@ -650,6 +694,15 @@ class GuardEngine(
     /** The volume is so low that quiet sound may disappear on its way to the meter, or the TV is muted. */
     private fun isFaint() = volume.step == 0 || aheadOfMeterDb <= FAINT_DB
 
+    /**
+     * The meter may hear something that is no media, such as a voice that reads out the screen or an alarm. Some apps have a
+     * player for their beeps that goes on in silence. So when there has been one for very long, it is not that.
+     */
+    private fun hearsOthers(tv: TvState, nowMs: Long): Boolean {
+        val since = othersSinceMs ?: return false
+        return nowMs < othersUntilMs && (!tv.others || nowMs - since < LONGEST_VOICE_MS)
+    }
+
     // ---- The way that sound takes
 
     /** Where the sound goes according to Android, or null when that is not certain. */
@@ -661,7 +714,8 @@ class GuardEngine(
         val heard = if (level == null || isFaint()) null else !hearsNothing()
         // A player that wants its sound tied to the picture does not always get it. What Android says counts more.
         val path = finder.find(nowMs, heard) ?: SoundPath.PAST.takeIf { tv.tunnelled }
-        if (tv.app != null) rememberPath(path, heard == true && !hearsOnlyClicks(), GuardMemory.checkKey(tv.app, tv.output))
+        // What an input does says nothing about the app that shows it.
+        if (tv.app != null && !tv.isInput) rememberPath(path, heard == true && !hearsOnlyClicks(), GuardMemory.checkKey(tv.app, tv.output))
         return path
     }
 
@@ -1005,7 +1059,7 @@ class GuardEngine(
             if (!tv.playing && before.forNobody) return
             settled = true
             // Somewhere else, for example on the home screen, the TV was about to go back up anyway.
-            if (step > before.to && tv.app == loweredFor) turnedUpMs[tv.app] = nowMs
+            if (step > before.to && (tv.app == loweredFor || tv.isInput)) turnedUpMs[tv.app] = nowMs
         }
     }
 
@@ -1059,7 +1113,10 @@ class GuardEngine(
     private fun noticeFullVolume(step: Int, tv: TvState, nowMs: Long) {
         val now = level ?: return
         val traits = traitsOf(tv.output)
-        if (tv.others) othersUntilMs = nowMs + GONE_MS
+        if (tv.others) {
+            if (nowMs >= othersUntilMs) othersSinceMs = nowMs
+            othersUntilMs = nowMs + GONE_MS
+        }
         val hasOthers = nowMs < othersUntilMs
         if (!tv.wireless || traits.volumePlace != VolumePlace.BEFORE_EFFECT || !tv.playing && !hasOthers || step == 0 || nowMs < tooLoudFromMs) return
         val loudestDb = volumeAheadDb(step, traits)
@@ -1128,16 +1185,19 @@ class GuardEngine(
         val leaveAlone = settled || turnedUpMs[tv.app]?.let { nowMs - it < TODAY_MS } == true
         val allowed = protection.enabled && protection.lowerUnprotectedDb > 0 && !leaveAlone
         val protected = tv.playing && (coverage == Coverage.PROTECTED || coverage == Coverage.LIMITER_ONLY)
-        // A pause is no reason to go back up, because the same programme will go on.
-        val isOver = tv.app != loweredFor || !tv.playing && keeper.lowered?.forNobody == true
+        // When the guard has just started, it takes Android a moment to say that the TV shows an input.
+        val isCertain = loweredFor != null || nowMs - outputSinceMs >= LISTED_MS
+        // A pause is no reason to go back up, because the same programme will go on. Neither is an input, because most go past the guard.
+        val isOver = isCertain && (tv.app != loweredFor && !tv.isInput || !tv.playing && keeper.lowered?.forNobody == true)
         // The effect has made room for that already. A meter behind it may hear nothing now.
         val isOnItsWay = cushionedAtMs != null
         if (allowed && unprotected) {
-            loweredFor = tv.app
+            // An input may just lie behind an app that goes past the guard as well, and that one may go on.
+            if (!tv.isInput || !keeper.isLowered) loweredFor = tv.app
             val now = volume.step
             val before = keeper.lowered
             // Nothing of this sound is held either.
-            val lower = keeper.lower(now, protection.lowerUnprotectedDb - controller.heldDb, ::volumeInRoomDb)
+            val lower = keeper.lower(now, protection.lowerUnprotectedDb - controller.heldDb, ::volumeInRoomDb, lowest = if (tv.isInput) 2 else 1)
             if (lower != null) {
                 // The note comes first, in case this guard dies in the middle of it.
                 rememberLowered()
@@ -1219,8 +1279,10 @@ class GuardEngine(
             return
         }
         val isPause = pausedSinceMs.let { it != null && nowMs - it >= PAUSE_MS }
+        // Whoever has opened a channel or an input since then is done with the number, and the pause before it counts is short.
+        val isSeen = isSeen(nowMs) && !inputSinceMs.let { it != null && steppedMs <= it }
         // Whoever has turned the TV down for a phone call or an advertisement goes back to the number that they know.
-        if (isPause && !isSeen(nowMs) && pausedSinceMs != leftAloneSinceMs && !controller.isDownForNow && hasSpoken(tv, nowMs)) returned = lowerByHeld()
+        if (isPause && !isSeen && pausedSinceMs != leftAloneSinceMs && !controller.isDownForNow && hasSpoken(tv, nowMs)) returned = lowerByHeld()
     }
 
     /** Whoever has just pressed a key still sees the number. They would wonder where it goes, and may not be done with it. */
@@ -1262,6 +1324,7 @@ class GuardEngine(
     private fun runSoundCheck(tv: TvState, nowMs: Long): Double {
         val asked = soundCheck
         checkStep = asked?.step(tv.playing && tv.app == asked.app, nowMs)
+        if (checkStep == CheckStep.SILENT) checksInput = tv.isInput
         if (checkStep == null) soundCheck = null
         checkTrim = when {
             checkStep == CheckStep.SILENT -> GuardController.MUTE_DB
@@ -1290,7 +1353,7 @@ class GuardEngine(
         val part = running.check.step(elapsed)
         val wantsLower = part == OutputCheck.Step.VOLUME_LOWERED && !running.isLowered
         // Someone who starts a film, presses a key or has the screen read out comes first. The check can wait, and does not lose a try.
-        val interrupted = tv.playing || tv.others && !running.hadOthers || !tv.awake || step != running.expected
+        val interrupted = tv.playing || tv.isInput || tv.others && !running.hadOthers || !tv.awake || step != running.expected
         if (interrupted) outputCheckTries--
         // It may just as well be the answer to the quick look at the start or to the lower volume at the end.
         if (step != running.expected && (elapsed < ANSWER_MS || running.isLowered) && canRefuse(tv)) leftAlone += tv.output
@@ -1464,6 +1527,10 @@ class GuardEngine(
         const val SUSPICIOUS_MS = 1_500L
         const val LOOK_AGAIN_MS = 60_000L
         const val TRUSTED_STEPS = (120_000 / GuardController.TICK_MS).toInt()
+
+        /** An input that was heard for this long comes through the guard. */
+        const val KNOWN_STEPS = (10_000 / GuardController.TICK_MS).toInt()
+        const val LONGEST_VOICE_MS = 300_000L
         const val TODAY_MS = 12 * 3_600_000L
 
         /** After that, something else plays. */
@@ -1537,6 +1604,12 @@ class GuardEngine(
 
         /** After this long without any sound, nobody hears it when the volume and the trim change places. */
         const val PAUSE_MS = 1_000L
+
+        /** Long enough for that. */
+        const val INPUT_MS = 2_000L
+
+        /** After this long, Android has said for the first time whether the TV shows a channel or an input of its own. */
+        const val LISTED_MS = 1_000L
 
         /** Android shows the volume for about three seconds after a key press. */
         const val SEEN_MS = 4_000L

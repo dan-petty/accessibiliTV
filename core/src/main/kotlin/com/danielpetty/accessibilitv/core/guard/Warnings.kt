@@ -9,7 +9,8 @@ class Warnings {
 
     /** Whether to say so now. Call this after each step of the guard. */
     fun isDue(status: GuardStatus, nowMs: Long): Boolean {
-        val key = GuardMemory.checkKey(status.app, status.output).takeIf { status.isUnprotected }
+        // The same words go for every input of the TV, whatever shows it.
+        val key = GuardMemory.checkKey(if (status.isInput) "input" else status.app, status.output).takeIf { status.isUnprotected }
         // Nothing but silence speaks against an app in doubt. So whatever can be heard from it speaks for it.
         val isHeard = status.isDoubtful && status.loudnessDb.let { it != null && it > SILENT_DB }
         if (key != unprotected || isHeard) sinceMs = nowMs

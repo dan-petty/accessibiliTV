@@ -67,8 +67,13 @@ private val PARTS = listOf(
             "That only goes for as much as the app had turned the loud one down. If you turn the TV up further, later loud videos get louder as well, so turn it back down after the quieter one. " +
             "With a soundbar, and on a few TVs, the app cannot put the number back. There, the next loud video is louder once, until you turn it down.",
     "Some sound goes past it" to
-        "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, some films in Netflix do, and so do the TV's own channels and anything on another HDMI input. The app says so when it notices, and turns the TV itself down for as long. " +
-            "With the TV's own channels and other HDMI inputs it often notices nothing, and then nothing is held down. To notice it at once, it reads what Android's sound system reports about itself. The permission for that covers reports of all parts of Android, and this app reads no other.",
+        "Android lets apps hand sound straight to the TV or soundbar. Surround sound does that, and some films in Netflix do. The app says so when it notices, and turns the TV itself down for as long. " +
+            "To notice it at once, it reads what Android's sound system reports about itself, and for channels and HDMI inputs which of them are open. The permission for that covers reports of all parts of Android, and this app reads only these two.",
+    "It cannot hold down the TV's own channels and HDMI inputs" to
+        "On most TVs, no app gets hold of their sound. If steps 2 and 7 on the page \"Set-up\" are done, this app usually notices when you watch one. After some seconds it says so and asks the TV to turn down. " +
+            "Not every TV does that for channels and HDMI inputs. If it stays loud, turn it down yourself. Without these steps, nothing may warn you. " +
+            "Many TVs have an automatic volume of their own in their sound settings, and many soundbars a night mode. They even out what is loud and quiet, but makers do not promise that they catch sudden sounds. " +
+            "If the box on an HDMI input runs Android TV or Google TV, install this app there as well.",
     "It does not always run" to
         "Some TVs end the protection in standby, after a restart or after an update. Some apps that clean up do that as well, and so does \"Force stop\" in the settings of the TV. The app keeps looking whether it still runs. " +
             "If step 6 on the page \"Set-up\" is done, it usually brings it back within a minute or two, sometimes only after a quarter of an hour. With Android 10, that may take another restart of the TV. " +

@@ -14,7 +14,7 @@ data class GuardMemory(
     val outputs: Map<String, OutputTraits> = emptyMap(),
     /** Outputs that have set their volume themselves at one time, and left it to Android at another. They may do either next time. */
     val changing: Set<String> = emptySet(),
-    /** Results of the sound check: true when the sound of an app went off on an output. See [checkKey]. */
+    /** Results of the sound check: true when the sound of an app, or of an input that it shows, went off on an output. See [checkKey]. */
     val soundChecks: Map<String, Boolean> = emptyMap(),
     /** What Android says about the same: false when sound of the app went past the guard. */
     val paths: Map<String, Boolean> = emptyMap(),
@@ -40,9 +40,12 @@ data class GuardMemory(
      */
     val comesBack: Map<String, Double> = emptyMap(),
 ) {
-    /** Whether the sound of [app] goes through the guard on [output], or null when nobody knows. One bad sign is enough for a no. */
-    fun goesThrough(app: String, output: String): Boolean? {
-        val signs = checkKey(app, output).let { listOfNotNull(soundChecks[it], paths[it]) }
+    /**
+     * Whether the sound of [app] goes through the guard on [output], or that of the channels and HDMI inputs that it shows. Null
+     * when nobody knows. One bad sign is enough for a no.
+     */
+    fun goesThrough(app: String, output: String, isInput: Boolean = false): Boolean? {
+        val signs = checkKey(app, output, isInput).let { listOfNotNull(soundChecks[it], paths[it]) }
         return if (signs.isEmpty()) null else signs.all { it }
     }
 
@@ -61,6 +64,7 @@ data class GuardMemory(
     fun withoutNumbers(device: String) = copy(madeUp = madeUp.mapValues { (key, note) -> if (key.endsWith("@$device")) note.copy(step = 1) else note })
 
     companion object {
-        fun checkKey(app: String?, output: String) = "$app@$output"
+        /** The channels and HDMI inputs of the TV have a name of their own. Their sound takes another way than what the app that shows them plays itself. */
+        fun checkKey(app: String?, output: String, isInput: Boolean = false) = if (isInput) "$app@input@$output" else "$app@$output"
     }
 }

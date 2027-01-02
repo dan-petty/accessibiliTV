@@ -114,6 +114,11 @@ data class TvState(
     val tunnelled: Boolean = false,
     /** Package name of the app that is playing or, when that is unknown, of the one in front. */
     val app: String? = null,
+    /**
+     * A channel or an HDMI input of the TV itself is shown, and [app] is only the one that shows it. No app plays its sound, so
+     * [playing] does not say that there is any.
+     */
+    val isInput: Boolean = false,
     /** Where the sound goes: kind and name of the output, and how it treats surround sound. */
     val output: String = "",
     /** The same without the surround sound. Android keeps a volume for each of these. */

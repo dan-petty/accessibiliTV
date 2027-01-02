@@ -144,6 +144,8 @@ class ScreensTest : RemoteControl() {
             rule.runOnUiThread { status = working.copy(coverage = coverage, volumeLowered = pastIt) }
             picture("state-${coverage.name.lowercase()}")
         }
+        rule.runOnUiThread { status = working.copy(coverage = Coverage.BYPASSED, isInput = true, volumeLowered = true, isLoweringDoubtful = true) }
+        picture("state-input")
         rule.runOnUiThread {
             status = working
             isSaved = false
@@ -183,6 +185,14 @@ class ScreensTest : RemoteControl() {
         picture("apps")
         press(Key.DirectionCenter)
         assertEquals(films, opened)
+    }
+
+    @Test
+    fun `an app that also shows channels of the TV may hand over only some of its sound`() {
+        val apps = listOf(KnownApp("Live TV", "tv.example.live"))
+        val findings = GuardMemory(soundChecks = mapOf("tv.example.live@HDMI ARC" to true, "tv.example.live@input@HDMI ARC" to false))
+        show { AppsPage(apps, Settings(), findings, "HDMI ARC", asksAndroid = true) {} }
+        rule.onNodeWithText("Some of it goes past the protection").assertExists()
     }
 
     @Test
@@ -276,7 +286,7 @@ class ScreensTest : RemoteControl() {
         var asked = 0
         var surroundOff by mutableStateOf(false)
         show {
-            SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff, settings, app = { "Films" }, onAsk = { asked++ }, onSurround = { surroundOff = true }) { settings = it(settings) }
+            SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff, settings, onAsk = { asked++ }, onSurround = { surroundOff = true }) { settings = it(settings) }
         }
         focus("Show what is said")
         picture("subtitles-off")
@@ -339,10 +349,10 @@ class ScreensTest : RemoteControl() {
     fun `every state of the subtitles fits its card`() {
         val settings = Settings(subtitles = Subtitles(enabled = true, translateTo = "de-DE"))
         var status by mutableStateOf(CaptionStatus())
-        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff = true, settings, app = { "A film service with a rather long name" }, onAsk = {}, onSurround = {}) {} }
+        show { SubtitlesPage(status, guardRuns = true, hasAssistant = false, surroundOff = true, settings, onAsk = {}, onSurround = {}) {} }
         val running = CaptionStatus(isRunning = true, speech = SpeechState.LISTENING)
         for ((name, state) in listOf(
-            "blocked" to running.copy(blockedApp = "tv.example.films"),
+            "blocked" to running.copy(blocked = "A film service with a rather long name"),
             "instead" to running.copy(homeTrouble = SpeechState.KEY_REFUSED),
             "too-slow" to running.copy(speech = SpeechState.NOT_USABLE),
         )) {

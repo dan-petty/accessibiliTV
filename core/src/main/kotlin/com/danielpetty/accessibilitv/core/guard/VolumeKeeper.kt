@@ -41,7 +41,8 @@ internal fun stepDownTo(goalDb: Double, from: Int, dbOf: (Int) -> Double): Int {
  * this class did not make itself counts as the person's own and ends the arrangement: their choice stands.
  *
  * Step 0 is no such change, because Android also shows it while the TV is muted, and then the step from before comes back.
- * Only when that is step 1, it may just as well have been the volume key.
+ * Only when that is step 1, it may just as well have been the volume key. So where people often mute the TV, as they do with
+ * the advertisements of a channel, it should not go that far down.
  */
 class VolumeKeeper(
     /** What is left over from an earlier run that ended before it could bring the volume back. */
@@ -56,13 +57,13 @@ class VolumeKeeper(
     val lowered: LoweredVolume? get() = ours?.let { LoweredVolume(chosen, it, forNobody) }
 
     /**
-     * Lowers the volume by about [byDb], for an app that needs it. [dbOf] gives the level of each volume step.
-     * Returns the step to set, or null when nothing has to change.
+     * Lowers the volume by about [byDb], for an app that needs it, but not below the step [lowest]. [dbOf] gives the level of
+     * each volume step. Returns the step to set, or null when nothing has to change.
      */
-    fun lower(current: Int, byDb: Double, dbOf: (Int) -> Double): Int? {
+    fun lower(current: Int, byDb: Double, dbOf: (Int) -> Double, lowest: Int = 1): Int? {
         if (ours == null) chosen = current
         forNobody = false
-        val step = stepDownTo(dbOf(chosen) - byDb, chosen, dbOf)
+        val step = maxOf(lowest, stepDownTo(dbOf(chosen) - byDb, chosen, dbOf))
         if (step >= current) return null
         ours = step
         return step

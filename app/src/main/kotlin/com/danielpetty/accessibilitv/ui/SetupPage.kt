@@ -85,7 +85,7 @@ fun SetupSteps(state: SetupState, onGuard: () -> Unit, onLoudness: () -> Unit, o
         item {
             Step(
                 "7. Let it find out where sound goes",
-                "It then notices within a second when an app goes past the protection, and there is no need to check each app. Only a computer can allow this. The script does it, and so does\n" +
+                "It then notices within a second when an app goes past the protection, and there is no need to check each app. Together with step 2, it also notices when the TV shows one of its own channels or HDMI inputs, which no app can hold down on most TVs. Only a computer can allow this. The script does it, and so does\n" +
                     "adb shell pm grant $PROFILE${LocalContext.current.packageName} android.permission.DUMP",
                 state.paths,
             ) {}

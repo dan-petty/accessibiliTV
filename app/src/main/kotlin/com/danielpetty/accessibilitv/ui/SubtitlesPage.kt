@@ -36,7 +36,6 @@ fun SubtitlesPage(
     hasAssistant: Boolean,
     surroundOff: Boolean,
     settings: Settings,
-    app: (String) -> String,
     onAsk: () -> Unit,
     onSurround: () -> Unit,
     change: ((Settings) -> Settings) -> Unit,
@@ -45,7 +44,7 @@ fun SubtitlesPage(
     val subtitles = settings.subtitles
     fun edit(how: (Subtitles) -> Subtitles) = change { it.copy(subtitles = how(it.subtitles)) }
 
-    Page("Subtitles", pinned = { StatusCard(captionHeadline(status, subtitles, guardRuns, app), if (subtitles.enabled) careInWords(status, subtitles, hasAssistant) else null) }) {
+    Page("Subtitles", pinned = { StatusCard(captionHeadline(status, subtitles, guardRuns), if (subtitles.enabled) careInWords(status, subtitles, hasAssistant) else null) }) {
         item {
             SwitchRow("Show what is said", "In every app that lets others hear its sound. Many paid streaming services do not.", subtitles.enabled) { on -> edit { it.copy(enabled = on) } }
         }

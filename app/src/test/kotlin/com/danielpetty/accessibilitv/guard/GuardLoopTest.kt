@@ -1,14 +1,20 @@
 package com.danielpetty.accessibilitv.guard
 
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.HandlerThread
+import android.os.PowerManager
+import com.danielpetty.accessibilitv.core.guard.Coverage
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.LoweredVolume
+import com.danielpetty.accessibilitv.core.guard.OpenInput
 import com.danielpetty.accessibilitv.core.link.ToGuard
 import com.danielpetty.accessibilitv.storage.AppFiles
 import com.danielpetty.accessibilitv.storage.KeeperNote
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -89,6 +96,100 @@ class GuardLoopTest {
         } finally {
             loop.stop()
         }
+    }
+
+    /** Runs a guard on a TV with the volume at 12 through which no sound of its inputs comes. */
+    private fun withInputs(test: (loop: GuardLoop, statuses: List<GuardStatus>, volumes: List<Int>) -> Unit) {
+        val audio = app.getSystemService(AudioManager::class.java)
+        audio.playThrough(AudioDeviceInfo.TYPE_HDMI)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 12, 0)
+        PretendInputs.open = emptyList()
+        val statuses = CopyOnWriteArrayList<GuardStatus>()
+        val volumes = CopyOnWriteArrayList<Int>()
+        val loop = GuardLoop(
+            app, files,
+            onStatus = {
+                statuses += it
+                audio.getStreamVolume(AudioManager.STREAM_MUSIC).let { step -> if (step != volumes.lastOrNull()) volumes += step }
+            },
+            onLoud = {}, onTookOver = {},
+        )
+        loop.start()
+        try {
+            pass(30.0)
+            test(loop, statuses, volumes)
+        } finally {
+            loop.stop()
+        }
+    }
+
+    private val hdmi = OpenInput("com.example.tv/.HdmiService/HW5", app = "com.example.livetv")
+
+    @Test
+    @Config(shadows = [WorkingEffect::class, SilentMeter::class, PretendInputs::class], instrumentedPackages = ["com.danielpetty.accessibilitv.guard"])
+    fun `a channel or an HDMI input turns the TV down until something else is on the screen`() = withInputs { loop, statuses, volumes ->
+        loop.screenChanged("com.example.menu")
+        PretendInputs.open = listOf(hdmi)
+        pass(10.0)
+        assertEquals("com.example.menu", loop.appInFront)
+        val shown = statuses.last()
+        assertEquals(listOf(Coverage.BYPASSED, true, true, true, "com.example.livetv"), listOf(shown.coverage, shown.isInput, shown.playing, shown.volumeLowered, shown.app))
+        assertEquals(listOf(12, 11), volumes)
+
+        // A window on top of it changes nothing.
+        loop.screenChanged(null)
+        assertEquals("com.example.menu", loop.appInFront)
+        pass(100.0)
+        assertEquals(shown, statuses.last())
+        val before = statuses.size
+        pass(5.0)
+        assertTrue("its sound may come through at any moment", statuses.size - before >= 95)
+
+        PretendInputs.open = emptyList()
+        loop.screenChanged("com.example.home")
+        pass(3.0)
+        assertEquals(listOf(12, 11, 12), volumes)
+        assertEquals(listOf(false, false, "com.example.home"), statuses.last().let { listOf(it.isInput, it.playing, it.app) })
+    }
+
+    /** Since version 13, Android counts the sound of an input as music. That alone would look like an app that goes past the guard. */
+    @Test
+    @Config(shadows = [WorkingEffect::class, SilentMeter::class, PretendInputs::class], instrumentedPackages = ["com.danielpetty.accessibilitv.guard"])
+    fun `an input that somebody opens without another screen is found at once when Android hears it`() = withInputs { _, statuses, volumes ->
+        PretendInputs.open = listOf(hdmi)
+        shadowOf(app.getSystemService(AudioManager::class.java)).setIsMusicActive(true)
+        pass(0.5)
+        assertTrue(statuses.last().isInput)
+        assertFalse("the guard has no time left to put back what it still holds", statuses.last().playing)
+        pass(20.0)
+        assertEquals(listOf(12, 11), volumes)
+        assertTrue(statuses.none { it.playing && !it.isInput })
+    }
+
+    @Test
+    @Config(shadows = [WorkingEffect::class, SilentMeter::class, PretendInputs::class], instrumentedPackages = ["com.danielpetty.accessibilitv.guard"])
+    fun `a film counts more than an input that stays open behind it`() = withInputs { loop, statuses, _ ->
+        PretendInputs.open = listOf(hdmi)
+        loop.screenChanged("com.example.menu")
+        pass(10.0)
+        loop.screenChanged("com.example.films")
+        val film = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+        shadowOf(app.getSystemService(AudioManager::class.java)).setActivePlaybackConfigurationsFor(listOf(film), true)
+        pass(1.0)
+        assertEquals(listOf(false, true, "com.example.films"), statuses.last().let { listOf(it.isInput, it.playing, it.app) })
+    }
+
+    @Test
+    @Config(shadows = [WorkingEffect::class, SilentMeter::class, PretendInputs::class], instrumentedPackages = ["com.danielpetty.accessibilitv.guard"])
+    fun `an input that is left open in standby does not keep the TV busy`() = withInputs { loop, statuses, _ ->
+        PretendInputs.open = listOf(hdmi)
+        loop.screenChanged("com.example.menu")
+        pass(10.0)
+        shadowOf(app.getSystemService(PowerManager::class.java)).turnScreenOn(false)
+        pass(70.0)
+        val before = statuses.size
+        pass(10.0)
+        assertTrue("looks ${statuses.size - before} times in ten seconds", statuses.size - before in 5..15)
     }
 
     /** Lets that time pass for the guard. */

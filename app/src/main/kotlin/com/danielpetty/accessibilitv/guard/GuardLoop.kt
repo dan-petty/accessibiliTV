@@ -16,7 +16,9 @@ import com.danielpetty.accessibilitv.core.guard.GuardController
 import com.danielpetty.accessibilitv.core.guard.GuardEngine
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.InputFinder
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.guard.OpenInput
 import com.danielpetty.accessibilitv.core.guard.OutputTraits
 import com.danielpetty.accessibilitv.core.guard.OwedSound
 import com.danielpetty.accessibilitv.core.guard.TvState
@@ -62,6 +64,8 @@ class GuardLoop(
     private val meter = AndroidMeter()
     private val tone = QuietTone()
     private val report = AndroidPathReport(context, handler)
+    private val inputReport = AndroidInputReport(context, handler)
+    private val inputs = InputFinder(inputReport)
     private var engine = engineWith(files.guardMemory.read())
     private val players = Players(audio, handler, ::playerStarted, onChange = { engine.playersChanged(now()) })
     private val sessions = MediaSessions(
@@ -81,12 +85,19 @@ class GuardLoop(
     private var seenStep = volume.step
     private var speechMs = Long.MIN_VALUE / 2
 
+    /** At the last look, something sounded that no player plays. */
+    private var wasMusic = false
+
     /** What the log says already. */
     private var saidOutputs = emptyMap<String, OutputTraits>()
 
     /** Package name of the app in front. */
     @Volatile
     var appInFront: String? = null
+        private set
+
+    /** What Android said last about channels and HDMI inputs, those from the internet included. */
+    val openInputs: List<OpenInput>? get() = inputReport.last
 
     private val deviceCallback = object : AudioDeviceCallback() {
         private var first = true
@@ -151,6 +162,12 @@ class GuardLoop(
         writer.awaitTermination(LAST_WORDS_MS, TimeUnit.MILLISECONDS)
     }
 
+    /** Something else is on the screen: [app], or null when that is not certain or only lies on top of an app. */
+    fun screenChanged(app: String?) {
+        if (app != null) appInFront = app
+        handler.post { inputs.askAgain() }
+    }
+
     fun receive(message: ToGuard) {
         handler.post {
             when (message) {
@@ -184,18 +201,23 @@ class GuardLoop(
             settings = files.settings.read().sane()
             if (settings.learning.enabled != learnt) startLearning()
         }
-        // While the test tone plays, Android would count it as music.
-        val playing = players.isPlaying || !tone.isPlaying && audio.isMusicActive
+        val awake = power.isInteractive
+        // While the test tone plays, Android would count it as music. Since version 13, it counts channels and HDMI inputs as well.
+        val isMusic = !players.isPlaying && !tone.isPlaying && audio.isMusicActive
+        if (isMusic && !wasMusic) inputs.askAgain()
+        wasMusic = isMusic
+        val input = inputs.find(nowMs, players.isPlaying, awake)
         val output = outputs.inUse()
         val tv = TvState(
-            playing = playing,
+            playing = players.isPlaying || isMusic && input == null,
             tunnelled = players.isTunnelled,
-            app = sessions.playing.let { apps -> appInFront?.takeIf { it in apps } ?: apps.firstOrNull() ?: appInFront },
+            app = input?.app ?: sessions.playing.let { apps -> appInFront?.takeIf { it in apps } ?: apps.firstOrNull() ?: appInFront },
+            isInput = input != null,
             output = output.name,
             device = output.device,
             speech = nowMs - speechMs < SPEECH_LASTS_MS,
             minuteOfDay = minuteOfDay,
-            awake = power.isInteractive,
+            awake = awake,
             others = players.hasOthers,
             wireless = output.type in Outputs.BLUETOOTH,
             // Android 13 refuses to change the volume of those that only know the keys of a remote control. That shows at once.
@@ -204,7 +226,7 @@ class GuardLoop(
         val status = engine.tick(nowMs, tv, settings)
         if (!learning.hasCallbacks(learn)) learning.post(learn)
         // Somebody may hold a volume key from now on. Seen less often, that looks more like a number that was set at once.
-        if (playing || status.check != null || volume.step != seenStep) busyUntilMs = nowMs + BUSY_MS
+        if (status.playing || status.check != null || volume.step != seenStep) busyUntilMs = nowMs + BUSY_MS
         seenStep = volume.step
         onStatus(status)
         return when {

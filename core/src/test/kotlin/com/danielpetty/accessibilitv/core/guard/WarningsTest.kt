@@ -20,6 +20,13 @@ class WarningsTest {
     }
 
     @Test
+    fun `all channels and inputs of the TV are reported together, and apart from what the same app plays itself`() {
+        assertEquals(listOf(3.0), warned(0, 60) { past.copy(app = "tv") })
+        assertEquals(listOf(63.0), warned(60, 120) { past.copy(app = "tv", isInput = true) })
+        assertEquals(emptyList(), warned(120, 180) { past.copy(app = "box", isInput = true) })
+    }
+
+    @Test
     fun `whatever does not last is not reported`() {
         assertEquals(emptyList(), warned(0, 60) { if (it % 3_000 < 2_900) past else past.copy(coverage = Coverage.PROTECTED) })
         assertEquals(emptyList(), warned(60, 120) { past.copy(enabled = false) })

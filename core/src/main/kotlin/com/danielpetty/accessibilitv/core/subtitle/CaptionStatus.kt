@@ -22,8 +22,8 @@ data class CaptionStatus(
     val speech: SpeechState = SpeechState.CONNECTING,
     /** Why the computer in the home does not listen, while the TV does it instead. */
     val homeTrouble: SpeechState? = null,
-    /** Package name of the app that keeps its sound to itself. */
-    val blockedApp: String? = null,
+    /** What keeps its sound to itself, by the name that people know. */
+    val blocked: String? = null,
     /** Why nobody repairs or translates at the moment. */
     val careTrouble: Trouble? = null,
 )
@@ -34,8 +34,8 @@ val CaptionStatus.homeSpeech: SpeechState? get() = if (listener == Listener.HOME
 /** The TV itself understands only this language. */
 fun Subtitles.tvUnderstands(): Boolean = speechLanguage.substringBefore('-').lowercase() == "en"
 
-/** The state of the subtitles in words. [app] gives the name that people know for a package. */
-fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Boolean, app: (String) -> String): Headline {
+/** The state of the subtitles in words. */
+fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Boolean): Headline {
     if (!subtitles.enabled) {
         return if (status.wasRefused) {
             Headline(Mood.CARE, "The TV did not allow subtitles", "They need the sound of other apps. If the TV did not ask you, a computer can allow it: see \"Set-up\".")
@@ -46,8 +46,8 @@ fun captionHeadline(status: CaptionStatus, subtitles: Subtitles, guardRuns: Bool
     if (!guardRuns) return Headline(Mood.BAD, "Subtitles need the protection", "It draws them on the screen. Open \"Set-up\" to switch it on.")
     if (status.isWithoutSound) return Headline(Mood.BAD, "This TV does not hand out any sound", "Android has agreed, but the sound of other apps does not arrive. Restarting the TV may help.")
     if (!status.isRunning) return Headline(Mood.CARE, "Subtitles need your permission again", "Android asks for it each time after a restart of the TV.")
-    status.blockedApp?.let {
-        return Headline(Mood.CARE, "${app(it)} keeps its sound to itself", "Android hands out silence instead, so there are no subtitles for this app.")
+    status.blocked?.let {
+        return Headline(Mood.CARE, "$it keeps its sound to itself", "Android hands out silence instead, so there are no subtitles for it.")
     }
     val home = status.listener == Listener.HOME
     return when (status.speech) {

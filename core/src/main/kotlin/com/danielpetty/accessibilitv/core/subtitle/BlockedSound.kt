@@ -9,17 +9,19 @@ import com.danielpetty.accessibilitv.core.guard.GuardStatus
  */
 class BlockedSound {
     private var app: String? = null
+    private var isInput = false
     private var silentSinceMs: Long? = null
 
-    /** May be read from any thread. */
+    /** What the guard has last said about the one that does so, or null while nobody does. May be read from any thread. */
     @Volatile
-    var isBlocked = false
+    var blocked: GuardStatus? = null
         private set
 
     /** Takes a piece of what Android has handed out, and what the guard says about the same time. */
     fun sound(samples: ShortArray, guard: GuardStatus?, nowMs: Long) {
-        if (PauseFinder.rms(samples) >= PauseFinder.SILENT) return start(guard?.app)
-        if (guard?.app != app) start(guard?.app)
+        if (PauseFinder.rms(samples) >= PauseFinder.SILENT) return start(guard)
+        // That nobody gets hold of a channel of the TV says nothing about the app that shows it.
+        if (guard?.app != app || (guard?.isInput == true) != isInput) start(guard)
         // Sound that goes past the guard is nothing that it could measure.
         val loudness = guard?.loudnessDb.takeUnless { guard?.coverage == Coverage.BYPASSED && !guard.isDoubtful }
         if (guard == null || !guard.playing || loudness != null && loudness < AUDIBLE_DB) {
@@ -28,13 +30,14 @@ class BlockedSound {
         }
         val since = silentSinceMs ?: nowMs.also { silentSinceMs = it }
         // Without a reading of the loudness it could also be a quiet scene.
-        if (nowMs - since >= if (loudness != null) CERTAIN_MS else UNMEASURED_MS) isBlocked = true
+        if (nowMs - since >= if (loudness != null) CERTAIN_MS else UNMEASURED_MS) blocked = guard
     }
 
-    private fun start(app: String?) {
-        this.app = app
+    private fun start(guard: GuardStatus?) {
+        app = guard?.app
+        isInput = guard?.isInput == true
         silentSinceMs = null
-        isBlocked = false
+        blocked = null
     }
 
     private companion object {

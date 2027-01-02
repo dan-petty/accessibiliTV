@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import com.danielpetty.accessibilitv.core.guard.GuardStatus
 import com.danielpetty.accessibilitv.core.guard.Warnings
+import com.danielpetty.accessibilitv.core.guard.source
 import com.danielpetty.accessibilitv.core.guard.warning
 import com.danielpetty.accessibilitv.core.link.FromGuard
 import com.danielpetty.accessibilitv.core.link.ToGuard
@@ -51,7 +52,7 @@ class GuardService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        appInFront(event)?.let { loop?.appInFront = it }
+        loop?.screenChanged(appInFront(event))
     }
 
     override fun onInterrupt() = Unit
@@ -59,6 +60,7 @@ class GuardService : AccessibilityService() {
     /** For `adb shell dumpsys activity service accessibilitv`, which helps to find out what goes wrong on a TV. */
     override fun dump(file: FileDescriptor?, writer: PrintWriter, words: Array<out String>?) {
         writer.println("App in front: ${loop?.appInFront}")
+        writer.println("Open inputs: ${loop?.openInputs}")
         writer.println(reported ?: "The guard has not said anything yet.")
     }
 
@@ -103,7 +105,7 @@ class GuardService : AccessibilityService() {
             reported = status
         }
         if (status.check != before?.check) main.post { overlay.showCheck(status.check, appLabel(status.app)) }
-        if (warnings.isDue(status, nowMs)) status.warning(appLabel(status.app)).let { main.post { overlay.showNotice(it) } }
+        if (warnings.isDue(status, nowMs)) status.warning(status.source(::appLabel)).let { main.post { overlay.showNotice(it) } }
     }
 
     private companion object {

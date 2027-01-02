@@ -12,13 +12,13 @@ class BlockedSoundTest {
     private var nowMs = 0L
     private val loud = GuardStatus(playing = true, app = "films", loudnessDb = 0.0)
 
-    /** True when the app counted as blocked at the end. */
+    /** True when something counted as blocked at the end. */
     private fun play(seconds: Double, level: Int, guard: GuardStatus?): Boolean {
         repeat((seconds * 50).toInt()) {
             blocked.sound(ShortArray(320) { i -> (if (i % 2 == 0) level else -level).toShort() }, guard, nowMs)
             nowMs += 20
         }
-        return blocked.isBlocked
+        return blocked.blocked != null
     }
 
     @Test
@@ -56,5 +56,16 @@ class BlockedSoundTest {
         assertTrue(play(9.0, 0, loud.copy(app = "music")))
         assertFalse(play(0.02, 2_000, loud.copy(app = "music")))
         assertEquals(false, play(5.0, 0, loud.copy(app = "music")))
+    }
+
+    @Test
+    fun `that a channel of the TV stays silent here says nothing about the app that shows it, nor the other way round`() {
+        val app = loud.copy(app = "tv")
+        for (what in listOf(app.copy(isInput = true), app, app.copy(isInput = true))) {
+            assertFalse(play(5.0, 0, what))
+            assertTrue(play(5.0, 0, what))
+            assertEquals(what, blocked.blocked)
+        }
+        assertFalse(play(0.02, 0, null))
     }
 }

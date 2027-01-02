@@ -2429,7 +2429,7 @@ class GuardEngineTest {
             tv.happensLate = random.nextBoolean()
             tv.tellsLateMs = listOf(0L, 50, 250, 700)[seed % 4]
             repeat(25) {
-                when (random.nextInt(25)) {
+                when (random.nextInt(26)) {
                     0 -> tv.soundDb = null
                     1, 2, 3 -> tv.soundDb = speechDb + random.nextDouble(-15.0, 20.0)
                     4 -> tv.choose(random.nextInt(0, 21))
@@ -2472,6 +2472,7 @@ class GuardEngineTest {
                     22 -> tv.duringSilence = { tv.pressUp() }
                     23 -> tv.output = if (tv.output.endsWith(FakeTv.SURROUND)) "HDMI" else "HDMI" + FakeTv.SURROUND
                     24 -> tv.awake = !tv.awake
+                    25 -> tv.isInput = !tv.isInput
                 }
                 tv.run(random.nextDouble(0.05, 8.0))
                 // Nobody presses two keys within 50 ms, and the guard would never see the first one.
@@ -2482,6 +2483,7 @@ class GuardEngineTest {
             tv.duringSilence = {}
             tv.duringStep = {}
             tv.bypasses = false
+            tv.isInput = false
             tv.tunnelled = false
             tv.awake = true
             tv.app = "calm"

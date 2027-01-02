@@ -116,6 +116,7 @@ class KeeperService : Service() {
             onHomeScreen = status.app in setOf(null, homeScreen, RECOMMENDATIONS),
             justStarted = nowMs < JUST_STARTED_MS,
             playing = status.playing,
+            input = status.isInput,
         )
         // First of all, because loading the speech model could end this app.
         home.note.update { it.copy(askedForSound = revival.asked) }

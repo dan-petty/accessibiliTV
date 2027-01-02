@@ -33,9 +33,10 @@ class CaptionRevival(asked: Asked = Asked()) {
 
     /**
      * Call this now and then. [nowMs] counts from the start of the TV. [missing] says that somebody wants the sound of other apps and does not have it. When the TV
-     * has [justStarted], it is not always known that the home screen is in front.
+     * has [justStarted], it is not always known that the home screen is in front. The sound of an [input] of the TV itself can never
+     * be had, so there is no point in a reminder then.
      */
-    fun next(nowMs: Long, missing: Boolean, allowedForGood: Boolean, onHomeScreen: Boolean, justStarted: Boolean, playing: Boolean): Step {
+    fun next(nowMs: Long, missing: Boolean, allowedForGood: Boolean, onHomeScreen: Boolean, justStarted: Boolean, playing: Boolean, input: Boolean): Step {
         hasPlayed = hasPlayed || playing
         thereSinceMs = if (missing) null else thereSinceMs ?: nowMs
         val hasLasted = thereSinceMs.isOver(nowMs, LASTED_MS)
@@ -48,9 +49,9 @@ class CaptionRevival(asked: Asked = Asked()) {
             playingSinceMs = null
             return Step.NONE
         }
-        val disturbsNobody = !playing && (onHomeScreen || justStarted && !hasPlayed)
+        val disturbsNobody = !playing && !input && (onHomeScreen || justStarted && !hasPlayed)
         calmSinceMs = if (disturbsNobody) calmSinceMs ?: nowMs else null
-        playingSinceMs = if (playing) playingSinceMs ?: nowMs else null
+        playingSinceMs = if (playing && !input) playingSinceMs ?: nowMs else null
         val mayAsk = allowedForGood && asked.times < MOST_ATTEMPTS && (asked.times == 0 || nowMs - asked.lastMs >= REST_MS)
         return when {
             mayAsk && calmSinceMs.isOver(nowMs, CERTAIN_MS) -> Step.ASK.also { asked = Asked(asked.times + 1, nowMs) }

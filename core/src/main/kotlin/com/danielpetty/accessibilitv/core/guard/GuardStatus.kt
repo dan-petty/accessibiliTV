@@ -11,6 +11,8 @@ data class GuardStatus(
     val playing: Boolean = false,
     /** Package name of the app that is playing or in front. */
     val app: String? = null,
+    /** The TV shows a channel or an HDMI input of its own, and [app] is only the one that it does that with. */
+    val isInput: Boolean = false,
     val output: String = "",
     val traits: OutputTraits? = null,
     val strength: Strength = Strength.STANDARD,

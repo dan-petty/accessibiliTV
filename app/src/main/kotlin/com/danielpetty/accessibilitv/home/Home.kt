@@ -29,6 +29,7 @@ import com.danielpetty.accessibilitv.core.assistant.needsReview
 import com.danielpetty.accessibilitv.core.guard.GuardMemory
 import com.danielpetty.accessibilitv.core.guard.LoudLog
 import com.danielpetty.accessibilitv.core.guard.LoudMoment
+import com.danielpetty.accessibilitv.core.guard.source
 import com.danielpetty.accessibilitv.core.guard.troubleWithProtection
 import com.danielpetty.accessibilitv.core.learn.SoundCheck
 import com.danielpetty.accessibilitv.core.settings.AssistantProvider
@@ -256,13 +257,13 @@ class Home(private val context: Context) {
         val model = Helpers(settings, secret.filterNotNull().first()).assistant()
             ?: return WishOutcome("", emptyList(), emptyList(), WishProblem.KEY_REFUSED)
         val recent = loud.value.moments.asReversed().map { it.asLine(::label, ZoneId.systemDefault()) }
-        return Supervisor(model, installed.value).fulfil(wish, settings, WishContext(Guard.whilePlaying?.app?.let(::label), trouble(), recent))
+        return Supervisor(model, installed.value).fulfil(wish, settings, WishContext(Guard.whilePlaying?.source(::label), trouble(), recent))
     }
 
     /** Why loud sounds may get through in the app that played last, or null when nothing speaks for that. */
     fun trouble(): String? {
         val last = Guard.whilePlaying
-        return troubleWithProtection(Guard.status.value, last, found.value, switchedOn = allowed.value.guard, label(last?.app), isSaved = !unsaved.value)
+        return troubleWithProtection(Guard.status.value, last, found.value, switchedOn = allowed.value.guard, last.source(::label), isSaved = !unsaved.value)
     }
 
     /** The guard has reported a loud moment. Later it may report the same one again, when it knows more about it. */

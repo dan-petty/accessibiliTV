@@ -40,6 +40,8 @@ data class PathSigns(
     val failedSoundCheck: Boolean = false,
     /** All that the meter hears is short, like the clicks of a menu. */
     val onlyClicks: Boolean = false,
+    /** Something else can be heard as well, such as a voice that reads out the screen. It may be all that the meter hears. */
+    val others: Boolean = false,
 )
 
 /**
@@ -84,7 +86,7 @@ class PathWatch {
         // Effect and meter are replaced now and then. That alone changes nothing.
         val isNew = signs.effectWorks && signs.meterWorks && signs.levelDb == null
         val nothing = signs.levelDb != null && signs.levelDb <= NOTHING_DB
-        val sounds = signs.playing && signs.levelDb != null && !nothing && !signs.onlyClicks
+        val sounds = signs.playing && signs.levelDb != null && !nothing && !signs.onlyClicks && !signs.others
         if (sounds) hasSounded = true
         soundSinceMs = if (sounds) soundSinceMs ?: nowMs else null
         val silent = nothing || signs.onlyClicks && !hasSounded
@@ -105,7 +107,7 @@ class PathWatch {
             signs.playing && goesPast -> Coverage.BYPASSED
             isNew -> if (last == Coverage.PROTECTED) last else Coverage.READY
             signs.levelDb == null -> Coverage.LIMITER_ONLY
-            silent -> Coverage.READY
+            silent || signs.others && last != Coverage.PROTECTED -> Coverage.READY
             else -> Coverage.PROTECTED
         }.also { last = it }
     }

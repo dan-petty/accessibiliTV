@@ -12,8 +12,9 @@ class CaptionRevivalTest {
     /** What happens in this time, without the moments in which nothing does. */
     private fun live(
         seconds: Int, missing: Boolean = true, allowed: Boolean = true, home: Boolean = false, justStarted: Boolean = false, playing: Boolean = false,
+        input: Boolean = false,
     ): List<Step> =
-        List(seconds * 4) { revival.next(nowMs, missing, allowed, home, justStarted, playing).also { nowMs += 250 } }.filter { it != Step.NONE }
+        List(seconds * 4) { revival.next(nowMs, missing, allowed, home, justStarted, playing, input).also { nowMs += 250 } }.filter { it != Step.NONE }
 
     @Test
     fun `it asks on a silent home screen, and not too often`() {
@@ -35,6 +36,16 @@ class CaptionRevivalTest {
         assertEquals(listOf(Step.ASK), live(30, justStarted = true))
         live(1, missing = false, playing = true)
         assertEquals(emptyList(), live(30, justStarted = true))
+    }
+
+    @Test
+    fun `it lets somebody watch a channel or an HDMI input in peace`() {
+        for (playing in listOf(false, true)) for (allowed in listOf(false, true)) {
+            assertEquals(emptyList(), live(600, allowed = allowed, home = true, playing = playing, input = true))
+            assertEquals(emptyList(), live(600, allowed = allowed, justStarted = true, playing = playing, input = true), "many TVs start with the input that was shown last")
+        }
+        assertEquals(listOf(Step.REMIND), live(60, playing = true), "the reminder is for what comes after that")
+        assertEquals(listOf(Step.ASK), live(10, home = true))
     }
 
     @Test

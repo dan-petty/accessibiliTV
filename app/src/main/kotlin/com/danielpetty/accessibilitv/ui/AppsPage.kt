@@ -120,10 +120,15 @@ fun AppPage(
     }
 }
 
-private fun checkResult(findings: GuardMemory, app: String, output: String?): String = when (output?.let { findings.goesThrough(app, it) }) {
-    true -> "Goes through the protection"
-    false -> "Goes past the protection"
-    null -> "Not checked yet"
+/** Some apps of a TV play channels from the internet themselves, and also show those from the antenna, which take another way. */
+private fun checkResult(findings: GuardMemory, app: String, output: String?): String {
+    val goesThrough = listOf(false, true).mapNotNull { isInput -> output?.let { findings.goesThrough(app, it, isInput) } }
+    return when {
+        goesThrough.isEmpty() -> "Not checked yet"
+        goesThrough.all { it } -> "Goes through the protection"
+        goesThrough.none { it } -> "Goes past the protection"
+        else -> "Some of it goes past the protection"
+    }
 }
 
 private const val AS_EVERYWHERE = "As everywhere"

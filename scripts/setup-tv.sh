@@ -166,7 +166,8 @@ allow() {
     # From Android 13 on, an app needs this to say on the screen that the protection has stopped. Older versions do not know it.
     quietly "pm grant --user $user $app android.permission.POST_NOTIFICATIONS"
     quietly "pm grant --user $user $app android.permission.WRITE_SECURE_SETTINGS"
-    # Lets it read where Android sends the sound of each app. Without this, every app has to be checked by hand.
+    # Lets it read where Android sends the sound of each app, and when the TV shows one of its own channels or HDMI inputs.
+    # Without this, every app has to be checked by hand, and nothing may warn of channels and inputs.
     quietly "pm grant --user $user $app android.permission.DUMP"
     quietly "cmd notification allow_listener $app/$SESSIONS"
     # Surround sound would go past the protection. The first line is for Android 13 and later, the second for the rest.
@@ -251,10 +252,10 @@ check() {
     line "$(is test "$surround" = 1)" "Surround sound off" "Set it to \"None\" or \"Never\" in the sound settings of the TV."
     local apps
     if may DUMP; then
-        say "  [ok]      Sees by itself which apps go past the protection"
+        say "  [ok]      Sees by itself what goes past the protection"
         apps="Now play something in each app that you use. The page \"Apps\" in accessibiliTV shows which ones are protected."
     else
-        say "  [note]    It cannot see by itself which apps go past the protection"
+        say "  [note]    It cannot see by itself what goes past the protection"
         apps="Now open the app on the TV, choose \"Apps\" and check the sound of each app that you use."
     fi
     if has "$subtitles" "PROJECT_MEDIA: allow"; then

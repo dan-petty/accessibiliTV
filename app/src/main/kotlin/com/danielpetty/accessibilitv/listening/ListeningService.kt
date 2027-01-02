@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.danielpetty.accessibilitv.R
 import com.danielpetty.accessibilitv.connect.Helpers
+import com.danielpetty.accessibilitv.core.guard.source
 import com.danielpetty.accessibilitv.core.learn.RecentSound
 import com.danielpetty.accessibilitv.core.learn.SoundNamer
 import com.danielpetty.accessibilitv.core.learn.VOICE
@@ -219,12 +220,12 @@ class ListeningService : Service() {
     }
 
     private fun lookForBlockedSound(nowMs: Long) {
-        val app = if (blocked.isBlocked) Guard.status.value?.app else null
-        if (app == Listening.status.value.blockedApp) return
-        Listening.update { it.copy(blockedApp = app) }
-        if (app == null || nowMs - (saidBlockedMs[app] ?: -SAY_AGAIN_MS) < SAY_AGAIN_MS) return
-        saidBlockedMs[app] = nowMs
-        Guard.tell(ToGuard.ShowNotice("${home.label(app)} keeps its sound to itself, so there are no subtitles for it."))
+        val what = blocked.blocked?.takeIf { it.app != null }?.source(home::label)
+        if (what == Listening.status.value.blocked) return
+        Listening.update { it.copy(blocked = what) }
+        if (what == null || nowMs - (saidBlockedMs[what] ?: -SAY_AGAIN_MS) < SAY_AGAIN_MS) return
+        saidBlockedMs[what] = nowMs
+        Guard.tell(ToGuard.ShowNotice("$what keeps its sound to itself, so there are no subtitles for it."))
     }
 
     private fun notification(): Notification {

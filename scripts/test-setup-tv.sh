@@ -131,7 +131,7 @@ holds global/encoded_surround_output 1
 holds appops/PROJECT_MEDIA allow
 holds deviceidle +com.danielpetty.accessibilitv
 says "[ok]      Subtitles stay allowed"
-says "[ok]      Sees by itself which apps go past the protection"
+says "[ok]      Sees by itself what goes past the protection"
 says "Now play something in each app"
 if [[ $out == *"cannot say on the screen"* ]]; then wrong "says that it may not show messages"; fi
 grep -q "^connect 192.168.1.50:5555" "$TV/log" || wrong "did not connect"

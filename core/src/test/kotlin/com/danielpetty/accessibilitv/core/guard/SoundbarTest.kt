@@ -306,7 +306,7 @@ class SoundbarTest {
             tv.reports = random.nextBoolean()
             var notches = 1
             repeat(40) {
-                val event = random.nextInt(13)
+                val event = random.nextInt(14)
                 // Whoever mutes the TV just when the soundbar answers the guard gets it back a notch quieter, and so it is
                 // when the guard dies just then. That is rare, and louder it never gets.
                 if (event in listOf(10, 12) && tv.nowMs - tv.setAtMs < 1_000) notches++
@@ -322,6 +322,7 @@ class SoundbarTest {
                     10 -> tv.pressMute()
                     11 -> tv.killEffect()
                     12 -> tv.restartGuard()
+                    13 -> tv.isInput = !tv.isInput
                 }
                 tv.run(listOf(random.nextDouble(0.05, 1.5), random.nextDouble(1.0, 30.0)).random(random))
                 assertTrue(tv.soundbarStep >= tv.settledOnSoundbar - notches, "seed $seed, ${tv.soundbar}: the person left it at ${tv.settledOnSoundbar}, and it is at ${tv.soundbarStep}")
