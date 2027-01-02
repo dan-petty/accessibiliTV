@@ -119,7 +119,7 @@ fun ProtectionPage(
 
         item { Heading("When sound gets past the protection") }
         item {
-            StepRow("Turn the TV itself down by", "For as long as that app plays, or shows a channel or HDMI input of the TV, and never louder than your own choice afterwards. If you turn the TV back up, it stays like that in that app for twelve hours.", protection.lowerUnprotectedDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
+            StepRow("Turn the TV itself down by", "For as long as an app plays such sound, or shows a channel or HDMI input of the TV, and never louder than your own choice afterwards. If you turn the TV back up, it usually stays like that in the same app for twelve hours.", protection.lowerUnprotectedDb.roundToInt(), REDUCTION, 2, ::decibels) { db ->
                 protect { it.copy(lowerUnprotectedDb = db.toDouble()) }
             }
         }

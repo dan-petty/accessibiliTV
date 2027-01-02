@@ -331,7 +331,7 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
             if (meterDead || meterOn == null) return null
             // No peak goes beyond full scale.
             val sound = soundDb?.takeUnless { bypasses || tunnelled || it <= NOTHING_DB }?.let { it + mixedDownDb to min(14.0, -it) }
-            val other = otherDb?.takeIf { step > 0 }?.let { it + (if (volumePlace == VolumePlace.BEFORE_EFFECT) othersDbOfStep(step) - dbOfStep(step) else 0.0) to min(10.0, -it) }
+            val other = otherDb?.takeIf { step > 0 && it > NOTHING_DB }?.let { it + (if (volumePlace == VolumePlace.BEFORE_EFFECT) othersDbOfStep(step) - dbOfStep(step) else 0.0) to min(10.0, -it) }
             heard.addLast(atMeter(listOfNotNull(sound, toneDb?.let { it to 3.0 }, other)))
             if (heard.size > AVERAGED_STEPS) heard.removeFirst()
             // The level of a click is that of the half second around it, which is far longer than the click.

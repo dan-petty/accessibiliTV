@@ -124,7 +124,7 @@ fun ActionRow(title: String, detail: String? = null, state: String? = null, done
         supportingContent = detail?.let { { Text(it) } },
         trailingContent = state?.let {
             {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (done) Tick()
                     Text(it)
                 }
@@ -142,7 +142,7 @@ fun SwitchRow(title: String, detail: String? = null, on: Boolean, modifier: Modi
         onClick = { onChange(!on) },
         headlineContent = { Text(title) },
         supportingContent = detail?.let { { Text(it) } },
-        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        trailingContent = { Switch(checked = on, onCheckedChange = null, modifier = Modifier.padding(start = 16.dp)) },
         scale = ListItemDefaults.scale(focusedScale = 1f),
         modifier = modifier.semantics {
             role = Role.Switch

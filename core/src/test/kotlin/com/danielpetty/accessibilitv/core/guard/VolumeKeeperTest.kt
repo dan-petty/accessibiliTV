@@ -82,6 +82,18 @@ class VolumeKeeperTest {
     }
 
     @Test
+    fun `when it was further down than that for a film, it comes back up to there`() {
+        for (step in 2..4) {
+            val keeper = VolumeKeeper()
+            assertEquals(1, keeper.lower(step, byDb = 6.0, twoPerStep))
+            assertEquals(2, keeper.lower(1, byDb = 6.0, twoPerStep, lowest = 2))
+            assertFalse(keeper.changedByPerson(0))
+            assertEquals(LoweredVolume(step, 2).takeIf { step > 2 }, keeper.lowered)
+            assertNull(keeper.lower(2, byDb = 6.0, twoPerStep, lowest = 2))
+        }
+    }
+
+    @Test
     fun `asking twice does not lower twice`() {
         val keeper = VolumeKeeper()
         assertEquals(12, keeper.lower(15, byDb = 6.0, twoPerStep))
@@ -98,7 +110,7 @@ class VolumeKeeperTest {
             var choice = volume
             repeat(200) {
                 val asked = when (random.nextInt(3)) {
-                    0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep)
+                    0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep, lowest = random.nextInt(1, 3))
                     1 -> keeper.goBackTo(volume)?.also { keeper.forget() }
                     else -> {
                         // Android only reports a change when the step really is another one, and 0 can also mean "mute".

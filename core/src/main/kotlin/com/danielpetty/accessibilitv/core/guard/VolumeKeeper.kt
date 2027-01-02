@@ -57,15 +57,16 @@ class VolumeKeeper(
     val lowered: LoweredVolume? get() = ours?.let { LoweredVolume(chosen, it, forNobody) }
 
     /**
-     * Lowers the volume by about [byDb], for an app that needs it, but not below the step [lowest]. [dbOf] gives the level of
-     * each volume step. Returns the step to set, or null when nothing has to change.
+     * Lowers the volume by about [byDb], for an app that needs it, but not below the step [lowest]. If this class has turned it
+     * down further than that before, it comes back up. [dbOf] gives the level of each volume step. Returns the step to set, or
+     * null when nothing has to change.
      */
     fun lower(current: Int, byDb: Double, dbOf: (Int) -> Double, lowest: Int = 1): Int? {
         if (ours == null) chosen = current
         forNobody = false
         val step = maxOf(lowest, stepDownTo(dbOf(chosen) - byDb, chosen, dbOf))
-        if (step >= current) return null
-        ours = step
+        if (step >= current && (current != ours || current >= lowest)) return null
+        ours = step.takeIf { it < chosen }
         return step
     }
 

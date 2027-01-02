@@ -170,17 +170,23 @@ class HeadphonesTest {
     private fun FakeTv.beep(seconds: Double) = run(seconds) { otherDb = if (nowMs % 1_200 < 150) -30.0 else -150.0 }
 
     @Test
-    fun `nor by the beeps of a menu`() = each { steps, share, says ->
-        for (step in steps / 5..steps * 3 / 4 step 2) for (restS in listOf(0.0, 20.0)) {
+    fun `nor by the beeps of a menu, be it the home screen or that of an input that goes past the guard`() = each { steps, share, says ->
+        for (step in steps / 5..steps * 3 / 4 step 2) for (restS in listOf(0.0, 20.0)) for (onInput in listOf(false, true)) {
             val tv = tv(steps, share, step, says = says)
             tv.run(1.0)
+            tv.isInput = onInput
+            tv.bypasses = onInput
+            if (onInput) tv.soundDb = speechDb
             tv.beep(60.0)
+            assertEquals(emptySet(), tv.saved.chosenByEar)
             // Long enough for the guard to find out who sets the volume, or not.
             tv.run(restS)
+            tv.isInput = false
+            tv.bypasses = false
             tv.otherDb = null
             tv.soundDb = speechDb
             tv.run(60.0)
-            assertEquals(step, tv.step, "$steps steps, $share, says $says, $restS s of rest")
+            assertEquals(step, tv.step, "$steps steps, $share, says $says, $restS s of rest, an input: $onInput")
         }
     }
 

@@ -91,6 +91,18 @@ class PathWatchTest {
     }
 
     @Test
+    fun `for an input it takes longer, because its menus click as well`() {
+        val input = fine.copy(isInput = true)
+        val heard = past()
+        assertEquals(10_000 + PathWatch.SHORT_MS + PathWatch.INPUT_PROOF_MS, (10_050L..60_000L step 50).first { heard.update(input, it) == Coverage.PROTECTED })
+        // As long as an arrow key is held, there is one click after another.
+        val menu = past()
+        for (ms in 10_050L..3_600_000L step 50) {
+            assertEquals(Coverage.BYPASSED, menu.update(if (ms % 20_000 < 10_000) input else nothing.copy(isInput = true), ms))
+        }
+    }
+
+    @Test
     fun `sound that goes on, and the word of Android, show that an app comes through again`() {
         val byEar = past()
         assertEquals(10_000 + PathWatch.SHORT_MS + PathWatch.PROOF_MS, (10_050L..60_000L step 50).first { byEar.update(fine, it) == Coverage.PROTECTED })

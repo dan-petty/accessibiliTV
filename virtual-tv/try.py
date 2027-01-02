@@ -471,7 +471,7 @@ def channel():
     before = volume()[0]
     tv(f"am start -n {PLAYER}/.PlayerActivity --ez channel true")
     mine = f"[OpenInput(id={PLAYER}/.ChannelService, app={PLAYER})]"
-    check_within(20, lambda: open_inputs() == mine, "the guard knows which channel is open, and in which app")
+    check_within(20, lambda: open_inputs() == mine, "the guard knows which channel is open")
     time.sleep(8)
     picture("channel")
     check("isInput=false" in tv(f"dumpsys activity service {GUARD}") and volume()[0] == before, "the guard does not take it for one of the TV itself")

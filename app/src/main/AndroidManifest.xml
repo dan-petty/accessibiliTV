@@ -39,6 +39,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- The TV's own app for channels and HDMI inputs, to know which one shows them. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.item/channel" />
+        </intent>
         <!-- To see whether the settings of this TV have such a page. -->
         <intent>
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />

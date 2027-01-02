@@ -113,7 +113,7 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         notice.show()
         noticeText.readOut()
         handler.removeCallbacksAndMessages(notice)
-        handler.postDelayed(notice::hide, notice, NOTICE_MS)
+        handler.postDelayed(notice::hide, notice, maxOf(NOTICE_MS, LOOK_UP_MS + text.length * LETTER_MS))
     }
 
     /** Leads through the sound check for the app called [app]. */
@@ -243,7 +243,11 @@ class Overlay(private val service: AccessibilityService, private val onAnswer: (
         /** Two lines of speech and the description of a sound. */
         private const val MOST_LINES = 3
         private const val SUBTITLE_MS = 8_000L
+
+        /** A notice stays at least this long, and a longer one for as long as it takes to look up and read it. */
         private const val NOTICE_MS = 8_000L
+        private const val LOOK_UP_MS = 3_000L
+        private const val LETTER_MS = 65L
         private const val FAINT = 0xB3FFFFFF.toInt()
         private const val CARD = 0xE6202124.toInt()
     }

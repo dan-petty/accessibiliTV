@@ -1,5 +1,6 @@
 package com.danielpetty.accessibilitv.core.guard
 
+import com.danielpetty.accessibilitv.core.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -143,9 +144,96 @@ class InputTest {
     fun `a silent player that never ends does not hide for good that an input comes through`() {
         val tv = tv()
         tv.showInput(bridged = true)
-        tv.otherDb = -200.0
+        tv.otherDb = FakeTv.NOTHING_DB
         tv.run(320.0) { assertEquals(15, tv.step) }
         assertEquals(Coverage.PROTECTED, tv.status.coverage)
+
+        tv.soundDb = FakeTv.NOTHING_DB
+        tv.run(40.0)
+        assertEquals(12, tv.step, "nobody can know whether it still does")
+        tv.soundDb = speechDb
+        tv.run(20.0)
+        assertEquals(15 to Coverage.PROTECTED, tv.step to tv.status.coverage)
+    }
+
+    @Test
+    fun `a voice beside a silent player that never ends is a voice`() {
+        val tv = tv()
+        tv.showInput()
+        tv.otherDb = FakeTv.NOTHING_DB
+        tv.run(400.0)
+        repeat(20) {
+            for ((db, forS) in listOf(speechDb to 6.0, FakeTv.NOTHING_DB to 10.0)) {
+                tv.otherDb = db
+                tv.run(forS) { assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "voice $it") }
+            }
+        }
+    }
+
+    /** Android makes a click for each step, 20 in a second. To the meter, that is no longer a row of clicks. */
+    @Test
+    fun `an arrow key that is held in a list of channels is no proof that the guard holds them`() {
+        for (everyMs in listOf(50L, 75L, 100L)) for (heldMs in listOf(4_000L, 10_000L)) {
+            val tv = tv()
+            tv.showInput()
+            tv.run(20.0)
+            repeat(10) {
+                tv.clicksMs += tv.nowMs + 50..tv.nowMs + heldMs step everyMs
+                tv.run(20.0) { assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "held for $heldMs ms, a click every $everyMs ms") }
+            }
+            // However many there were, they do not turn a voice into the sound of the channel.
+            tv.runWithVoice(40.0, 30.0) { assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "a voice after clicks every $everyMs ms") }
+        }
+    }
+
+    @Test
+    fun `a voice or an alarm over an input says nothing about the input`() {
+        /** What the guard takes along to the [next] film when somebody hears that for [voiceMs] every half a minute over what [show] opens. */
+        fun after(otherDb: Double, voiceMs: Long, next: String, show: FakeTv.() -> Unit): Pair<Int, Double> {
+            val tv = tv { soundDb = speechDb - 10 }
+            tv.run(1_200.0)
+            val before = tv.loudMoments.size
+            tv.show()
+            tv.run(20.0)
+            val startMs = tv.nowMs
+            tv.run(600.0) { tv.otherDb = otherDb.takeIf { (tv.nowMs - startMs) % 30_000 < voiceMs } }
+            tv.otherDb = null
+            val listed = tv.loudMoments.size - before
+            tv.open(next, speechDb - 10)
+            tv.run(3.0)
+            return listed to tv.ceilingDb()
+        }
+        for (otherDb in listOf(speechDb, speechDb + 12)) for (voiceMs in listOf(2_000L, 20_000L)) for (next in listOf("film", "series")) {
+            val (listed, ceilingDb) = after(otherDb, voiceMs, next) { showInput() }
+            assertEquals(0, listed, "loud moments of an input that nobody here can hear")
+            assertEquals(after(otherDb, voiceMs, next) { open("home", db = null) }.second, ceilingDb, 0.5, "a scream in a quiet $next afterwards")
+        }
+    }
+
+    @Test
+    fun `keys pressed for an input after a voice or clicks are no choice of how loud its app has to be`() {
+        for (isVoice in listOf(true, false)) for (shownS in listOf(1.0, 20.0)) {
+            val tv = tv(known.copy(gains = mapOf("tv" to -8.0))) { open("home", db = null) }
+            tv.run(20.0)
+            tv.showInput()
+            tv.run(shownS)
+            if (isVoice) tv.otherDb = speechDb else tv.clicksMs += tv.nowMs + 50..tv.nowMs + 4_000 step 50
+            tv.run(4.0)
+            tv.otherDb = null
+            tv.run(0.5)
+            repeat(3) {
+                tv.pressUp()
+                tv.run(0.3)
+            }
+            val chosen = tv.step
+            tv.run(30.0)
+            assertEquals(-8.0, tv.saved.gains["tv"], "voice: $isVoice, after $shownS s")
+            for (next in listOf("home", "film")) {
+                tv.open(next, speechDb.takeIf { next == "film" })
+                tv.run(30.0)
+                assertEquals(chosen, tv.step, "$next, voice: $isVoice, after $shownS s")
+            }
+        }
     }
 
     @Test
@@ -180,7 +268,7 @@ class InputTest {
         silent.run(30.0)
         assertEquals(12, silent.step, "nobody can know that yet")
         silent.soundDb = speechDb
-        silent.run(5.0)
+        silent.run(20.0)
         assertEquals(Coverage.PROTECTED, silent.status.coverage)
         assertEquals(15, silent.step)
     }
@@ -194,6 +282,24 @@ class InputTest {
             tv.run(20.0) { add(tv.roomDb(speechDb + 12)) }
         }
         played(asInput = false).zip(played(asInput = true)).forEachIndexed { i, (app, input) -> assertEquals(app, input, 0.5, "after ${i * 50} ms") }
+    }
+
+    /** Headphones get the sound of channels and inputs through the mixer on many TVs whose own speakers do not. */
+    @Test
+    fun `an input is noticed as soon after headphones, and after an input that came through`() {
+        for (byHeadphones in listOf(true, false)) for (throughS in listOf(5.0, 60.0)) {
+            val tv = tv(GuardMemory(outputs = listOf("HDMI", "Bluetooth").associateWith { OutputTraits(heard = true) })) { open("home", db = null) }
+            if (byHeadphones) tv.output = "Bluetooth"
+            tv.run(10.0)
+            tv.showInput(bridged = true)
+            tv.run(throughS)
+            assertEquals(Coverage.PROTECTED, tv.status.coverage)
+            tv.output = "HDMI"
+            tv.bypasses = true
+            if (!byHeadphones) tv.app = "another part of the TV"
+            tv.run(7.0)
+            assertEquals(12 to Coverage.BYPASSED, tv.step to tv.status.coverage, "headphones: $byHeadphones, $throughS s")
+        }
     }
 
     @Test
@@ -214,6 +320,24 @@ class InputTest {
         tv.showInput()
         tv.run(7.0)
         assertEquals(12, tv.step)
+    }
+
+    /** In a pause, the guard puts the number back that somebody has chosen before they made up for what is held. */
+    @Test
+    fun `silence in what comes through from an input is no pause`() {
+        val tv = tv(chosenStep = 8)
+        tv.showInput(speechDb + 12, bridged = true)
+        tv.run(600.0)
+        tv.soundDb = speechDb
+        tv.run(4.0)
+        repeat(4) {
+            tv.run(0.3)
+            tv.pressUp()
+        }
+        for (db in listOf(speechDb, FakeTv.NOTHING_DB, speechDb + 12)) {
+            tv.soundDb = db
+            tv.run(10.0) { assertEquals(12, tv.step, "$db dB") }
+        }
     }
 
     @Test
@@ -272,6 +396,18 @@ class InputTest {
             tv.output = "Bluetooth"
             tv.run(1.4)
             assertEquals(listOf(before + 1, 1), listOf(tv.builds, tv.timesMuted), "awake: $awake")
+        }
+        // Or while something else is opened.
+        for (afterMs in 0L..1_000L step 50) {
+            val tv = tv()
+            tv.showInput(bridged = true)
+            tv.run(20.0)
+            val before = tv.builds
+            tv.output = "Bluetooth"
+            tv.run(afterMs / 1_000.0)
+            tv.open("film")
+            tv.run(2.0)
+            assertEquals(before + 1, tv.builds, "a film after $afterMs ms")
         }
     }
 
@@ -342,6 +478,31 @@ class InputTest {
         }
     }
 
+    /** That only happens in a pause, and a screen reader says the name of each channel. Or somebody holds an arrow key in their list. */
+    @Test
+    fun `what was held for a film is not added to an input either when there is a voice or a row of clicks`() {
+        for (isVoice in listOf(true, false)) for (lowerDb in listOf(6.0, 0.0)) for (lastsS in listOf(0.5, 1.5, 3.0, 8.0)) {
+            val tv = tv(chosenStep = 8)
+            tv.settings = Settings().let { it.copy(protection = it.protection.copy(lowerUnprotectedDb = lowerDb)) }
+            tv.soundDb = speechDb + 12
+            tv.run(600.0)
+            tv.soundDb = speechDb
+            tv.run(4.0)
+            repeat(4) {
+                tv.run(0.3)
+                tv.pressUp()
+            }
+            tv.run(20.0)
+            assertEquals(12, tv.step)
+            tv.showInput()
+            if (!isVoice) tv.clicksMs += tv.nowMs + 50..tv.nowMs + (lastsS * 1_000).toLong() step 50
+            tv.runWithVoice(lastsS + 2.1, if (isVoice) lastsS else 0.0) {}
+            assertEquals(8, tv.step, "turned down by $lowerDb dB, voice: $isVoice, $lastsS s")
+            tv.run(10.0)
+            assertEquals(if (lowerDb > 0) 5 else 8, tv.step, "turned down by $lowerDb dB, voice: $isVoice, $lastsS s")
+        }
+    }
+
     @Test
     fun `in standby nothing happens, and after it the input counts again`() {
         val tv = tv()
@@ -372,8 +533,9 @@ class InputTest {
 
     @Test
     fun `whoever mutes the advertisements of a channel finds their volume again afterwards, however low it was`() {
-        for (chosenStep in 1..FakeTv.LOUDEST_STEP) {
-            val tv = tv(chosenStep = chosenStep)
+        for (filmGoesPast in listOf(false, true)) for (chosenStep in 1..FakeTv.LOUDEST_STEP) {
+            val tv = tv(chosenStep = chosenStep) { bypasses = filmGoesPast }
+            tv.run(20.0)
             tv.showInput()
             tv.run(20.0)
             tv.pressMute()
@@ -382,7 +544,7 @@ class InputTest {
             tv.run(20.0)
             tv.open("film")
             tv.run(3.0)
-            assertEquals(chosenStep, tv.step)
+            assertEquals(chosenStep, tv.step, "film past the guard: $filmGoesPast")
         }
     }
 
@@ -405,6 +567,38 @@ class InputTest {
         }
     }
 
+    /** Many do that with the advertisements of a channel. */
+    @Test
+    fun `whoever turns an input further down and then back up to where it was is left alone for the day as well`() {
+        for ((downs, ups) in listOf(3 to 3, 3 to 6, 1 to 4, 3 to 2, 3 to 0)) {
+            val tv = tv()
+            tv.showInput()
+            tv.run(20.0)
+            repeat(downs) {
+                tv.pressDown()
+                tv.run(0.4)
+            }
+            tv.run(120.0)
+            repeat(ups) {
+                tv.pressUp()
+                tv.run(0.4)
+            }
+            val chosen = 12 - downs + ups
+            repeat(3) {
+                tv.run(60.0)
+                assertEquals(chosen, tv.step, "$downs down, $ups up")
+                tv.open("home", db = null)
+                tv.run(20.0)
+                assertEquals(chosen, tv.step, "$downs down, $ups up")
+                if (ups >= downs) tv.showInput()
+            }
+            if (ups >= downs) continue
+            tv.showInput()
+            tv.run(20.0)
+            assertTrue(tv.step < chosen, "that is no word about how loud a channel has to be")
+        }
+    }
+
     @Test
     fun `from a film that goes past the guard to an input and back, the TV stays turned down`() {
         val tv = tv { bypasses = true }
@@ -419,6 +613,28 @@ class InputTest {
         tv.open("home", db = null)
         tv.run(3.0)
         assertEquals(15, tv.step)
+    }
+
+    /** To many of them, each new number is one key press, whatever it says. So for each one down there has to be one up. */
+    @Test
+    fun `a soundbar ends up where it was, also when films that go past the guard and inputs take turns`() {
+        for (soundbar in Soundbar.entries) for (chosenStep in 1..8) for (filmOf in listOf("tv", "film")) for (isInputFirst in listOf(true, false)) {
+            val tv = tv(chosenStep = chosenStep) { this.soundbar = soundbar }
+            tv.open("home", db = null)
+            tv.run(20.0)
+            repeat(4) {
+                if ((it % 2 == 0) == isInputFirst) {
+                    tv.showInput()
+                } else {
+                    tv.open(filmOf)
+                    tv.bypasses = true
+                }
+                tv.run(20.0)
+            }
+            tv.open("home", db = null)
+            tv.run(10.0)
+            assertEquals(chosenStep, tv.soundbarStep, "$soundbar, film of $filmOf, input first: $isInputFirst")
+        }
     }
 
     @Test
@@ -437,6 +653,20 @@ class InputTest {
             tv.run(3.0)
             assertEquals(15, tv.step)
             assertNull(assertNotNull(tv.saved).loweredVolumes["HDMI"])
+        }
+        // Or it was not yet turned down when the guard ended, and the part of the app that is left has done that.
+        for (shownS in listOf(0.5, 1.0, 3.0)) {
+            val tv = tv()
+            tv.run(20.0)
+            tv.showInput()
+            tv.run(shownS)
+            tv.restartGuard { tv.turnDownWithoutGuard() }
+            val down = tv.step
+            assertTrue(down < 15)
+            tv.run(20.0) { assertEquals(down, tv.step, "$shownS s") }
+            tv.open("film")
+            tv.run(3.0)
+            assertEquals(15, tv.step)
         }
     }
 

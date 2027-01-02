@@ -13,6 +13,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.TextView
 import com.danielpetty.accessibilitv.core.guard.CheckStep
+import com.danielpetty.accessibilitv.core.guard.Coverage
+import com.danielpetty.accessibilitv.core.guard.GuardStatus
+import com.danielpetty.accessibilitv.core.guard.warning
 import com.danielpetty.accessibilitv.core.settings.CaptionPace
 import com.danielpetty.accessibilitv.core.settings.Subtitles
 import com.danielpetty.accessibilitv.core.subtitle.CaptionFrame
@@ -88,6 +91,21 @@ class OverlayTest {
         assertEquals(1, live.map { it.bottom }.distinct().size)
         val middle = windows().single().width / 2f
         places(CaptionPace.CALM).forEach { assertEquals(middle, it.exactCenterX(), 1f) }
+    }
+
+    @Test
+    fun `a notice stays for as long as it takes to read it`() {
+        fun secondsShown(text: String): Int {
+            overlay.showNotice(text)
+            return generateSequence(0) { it + 1 }.first { second ->
+                if (second > 0) ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+                windows().isEmpty()
+            }
+        }
+        assertEquals(8, secondsShown("Subtitles need your permission again. Open accessibiliTV to give it."))
+        val long = GuardStatus(coverage = Coverage.BYPASSED, isInput = true, volumeLowered = true, isLoweringDoubtful = true).warning("")
+        // Most people read subtitles with 15 letters in a second.
+        assertTrue("$long", secondsShown(long) in 2 + long.length / 15..5 + long.length / 15)
     }
 
     @Test

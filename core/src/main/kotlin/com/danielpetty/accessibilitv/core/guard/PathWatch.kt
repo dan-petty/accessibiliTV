@@ -42,6 +42,8 @@ data class PathSigns(
     val onlyClicks: Boolean = false,
     /** Something else can be heard as well, such as a voice that reads out the screen. It may be all that the meter hears. */
     val others: Boolean = false,
+    /** The TV itself shows a channel or an HDMI input. */
+    val isInput: Boolean = false,
 )
 
 /**
@@ -98,7 +100,7 @@ class PathWatch {
             signs.failedSoundCheck || signs.path == SoundPath.PAST || signs.path == SoundPath.OTHER_MIXER -> true.also { proofMs = 0 }
             // So the silence until now was just silence, and only what comes after this answer counts.
             signs.path == SoundPath.GUARDED -> false.also { if (silentSinceMs != null) silentSinceMs = nowMs }
-            goesPast -> !isProven(soundSinceMs.let { it != null && nowMs - it >= SHORT_MS }, nowMs - updatedMs)
+            goesPast -> !isProven(soundSinceMs.let { it != null && nowMs - it >= SHORT_MS }, nowMs - updatedMs, signs.isInput)
             else -> silentSinceMs.let { it != null && nowMs - it >= if (signs.faint) MOST_PATIENCE_MS else patienceMs }.also { proofMs = 0 }
         }
         updatedMs = nowMs
@@ -114,10 +116,11 @@ class PathWatch {
 
     /**
      * Whether enough of an app was heard by now. Only sound that [lasts] counts. With pauses in it, as in a game, it adds up.
+     * An input has to be heard for longer, and most of the time.
      */
-    private fun isProven(lasts: Boolean, elapsedMs: Long): Boolean {
-        proofMs = if (lasts) proofMs + elapsedMs else maxOf(0, proofMs - elapsedMs / RARE)
-        if (proofMs < PROOF_MS) return false
+    private fun isProven(lasts: Boolean, elapsedMs: Long, isInput: Boolean): Boolean {
+        proofMs = if (lasts) proofMs + elapsedMs else maxOf(0, proofMs - if (isInput) elapsedMs else elapsedMs / RARE)
+        if (proofMs < if (isInput) INPUT_PROOF_MS else PROOF_MS) return false
         patienceMs = minOf(patienceMs * 2, MOST_PATIENCE_MS)
         return true
     }
@@ -141,6 +144,12 @@ class PathWatch {
 
         /** This much of such sound shows that an app comes through after all. */
         const val PROOF_MS = 2_000L
+
+        /**
+         * The same for an input. As long as someone holds an arrow key in its list of channels, one click follows another, and
+         * to the meter that is a single long sound.
+         */
+        const val INPUT_PROOF_MS = 15_000L
 
         /** Sounds with silences between them that are this many times as long prove nothing. */
         private const val RARE = 20
