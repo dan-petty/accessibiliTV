@@ -1963,8 +1963,9 @@ class GuardEngineTest {
             LoweredVolume(12, 5) to 5,
             // This one was there before, and then the TV was turned further down without it.
             LoweredVolume(15, 12) to 9,
+            LoweredVolume(12, 1) to 1,
         )
-        for ((own, untouched) in lastStep) for (step in 1..FakeTv.LOUDEST_STEP) {
+        for ((own, untouched) in lastStep) for (step in 0..FakeTv.LOUDEST_STEP) {
             val volume = object : MediaVolume {
                 override val output = "HDMI"
                 override val isMoving = false
@@ -1975,7 +1976,26 @@ class GuardEngineTest {
                 override fun set(step: Int) = error("it only looks")
             }
             val left = leaveAsChosen(volume, mapOf("HDMI" to note), if (own == null) emptyMap() else mapOf("HDMI" to own))
-            assertEquals(mapOf("HDMI" to if (step == untouched) note else LoweredVolume(step, step, forNobody = true)), left, "step $step, the guard has noted $own")
+            // Step 0 can be a mute. Next to step 1, it may just as well be a choice.
+            val isChosen = step != untouched && (step > 0 || untouched == 1)
+            val expected = if (isChosen) maxOf(1, step).let { LoweredVolume(it, it, forNobody = true) } else note
+            assertEquals(mapOf("HDMI" to expected), left, "step $step, the guard has noted $own")
+        }
+    }
+
+    @Test
+    fun `whoever turns the TV to 0 and back to 1 while the guard is gone gets 1`() {
+        for (chosen in 2..4) {
+            val tv = playing { choose(chosen) }
+            tv.run(5.0)
+            tv.restartGuard {
+                listOf(0, 1).fold(tv.turnDownWithoutGuard()) { note, step ->
+                    tv.choose(step)
+                    tv.leaveAsChosen(note)
+                }
+            }
+            tv.run(10.0)
+            assertEquals(1, tv.step, "from $chosen")
         }
     }
 
@@ -2453,7 +2473,15 @@ class GuardEngineTest {
                     }
                     15 -> {
                         tv.volumeLateMs = 0
-                        tv.restartGuard { tv.turnDownWithoutGuard() }
+                        val keys = random.nextInt(4)
+                        // A new guard reads all notes before its first look. It only hears later of what happens right then.
+                        if (keys > 0) tv.tellsLateMs = 0
+                        tv.restartGuard {
+                            (1..keys).fold(tv.turnDownWithoutGuard()) { noted, _ ->
+                                if (random.nextBoolean() || tv.step <= 1) tv.pressUp() else tv.pressDown()
+                                tv.lookWithoutGuard(noted)
+                            }
+                        }
                     }
                     16 -> tv.reports = !tv.reports
                     17 -> tv.tunnelled = !tv.tunnelled

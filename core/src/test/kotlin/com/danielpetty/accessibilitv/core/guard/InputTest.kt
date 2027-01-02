@@ -688,6 +688,26 @@ class InputTest {
     }
 
     @Test
+    fun `whoever turns the TV further down while the guard is gone keeps that, however low it is`() {
+        for (chosenStep in 2..15) for (wanted in 1 until chosenStep) {
+            val tv = tv(chosenStep = chosenStep)
+            tv.showInput()
+            tv.run(20.0)
+            tv.restartGuard {
+                val lowered = tv.turnDownWithoutGuard()
+                while (tv.step > wanted) tv.pressDown()
+                tv.lookWithoutGuard(lowered)
+            }
+            // The guard may have turned it down to there already.
+            if (tv.chosen != wanted) continue
+            tv.run(20.0)
+            tv.open("film")
+            tv.run(3.0)
+            assertEquals(wanted, tv.step, "from $chosenStep")
+        }
+    }
+
+    @Test
     fun `a TV that does not turn its inputs down for an app is left alone after one try`() {
         val tv = tv { volumePlace = VolumePlace.ELSEWHERE }
         tv.showInput()

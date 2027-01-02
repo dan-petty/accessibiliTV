@@ -481,6 +481,10 @@ class FakeTv(memory: GuardMemory = GuardMemory(), chosenStep: Int = 15, private 
     /** What it does once a minute after that. */
     fun leaveAsChosen(before: Map<String, LoweredVolume>) = leaveAsChosen(AndroidVolume(), before, saved.loweredVolumes)
 
+    /** What the rest of the app does each time it looks while the guard is gone. By then it has read the guard's own notes. */
+    fun lookWithoutGuard(noted: Map<String, LoweredVolume>) =
+        if (device in noted) leaveAsChosen(AndroidVolume(), noted, own = emptyMap()) else turnDownWithoutGuard(noted)
+
     fun run(seconds: Double, each: () -> Unit = {}) {
         repeat((seconds * 1000 / GuardController.TICK_MS).toInt()) {
             nowMs += GuardController.TICK_MS

@@ -105,9 +105,11 @@ class VolumeKeeperTest {
     fun `whatever happens, it never sets a step above the person's last choice`() {
         val random = Random(5)
         repeat(500) {
-            val keeper = VolumeKeeper()
-            var volume = random.nextInt(0, 31)
-            var choice = volume
+            var choice = random.nextInt(0, 31)
+            // An earlier guard may have left a note, and that can also say that there is nothing to bring back.
+            val note = if (choice > 0 && random.nextBoolean()) LoweredVolume(choice, random.nextInt(1, choice + 1)) else null
+            val keeper = VolumeKeeper(note)
+            var volume = note?.to ?: choice
             repeat(200) {
                 val asked = when (random.nextInt(3)) {
                     0 -> keeper.lower(volume, random.nextDouble(0.0, 20.0), twoPerStep, lowest = random.nextInt(1, 3))

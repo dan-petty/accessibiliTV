@@ -46,9 +46,10 @@ fun leaveAsChosen(volume: MediaVolume, lowered: Map<String, LoweredVolume>, own:
     val note = lowered[output] ?: return lowered
     // Whichever was noted last counts. If that is not the guard's own note, the other one goes on from there.
     val last = own[output]?.takeIf { it.to != note.from } ?: note
-    // Android also shows step 0 while the TV is muted. And while headphones connect, the step can already be theirs.
-    if (step == 0 || step == last.to || volume.isMoving || volume.output != output) return lowered
-    return lowered + (output to LoweredVolume(from = step, to = step, forNobody = true))
+    // For step 0, see [VolumeKeeper]. And while headphones connect, the step can already be theirs.
+    if (step == 0 && last.to > 1 || step == last.to || volume.isMoving || volume.output != output) return lowered
+    val chosen = maxOf(1, step)
+    return lowered + (output to LoweredVolume(from = chosen, to = chosen, forNobody = true))
 }
 
 /** Together, that is one second. */

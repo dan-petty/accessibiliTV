@@ -64,8 +64,10 @@ class VolumeKeeper(
     fun lower(current: Int, byDb: Double, dbOf: (Int) -> Double, lowest: Int = 1): Int? {
         if (ours == null) chosen = current
         forNobody = false
-        val step = maxOf(lowest, stepDownTo(dbOf(chosen) - byDb, chosen, dbOf))
-        if (step >= current && (current != ours || current >= lowest)) return null
+        // Whoever has chosen a lower one than that gets it.
+        val least = minOf(lowest, chosen)
+        val step = maxOf(least, stepDownTo(dbOf(chosen) - byDb, chosen, dbOf))
+        if (step >= current && (current != ours || current >= least)) return null
         ours = step.takeIf { it < chosen }
         return step
     }
